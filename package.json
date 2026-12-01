@@ -1,0 +1,10 @@
+{
+  "name": "flisk-code",
+  "private": true,
+  "workspaces": ["packages/core", "app"],
+  "scripts": {
+    "test": "bun test",
+    "budget": "node scripts/check-budget.mjs",
+    "dev": "bun app/server/index.ts"
+  }
+}
