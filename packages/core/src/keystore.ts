@@ -1,0 +1,26 @@
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync } from 'node:fs'
+import { dirname } from 'node:path'
+
+// Paste-key store: one file, mode 0600, atomic write. Never log or return the key from the server.
+export function saveKey(path: string, key: string): void {
+  if (!/^[\w.-]{8,200}$/.test(key)) throw new Error('invalid key format')
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const tmp = `${path}.tmp`
+  writeFileSync(tmp, key, { mode: 0o600 })
+  chmodSync(tmp, 0o600)
+  renameSync(tmp, path)
+}
+
+export function loadKey(path: string): string | null {
+  try {
+    if ((statSync(path).mode & 0o077) !== 0) throw new Error('key file permissions too open')
+    return readFileSync(path, 'utf8').trim()
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw e
+  }
+}
+
+export function redact(text: string, key: string | null): string {
+  return key ? text.split(key).join('[redacted]') : text
+}
