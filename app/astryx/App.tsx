@@ -34,6 +34,12 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ArchiveBoxIcon,
+  Bars3Icon,
+  HandRaisedIcon,
+  BoltIcon,
+  EllipsisHorizontalIcon,
+  ViewColumnsIcon,
+  CommandLineIcon,
   AtSymbolIcon,
   BookOpenIcon,
   ClipboardDocumentIcon,
@@ -108,11 +114,12 @@ function TaskItem({ task, onSelect }) {
   )
 }
 
-function Rail({ agent, onNewTask }) {
+function Rail({ agent, onNewTask, handleRef }) {
   const toast = useToast()
   const groups = groupByProject(agent.tasks.map((t) => ({ ...t, project: agent.rawTasks.find((r) => String(r.id) === t.id)?.project })), agent.status.project)
   return (
     <SideNav
+      handleRef={handleRef}
       collapsible
       resizable={{ defaultWidth: 210, minWidth: 170, maxWidth: 380, autoSaveId: 'flisk-rail-2' }}
       header={<SideNavHeading heading="AI Assistant" icon={<NavIcon icon={<Icon icon={SparklesIcon} size="sm" />} />} headingHref="#" />}
@@ -251,7 +258,7 @@ function Composer({ agent, value, setValue }) {
       footerActions={
         <>
           <DropdownMenu
-            button={{ label: mode.label, variant: 'ghost', size: 'sm', children: mode.label }}
+            button={{ label: mode.label, variant: 'ghost', size: 'sm', icon: <Icon icon={HandRaisedIcon} size="sm" />, children: mode.label }}
             items={MODES.map((m) => ({ label: m.label, onClick: () => agent.setMode(m.value) }))}
           />
           <DropdownMenu
@@ -259,7 +266,7 @@ function Composer({ agent, value, setValue }) {
             items={[{ label: agent.modelLabel || 'Model set by the launcher', isDisabled: true }]}
           />
           <DropdownMenu
-            button={{ label: `Effort: ${effort.label}`, variant: 'ghost', size: 'sm', children: `Effort: ${effort.label}` }}
+            button={{ label: effort.label, variant: 'ghost', size: 'sm', icon: <Icon icon={BoltIcon} size="sm" />, children: agent.demo && effort.value === 'high' ? 'Max' : effort.label }}
             items={EFFORTS.map((m) => ({ label: m.label, onClick: () => agent.setEffort(m.value) }))}
           />
         </>
@@ -397,6 +404,7 @@ export function App() {
   const [value, setValue] = useState('')
   const [newOpen, setNewOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(true)
+  const railRef = useRef(null)
   const resize = useResizable({ defaultSize: 250, minSize: 220, maxSize: 700, autoSaveId: 'flisk-preview-2' })
   const confirm = useImperativeAlertDialog()
   agent.onUndo = () =>
@@ -421,7 +429,7 @@ export function App() {
   }, [])
 
   return (
-    <AppShell contentPadding={0} sideNav={<Rail agent={agent} onNewTask={() => setNewOpen(true)} />}>
+    <AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={() => setNewOpen(true)} />}>
       <HStack height="100%" style={{ minHeight: 0 }}>
         <VStack className="fl-main" style={{ flex: 1, minWidth: 0, height: '100%' }}>
           <Toolbar
@@ -429,6 +437,7 @@ export function App() {
             dividers={['bottom']}
             startContent={
               <HStack gap={1} vAlign="center">
+                <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Bars3Icon} size="sm" />} onClick={() => railRef.current?.getCollapseState()?.toggle()} />
                 <Button label="Back" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowLeftIcon} size="sm" />} />
                 <Button label="Forward" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowRightIcon} size="sm" />} />
                 <Text as="h1" type="label" weight="semibold">{agent.active ? agent.active.title || 'Untitled task' : 'No task selected'}</Text>
@@ -438,7 +447,9 @@ export function App() {
               <HStack gap={2} vAlign="center">
                 {(agent.demo ? 'gomoku-ai' : agent.status.project) && <Badge label={agent.demo ? 'gomoku-ai' : agent.status.project} />}
                 {agent.branch && <Badge label={agent.branch} />}
-                {!previewOpen && <Button label="Show preview" variant="ghost" size="sm" onClick={() => setPreviewOpen(true)} />}
+                <MoreMenu size="sm" label="More" items={[{ label: previewOpen ? 'Hide preview' : 'Show preview', onClick: () => setPreviewOpen((v) => !v) }]} />
+                <Button label="Terminal" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={CommandLineIcon} size="sm" />} />
+                <Button label={previewOpen ? 'Hide preview' : 'Show preview'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={ViewColumnsIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
               </HStack>
             }
           />
