@@ -644,16 +644,6 @@ body {
   color: var(--muted);
 }
 
-.topbar {
-  height: 72px;
-}
-
-.topbar-nav .icon-button,
-.topbar-actions .icon-button {
-  width: 36px;
-  height: 36px;
-}
-
 .topbar .task-heading {
   font-weight: 600;
 }
@@ -690,7 +680,7 @@ body {
   flex: none;
   width: auto;
   max-width: none;
-  margin: 0 0 16px 13.5px;
+  margin: 0 0 13px 13.5px;
   background: #262626;
   border: 1px solid #3d3d3d;
   border-radius: 18px;
@@ -709,7 +699,7 @@ body {
   border: 0;
   outline: none;
   padding: 0;
-  font-size: 11px;
+  font-size: 10px;
   line-height: 15px;
 }
 
@@ -993,4 +983,49 @@ body {
 /* Demo page (?demo=1, body.demo): the reference Progress card has no bar, only the checklist */
 body.demo progress {
   display: none;
+}
+
+/* Reference 20/21 polish: right card section rhythm (hairline at y 175 and 270, Goal state on the title row,
+   goal text without a box, 31.3px checklist pitch) and the "Worked for" hairline 6px under its header. */
+.side-panels .card + .card {
+  margin-top: 7px;
+}
+
+.side-panels .goal-head {
+  height: 13px;
+  margin: -21px 0 13px;
+  line-height: 13px;
+}
+
+.side-panels .goal-card {
+  margin-top: 0;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+}
+
+.side-panels .goal-title {
+  line-height: 13.5px;
+}
+
+.side-panels .goal-meta {
+  margin-top: 1.5px;
+}
+
+.side-panels .goal-section {
+  padding-bottom: 4.5px;
+}
+
+.side-panels .checklist {
+  margin-top: 2.5px;
+  gap: 5.3px;
+}
+
+.side-panels .checklist li {
+  min-height: 0;
+}
+
+.steps {
+  padding-bottom: 6px;
+  border-bottom-color: #262626;
 }
