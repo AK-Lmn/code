@@ -131,7 +131,7 @@ function Rail({ agent, onNewTask, handleRef }) {
       header={
         <div className="fl-sidehead">
           <span className="fl-lights" aria-hidden="true"><i /><i /><i /></span>
-          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ChevronLeftIcon} size="sm" />} onClick={() => handleRef?.current?.getCollapseState()?.toggle()} />
+          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => handleRef?.current?.getCollapseState()?.toggle()} />
           <Button label="Back" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowLeftIcon} size="sm" />} />
           <Button label="Forward" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowRightIcon} size="sm" />} />
         </div>
@@ -185,6 +185,16 @@ function Landing({ onPick }) {
     </VStack>
   )
 }
+
+// Bare file names in prose become links (bold, underlined) like the reference; code spans are left alone.
+const linkFiles = (text) =>
+  text.split(/(`[^`]*`)/).map((part) => (part.startsWith('`') ? part : part.replace(/\b([\w-]+\.(?:html|css|js|ts|tsx|json|md))\b/g, '[$1](#)'))).join('')
+
+const SidebarGlyph = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <rect x="4" y="4.5" width="16" height="15" rx="3" /><path d="M9.5 4.5v15M15.5 9.5 13 12l2.5 2.5" />
+  </svg>
+)
 
 const extOf = (path) => (path.split('.').pop() || '').toLowerCase()
 
@@ -242,7 +252,7 @@ function Thread({ agent }) {
         return (
           <ChatMessage key={row.key} sender="assistant">
             <ChatMessageBubble variant="ghost" width="100%">
-              <Markdown density="compact">{row.text}</Markdown>
+              <Markdown density="compact">{linkFiles(row.text)}</Markdown>
             </ChatMessageBubble>
           </ChatMessage>
         )
@@ -293,7 +303,7 @@ function Composer({ agent, value, setValue }) {
       status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
       sendActions={
         <>
-          {(agent.demo || agent.running) && <Spinner size="sm" label="Working" />}
+          {(agent.demo || agent.running) && <Spinner size="sm" label="Working" isLabelHidden />}
           <DropdownMenu
             button={{ label: agent.modelLabel || 'Model', variant: 'ghost', size: 'sm', children: agent.modelLabel || 'Model' }}
             items={[{ label: agent.modelLabel || 'Model set by the launcher', isDisabled: true }]}
@@ -454,6 +464,10 @@ export function App() {
           }
           endContent={
             <HStack gap={1} vAlign="center">
+              <DropdownMenu
+                button={{ label: 'Open in', variant: 'ghost', size: 'sm', icon: <span className="fl-finder" aria-hidden="true" />, isIconOnly: true }}
+                items={[{ label: 'Finder', isDisabled: true }, { label: 'Terminal', isDisabled: true }]}
+              />
               <Button label="Details" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} onClick={() => { setView('details'); setPreviewOpen(true) }} />
               <Button label="Document preview" variant="ghost" size="sm" isIconOnly icon={<Icon icon={DocumentTextIcon} size="sm" />} onClick={() => { setView('preview'); setPreviewOpen(true) }} />
               <Button label="Terminal" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={CommandLineIcon} size="sm" />} />

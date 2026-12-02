@@ -4307,7 +4307,7 @@ nav[aria-label="Side navigation"] * { min-width: 0; }
 button[aria-label*="bottom" i] { display: none; }
 .fl-main > div:first-child { padding: 0 !important; height: 37px; }
 .fl-main > div:first-child [role="toolbar"] { padding: 0 12px !important; }
-.fl-main > div:first-child [role="toolbar"] { position: relative; top: -8px; }
+.fl-main [role="toolbar"] > * { flex-wrap: nowrap; }
 .fl-preview > div { padding: 0 !important; }
 .fl-details { padding: 0 !important; gap: 0; }
 .fl-card { padding: 6px 13px 4px; }
@@ -4315,3 +4315,17 @@ button[aria-label*="bottom" i] { display: none; }
 .fl-card { margin: 0 13px; padding: 6px 0 4px; }
 .fl-card:first-child { padding-top: 12px; }
 .fl-row, .fl-check, .fl-card h2 { font-size: 10.3px; }
+.fl-main [role="log"] a { font-weight: 600; text-decoration: underline; color: inherit; }
+.fl-finder { width: 14px; height: 14px; border-radius: 4px; background: linear-gradient(90deg, #3b9cff 50%, #e6f1ff 50%); display: inline-block; }
+.fl-main > div:first-child [role="toolbar"] { position: relative; top: -8px; }
+.fl-sidehead { height: 30px; margin-top: 2px; }
+nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] > div button { font-weight: 500; }
+nav[aria-label="Side navigation"] a:not(.fl-task) { min-height: 0; padding-block: 5px; }
+.fl-tasks-head { padding-top: 2px; padding-bottom: 0; }
+.fl-title { font-size: 11px !important; font-weight: 700 !important; }
+.fl-task { font-size: 11px; }
+.fl-task > span:nth-child(2) { font-size: 11px; }
+.fl-main [role="log"] { padding-left: 0; }
+.fl-main [role="log"] > * { padding-left: 0; }
+.fl-tool, .fl-changes { margin-left: 12px; }
+.fl-title { margin-left: -10px; }
