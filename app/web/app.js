@@ -1,6 +1,6 @@
 // Static UI wiring for the agent shell: state, refresh cycle and event handlers.
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
-import { call, createTask, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
+import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
 import { $, describeError, el, icon, setStatus } from './dom.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_GIT, DEMO_MESSAGES, demoTasks } from './demo.js'
 import { isEffort } from './effort.js'
@@ -16,6 +16,7 @@ import {
   renderTasks,
   renderTranscript,
   renderUndoResult,
+  setProjectName,
 } from './panels.js'
 
 const REFRESH_MS = 3000
@@ -190,6 +191,12 @@ function wire() {
       const created = await createTask(fetchImpl, { text, mode: $('mode').value })
       input.value = ''
       selectTask(created.id)
+      $('composer-text').value = ''
+      try {
+        await sendMessage(fetchImpl, String(created.id), text)
+      } catch (err) {
+        setStatus('composer-status', describeTurnError(err))
+      }
       await refreshAll()
     } catch (err) {
       setStatus('sidebar-status', describeError(err))
@@ -207,12 +214,17 @@ function wire() {
     try {
       const effortValue = $('effort')?.value
       const effort = isEffort(effortValue) ? effortValue : undefined
-      await sendMessage(fetchImpl, state.activeId, content, effort)
       box.value = ''
       setStatus('composer-status', '')
+      try {
+        await sendMessage(fetchImpl, state.activeId, content, effort)
+      } catch (err) {
+        if (box.value === '') box.value = content
+        throw err
+      }
       await refreshAll()
     } catch (err) {
-      setStatus('composer-status', describeError(err))
+      setStatus('composer-status', describeTurnError(err))
     }
   }))
 
@@ -236,7 +248,10 @@ async function showServerModel() {
     const r = await call(fetchImpl, '/api/status')
     const option = $('model')?.options[0]
     if (r?.ok && option && typeof r.body?.model === 'string') option.value = option.textContent = r.body.model
-    if (r?.ok && typeof r.body?.project === 'string') $('project-name').textContent = r.body.project
+    if (r?.ok && typeof r.body?.project === 'string') {
+      $('project-name').textContent = r.body.project
+      setProjectName(r.body.project)
+    }
   } catch {
     // Keep the default label when the status call fails.
   }

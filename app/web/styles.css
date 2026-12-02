@@ -508,7 +508,20 @@ body.demo .sidebar::before {
 .topbar-nav .icon-button {
   width: 18px;
   height: 18px;
+  padding: 0;
   color: var(--muted);
+}
+
+.topbar-nav .icon-button .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  overflow: visible;
+}
+
+/* Real app (no fake traffic lights): the nav buttons own a clean row above the nav list */
+body:not(.demo) .sidebar {
+  padding-top: 38px;
 }
 
 .topbar-title {

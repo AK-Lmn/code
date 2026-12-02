@@ -283,3 +283,13 @@ describe('/api/undo', () => {
     expect((await call('/api/undo?task=ghost')).status).toBe(404)
   })
 })
+
+test('a failed inference turn carries only status and kind in detail', async () => {
+  const err = Object.assign(new Error('inference 402 sk-secret'), { name: 'InferenceError', status: 402, kind: 'client' })
+  const { call } = setup({ runTurn: async () => { throw err } })
+  await call('/api/tasks', 'POST', { goal: goalBody })
+  const r = await call('/api/tasks/task-1/messages', 'POST', { content: 'hi' })
+  const text = await r.text()
+  expect(JSON.parse(text).detail).toEqual({ status: 402, kind: 'client' })
+  expect(text).not.toContain('sk-secret')
+})

@@ -376,3 +376,14 @@ describe('sendMessage effort field', () => {
     expect(JSON.stringify(body)).not.toMatch(/key|token|secret|auth/i)
   })
 })
+
+describe('describeTurnError', () => {
+  test('maps a 502 turn failure to a short human reason', async () => {
+    const { describeTurnError } = await import('./api.js')
+    const e = (status: number) => new ApiError('x', 502, { status })
+    expect(describeTurnError(e(402))).toContain('out of credits')
+    expect(describeTurnError(e(429))).toContain('429')
+    expect(describeTurnError(new ApiError('x', 502))).toBe('The model request failed, try again.')
+    expect(describeTurnError(new Error('boom'))).toBe('boom')
+  })
+})

@@ -37,6 +37,8 @@ export interface AgentRouteDeps {
   approvals: { status(id: string): string }
   /** Journal directory passed to undo.ts. */
   journalDir: string
+  /** Project directory; change paths are shown relative to it. */
+  projectRoot?: string
   /** Runs the agent loop for one user message. Awaited by the POST handler; absent means no loop (tests). */
   runTurn?: (taskId: string) => Promise<void>
   newId?: () => string
@@ -128,7 +130,9 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       task.session.truncate?.(transcriptBefore)
       task.goal = goalBefore
       deps.log?.(`turn failed for task ${task.id}: ${describeError(err)}`)
-      return json({ error: 'agent turn failed, retry the message', code: 'turn-failed' }, 502)
+      const e = err as { name?: string; status?: unknown; kind?: unknown }
+      const detail = e?.name === 'InferenceError' && typeof e.status === 'number' ? { status: e.status, kind: String(e.kind ?? '') } : undefined
+      return json({ error: 'agent turn failed, retry the message', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
     }
     return json(summary(task), 201)
   }
@@ -138,7 +142,12 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       const task = searchParams.get('task') ?? ''
       if (task === '') throw new InputError('task query parameter required')
       if (!lookup(task)) return json({ error: 'unknown task' }, 404)
-      return json(deps.undo.listChanges(deps.journalDir, task))
+      const summaryOut = deps.undo.listChanges(deps.journalDir, task)
+      const root = deps.projectRoot
+      if (!root) return json(summaryOut)
+      const prefix = root.endsWith('/') ? root : `${root}/`
+      const files = summaryOut.files.map((f) => (f.path.startsWith(prefix) ? { ...f, path: f.path.slice(prefix.length) } : f))
+      return json({ ...summaryOut, files })
     }
     if (req.method === 'POST') {
       const body = await readJson(req)

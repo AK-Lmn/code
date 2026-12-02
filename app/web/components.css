@@ -543,7 +543,10 @@ button:disabled {
 
 .git-row .git-trail.muted {
   flex: 0 1 auto;
-  font-size: 15px;
+  font-size: 10px;
+  color: var(--muted);
+  text-align: right;
+  margin-left: auto;
 }
 
 .git-hint {

@@ -69,6 +69,7 @@ export function start(port = 0, deps: Deps = {}) {
     undo: runtime.undo,
     approvals: { status: approval.status },
     journalDir: dataDir,
+    projectRoot: deps.projectRoot ?? process.cwd(),
     runTurn: runtime.runTurn,
     log: (line) => console.error(redact(line, safeKey())),
   })
@@ -101,7 +102,7 @@ export function start(port = 0, deps: Deps = {}) {
           const r = await chat({ baseUrl, key, model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch })
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
-        if (pathname === '/api/git') return handleGit(req, opts)
+        if (pathname === '/api/git') return handleGit(req, opts, { repo: deps.projectRoot ?? process.cwd() })
         if (pathname === '/') return serveFile('index.html', HEADERS)
         return json({ error: 'not found' }, 404)
       } catch (e) {

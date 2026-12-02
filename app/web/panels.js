@@ -117,8 +117,13 @@ function activityLine(text) {
 }
 
 // Project name for the sidebar group. Tasks carry no project yet, so they fall into one "Tasks" group.
+let serverProject = ''
+export function setProjectName(name) {
+  serverProject = typeof name === 'string' ? name.trim() : ''
+}
+
 function projectName(task) {
-  return typeof task?.project === 'string' && task.project.trim() !== '' ? task.project.trim() : 'Tasks'
+  return typeof task?.project === 'string' && task.project.trim() !== '' ? task.project.trim() : serverProject || 'Tasks'
 }
 
 function taskRow(t) {

@@ -190,3 +190,15 @@ test('status reports the project folder basename only', async () => {
   expect(b.project).not.toContain('/')
   expect(b.project.length).toBeGreaterThan(0)
 })
+test('/api/git follows projectRoot, not the process cwd', async () => {
+  const mk = () => mkdtempSync(join(tmpdir(), 'proj-'))
+  const repo = mk()
+  Bun.spawnSync(['git', 'init', '-q', '-b', 'master'], { cwd: repo })
+  writeFileSync(join(repo, 'add.ts'), 'x\n')
+  for (const [dir, check] of [[repo, (b: any) => { expect(b.branch).toBe('master'); expect(b.files.map((f: any) => f.path)).toContain('add.ts') }], [mk(), (b: any) => expect(b.ok).toBe(false)]] as const) {
+    const p = start(0, { keyPath, fetch: fakeFetch, projectRoot: dir })
+    try {
+      check(await (await fetch(p.url + '/api/git', { headers: { authorization: `Bearer ${p.token}`, origin: p.url } })).json())
+    } finally { p.server.stop(true) }
+  }
+})
