@@ -20,6 +20,8 @@ import { NavIcon } from '@astryxdesign/core/NavIcon'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Popover } from '@astryxdesign/core/Popover'
 import { TreeList } from '@astryxdesign/core/TreeList'
+import { Item } from '@astryxdesign/core/Item'
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { TextInput } from '@astryxdesign/core/TextInput'
@@ -67,6 +69,7 @@ import {
   BookOpenIcon,
   ClipboardDocumentIcon,
   TrashIcon,
+  MagnifyingGlassIcon,
   ArrowsPointingOutIcon,
   GlobeAltIcon,
   ChatBubbleLeftEllipsisIcon,
@@ -356,7 +359,7 @@ const TAB_META = {
   browser: { label: 'Browser', icon: GlobeAltIcon },
 }
 
-function treeOf(paths) {
+function treeOf(paths, onPick, selected) {
   const root = []
   for (const full of paths) {
     const parts = full.split('/')
@@ -365,8 +368,9 @@ function treeOf(paths) {
       const id = parts.slice(0, i + 1).join('/')
       let node = level.find((n) => n.id === id)
       if (!node) {
-        node = { id, label: name, startContent: <FileMark path={i === parts.length - 1 ? full : 'x.dir'} isDir={i < parts.length - 1} /> }
-        if (i < parts.length - 1) { node.children = []; node.isExpanded = true }
+        const isDir = i < parts.length - 1
+        node = { id, label: name, startContent: <FileMark path={isDir ? 'x.dir' : full} isDir={isDir} /> }
+        if (isDir) { node.children = []; node.isExpanded = true } else { node.onClick = () => onPick(full); node.isSelected = full === selected }
         level.push(node)
       }
       level = node.children ?? level
@@ -376,25 +380,47 @@ function treeOf(paths) {
 }
 
 function FilesView({ agent }) {
-  const paths = (agent.git?.rows ?? []).map((r) => r.path)
-  if (!paths.length) return <EmptyState isCompact icon={<Icon icon={FolderIcon} size="md" />} title="No changed files" description="Files the agent changes in this project show up here." />
+  const [filter, setFilter] = useState('')
+  const [picked, setPicked] = useState('')
+  const all = (agent.git?.rows ?? []).map((r) => r.path)
+  const paths = all.filter((p) => p.toLowerCase().includes(filter.toLowerCase()))
+  const sel = picked || all[0] || ''
+  const row = (agent.git?.rows ?? []).find((r) => r.path === sel)
+  const stat = agent.changes?.files.find((f) => f.path === sel)
+  if (!all.length) return <EmptyState isCompact icon={<Icon icon={FolderIcon} size="md" />} title="No changed files" description="Files the agent changes in this project show up here." />
   return (
-    <div className="fl-pane">
-      <Text type="supporting" color="secondary">Changed files</Text>
-      <TreeList aria-label="Changed files" density="compact" items={treeOf(paths)} />
-    </div>
+    <VStack gap={3} className="fl-pane">
+      <TextInput label="Filter files" isLabelHidden size="sm" value={filter} onChange={setFilter} placeholder="Filter files" startIcon={MagnifyingGlassIcon} hasClear />
+      <TreeList aria-label="Changed files" density="compact" items={treeOf(paths, setPicked, sel)} />
+      {sel && (
+        <VStack gap={2}>
+          <Heading level={3} accessibilityLevel={2} maxLines={1}>{sel.split('/').pop()}</Heading>
+          <Text type="supporting" color="secondary" maxLines={1}>{sel}</Text>
+          <MetadataList>
+            <MetadataListItem label="Status">{row?.statusLabel ?? 'Changed'}</MetadataListItem>
+            {stat && <MetadataListItem label="Added">+{stat.added}</MetadataListItem>}
+            {stat && <MetadataListItem label="Removed">−{stat.removed}</MetadataListItem>}
+          </MetadataList>
+        </VStack>
+      )}
+    </VStack>
   )
 }
 
 function TerminalView({ agent }) {
-  const cmds = []
-  for (const row of agent.rows) if (row.kind === 'group') for (const it of row.items) { const m = it.text.match(/^Ran (.*?)( Failed)?$/); if (m) cmds.push(`$ ${m[1]}${m[2] ? '   # failed' : ''}`) }
-  if (!cmds.length) return <EmptyState isCompact icon={<Icon icon={TermIcon} size="md" />} title="No commands yet" description="Commands the agent runs are listed here. This view is read-only." />
+  const [tab, setTab] = useState('terminal')
+  const ran = []
+  for (const row of agent.rows) if (row.kind === 'group') for (const it of row.items) { const m = it.text.match(/^Ran (.*?)( Failed)?$/); if (m) ran.push({ cmd: m[1], failed: !!m[2] }) }
+  const failed = ran.filter((r) => r.failed)
+  const code = (tab === 'terminal' ? ran.map((r) => `$ ${r.cmd}`) : failed.map((r) => `$ ${r.cmd}\n  exited with an error`)).join('\n')
   return (
-    <div className="fl-pane">
-      <Text type="supporting" color="secondary">Commands the agent ran (read-only)</Text>
-      <CodeBlock code={cmds.join('\n')} language="bash" hasCopyButton size="sm" />
-    </div>
+    <VStack gap={2} className="fl-pane">
+      <TabList size="sm" value={tab} onChange={setTab} aria-label="Terminal sections">
+        <Tab value="terminal" label="Terminal" />
+        <Tab value="problems" label={`Problems${failed.length ? ` (${failed.length})` : ''}`} />
+      </TabList>
+      {code ? <CodeBlock code={code} language="bash" hasCopyButton size="sm" /> : <EmptyState isCompact icon={<Icon icon={TermIcon} size="md" />} title={tab === 'terminal' ? 'No commands yet' : 'No problems'} description="Commands the agent runs are listed here. This view is read-only." />}
+    </VStack>
   )
 }
 
@@ -539,34 +565,33 @@ function Details({ agent }) {
   const { git, goal, approvals, changes } = agent
   const [open, setOpen] = useState(false)
   return (
-    <div className="fl-details">
-      <section className="fl-card">
-        <h2>Git tools</h2>
-        <div className="fl-row fl-click" role="button" tabIndex={0} aria-expanded={open} onClick={() => setOpen((v) => !v)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setOpen((v) => !v)}><Icon icon={DocumentTextIcon} size="sm" /><span>Changes</span><span className="fl-spacer" />{changes && <><span className="pos">+{changes.added}</span><span className="neg">-{changes.removed}</span></>}</div>
-        <div className="fl-row"><Icon icon={CodeBracketIcon} size="sm" /><span>{git?.error ? git.error : git?.branchLabel || 'no branch'}</span><Icon icon={ChevronDownIcon} size="sm" color="secondary" /></div>
-        <div className="fl-row"><Icon icon={ArrowPathIcon} size="sm" /><span>Commit</span><Icon icon={EllipsisHorizontalIcon} size="sm" color="secondary" /></div>
-        {open && git && !git.error && git.rows.length > 0 && git.rows.map((r) => (
-          <div key={r.key} className="fl-row fl-row-sub"><FileMark path={r.path} /><span>{r.path}</span><span className="fl-spacer" /><span className="fl-muted">{r.statusLabel}</span></div>
+    <VStack gap={0} className="fl-details">
+      <VStack gap={1} className="fl-card">
+        <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
+        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label="Changes" onClick={() => setOpen((v) => !v)} endContent={changes ? <HStack gap={2}><span className="pos">+{changes.added}</span><span className="neg">−{changes.removed}</span></HStack> : undefined} />
+        <Item density="compact" startContent={<Icon icon={CodeBracketIcon} size="sm" />} label={git?.error ? git.error : git?.branchLabel || 'no branch'} endContent={<Icon icon={ChevronDownIcon} size="sm" color="secondary" />} />
+        <Item density="compact" startContent={<Icon icon={ArrowPathIcon} size="sm" />} label="Commit" endContent={<Icon icon={EllipsisHorizontalIcon} size="sm" color="secondary" />} />
+        {open && git && !git.error && git.rows.map((r) => (
+          <Item key={r.key} density="compact" startContent={<FileMark path={r.path} />} label={r.path} endContent={<Text type="supporting" color="secondary">{r.statusLabel}</Text>} />
         ))}
-        {approvals.length > 0 && <h3 className="fl-sub">Approvals</h3>}
         {approvals.map((a) => (
-          <div key={a.id} className="fl-approval"><b>{a.title}</b><span className="fl-muted">{a.summary}</span><span className="fl-muted">{a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page (link in your terminal).</span></div>
+          <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page (link in your terminal).`} />
         ))}
-      </section>
-      <section className="fl-card">
-        <h2>Goal<span className="fl-spacer" /><span className="fl-muted fl-h2-r">{goal?.statusLabel === 'Done' ? 'Complete' : goal?.statusLabel}</span></h2>
-        {goal ? (
-          <div className="fl-row fl-goal"><Icon icon={ViewfinderCircleIcon} size="sm" /><div><div>{goal.text}</div><div className="fl-muted">{goal.meta}</div></div></div>
-        ) : <p className="fl-muted">No goal for this task.</p>}
-      </section>
-      <section className="fl-card">
-        <h2>Progress</h2>
+      </VStack>
+      <Divider />
+      <VStack gap={1} className="fl-card">
+        <HStack><Text as="h2" type="supporting" color="secondary" className="fl-h">Goal</Text><span className="fl-spacer" /><Text type="supporting" color="secondary">{goal?.statusLabel === 'Done' ? 'Complete' : goal?.statusLabel}</Text></HStack>
+        {goal ? <Item density="compact" align="start" startContent={<Icon icon={ViewfinderCircleIcon} size="sm" />} label={goal.text} labelLines={3} description={goal.meta} /> : <Text color="secondary">No goal for this task.</Text>}
+      </VStack>
+      <Divider />
+      <VStack gap={1} className="fl-card">
+        <Text as="h2" type="supporting" color="secondary" className="fl-h">Progress</Text>
         {goal ? goal.checklist.map((i) => (
-          <div key={i.id} className={i.done ? 'fl-check done' : 'fl-check'}><Icon icon={CheckCircleIcon} size="sm" /><span>{i.label}</span></div>
-        )) : <p className="fl-muted">Nothing to show yet.</p>}
-        {goal && goal.budget.ceiling > 0 && <p className="fl-muted">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</p>}
-      </section>
-    </div>
+          <Item key={i.id} density="compact" align="start" className={i.done ? 'fl-check done' : 'fl-check'} startContent={<Icon icon={CheckCircleIcon} size="sm" />} label={i.label} labelLines={3} />
+        )) : <Text color="secondary">Nothing to show yet.</Text>}
+        {goal && goal.budget.ceiling > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
+      </VStack>
+    </VStack>
   )
 }
 

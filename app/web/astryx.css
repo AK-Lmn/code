@@ -4380,3 +4380,8 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .fl-pct { min-width: 38px; text-align: right; }
 .fl-env { font-size: 12px; }
+.fl-check.done { color: var(--color-text-secondary, #7d7d7d); }
+.fl-check.done > * { text-decoration: line-through; }
+.fl-check.done svg { color: #3fb950; }
+.fl-details .pos, .fl-details .neg { font-size: 10.3px; }
+.fl-h { font-weight: 400; margin: 0; }
