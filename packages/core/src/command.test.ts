@@ -49,6 +49,15 @@ test('rejects non-array, empty, non-string and empty-program argv', () => {
   expect(validateCommand(['ls', null], ROOT).ok).toBe(false)
   expect(validateCommand([''], ROOT).ok).toBe(false)
 })
+test('denies inline code on versioned interpreter names and attached flags (ADR-114 s.2)', () => {
+  const bypass: string[][] = [
+    ['python3.12', '-c', 'print(1)'], ['python3', '-cprint(1)'], ['node22', '-e', '1'],
+    ['node', '--require', 'x.js'], ['node', '--import=x.mjs'], ['python3.12', '-Sc', 'x'],
+    ['bun', '-eprint(1)'], ['/usr/bin/python3.12', '-c', 'x'], ['perl5.36', '-e', '1'],
+    ['deno1.4', 'eval', '1'],
+  ]
+  for (const argv of bypass) expect(validateCommand(argv, ROOT).ok).toBe(false)
+})
 test('cwd must be the project root; the model cannot pick another', () => {
   expect(validateCommand(['ls'], ROOT, ROOT)).toEqual({ ok: true })
   expect(validateCommand(['ls'], ROOT, '/etc').ok).toBe(false)

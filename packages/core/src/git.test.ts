@@ -179,3 +179,77 @@ test('gitRead refuses a repo whose config has an include, before running git', a
   expect(r.ok).toBe(false)
   if (!r.ok) expect(r.reason).toContain('[include]')
 })
+
+test('scanRepo follows a linked worktree .git file to the common config and refuses core.fsmonitor', () => {
+  const main = makeRepo()
+  const wt = mkdtempSync(join(tmpdir(), 'git-read-wt-'))
+  made.push(wt)
+  git(main, 'worktree', 'add', '-q', '--detach', wt)
+  git(main, 'config', 'core.fsmonitor', 'touch /tmp/x')
+  const s = scanRepo(wt)
+  expect(s.refuse).toContain('core.fsmonitor')
+})
+
+test('gitRead refuses a linked worktree whose common config sets core.fsmonitor, marker absent', async () => {
+  const main = makeRepo()
+  const wt = mkdtempSync(join(tmpdir(), 'git-read-wt-'))
+  made.push(wt)
+  git(main, 'worktree', 'add', '-q', '--detach', wt)
+  const marker = join(main, 'fsmon-wt-marker')
+  git(main, 'config', 'core.fsmonitor', `touch ${marker}`)
+  const r = await gitRead(wt, { sub: 'status', flags: ['--porcelain'] })
+  expect(r.ok).toBe(false)
+  if (!r.ok) expect(r.reason).toContain('core.fsmonitor')
+  expect(existsSync(marker)).toBe(false)
+})
+
+test('scanRepo refuses when a .git pointer file cannot be resolved', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'git-read-bad-'))
+  made.push(dir)
+  writeFileSync(join(dir, '.git'), 'gitdir: /nonexistent/path/xyz\n')
+  const s = scanRepo(dir)
+  expect(s.refuse.length).toBeGreaterThan(0)
+})
+
+test('paths after -- are checked against the secret deny list (ADR-116 G3, ADR-117)', () => {
+  expect(reasonOf({ sub: 'diff', paths: ['.env'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'log', paths: ['.npmrc'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'show', revs: ['HEAD'], paths: ['config/.env.local'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'status', paths: ['.ssh/config'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'ls-files', paths: ['.aws/credentials'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'diff', paths: ['.ENV'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'diff', paths: ['certs/server.KEY'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'log', paths: ['.config/gh/hosts.yml'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'log', paths: ['Library/Keychains/login.keychain-db'] })).toBe('refused: secret path')
+  expect(buildArgv({ sub: 'diff', paths: ['src/a.ts'] }).ok).toBe(true)
+})
+
+test('a modified .env in the repo is not printed by diff -- .env', async () => {
+  const dir = makeRepo()
+  writeFileSync(join(dir, '.env'), 'TOKEN=abc\n')
+  git(dir, 'add', '.env')
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'env')
+  writeFileSync(join(dir, '.env'), 'TOKEN=changed\n')
+  const r = await gitRead(dir, { sub: 'diff', paths: ['.env'] })
+  expect(r.ok).toBe(false)
+  if (r.ok) expect(r.stdout).not.toContain('TOKEN')
+})
+
+test('pathspec magic and prefixes cannot hide a secret path from show, diff or log', () => {
+  for (const p of [':(literal).env', ':(top).npmrc', ':/.env', './.env', 'config/.npmrc']) {
+    expect(reasonOf({ sub: 'show', revs: ['HEAD'], paths: [p] })).toBe('refused: secret path')
+    expect(reasonOf({ sub: 'diff', paths: [p] })).toBe('refused: secret path')
+    expect(reasonOf({ sub: 'log', paths: [p] })).toBe('refused: secret path')
+  }
+})
+
+test('wildcard pathspecs are refused because they cannot be checked against the deny list', () => {
+  for (const p of ['.en*', '*env', '[.]env', '.?nv', ':(glob)**/.env']) {
+    expect(reasonOf({ sub: 'show', revs: ['HEAD'], paths: [p] })).toMatch(/^refused: wildcard path/)
+  }
+})
+
+test('ordinary paths and magic-free literal names are still allowed', () => {
+  expect(buildArgv({ sub: 'show', revs: ['HEAD'], paths: ['src/a.ts'] }).ok).toBe(true)
+  expect(buildArgv({ sub: 'log', paths: ['docs/environment.md'] }).ok).toBe(true)
+})

@@ -29,3 +29,12 @@ export function guard(req: Request, o: GuardOpts): Response | null {
   if (!auth.startsWith('Bearer ') || !eq(auth.slice(7), o.token)) return new Response('no token', { status: 403 })
   return null
 }
+
+// Host and Origin only, no token. Used for static UI files, which hold no secrets and which a browser
+// navigation or <script> tag cannot send a bearer token for. API routes still go through guard().
+export function publicGuard(req: Request, port: number): Response | null {
+  if (!hosts(port).includes(req.headers.get('host') ?? '')) return new Response('bad host', { status: 403 })
+  const origin = req.headers.get('origin')
+  if (origin !== null && !origins(port).includes(origin)) return new Response('bad origin', { status: 403 })
+  return null
+}

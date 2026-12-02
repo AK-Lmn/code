@@ -135,5 +135,19 @@ export function startApprovalServer(opts: ApprovalOpts) {
       return json({ error: 'not found' }, 404)
     },
   })
+  // Port 0 asks the OS for a free port; the Origin check reads opts.port on every request, so record it.
+  if (opts.port === 0) opts.port = server.port as number
   return { server, url: `http://127.0.0.1:${server.port}`, mint, status }
+}
+
+/** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */
+export function startApprovals(opts: ApprovalOpts) {
+  const s = startApprovalServer(opts)
+  return {
+    server: s.server,
+    url: s.url,
+    secret: opts.secret,
+    status: s.status,
+    open: (payload: unknown): string => s.mint(payload).approvalId,
+  }
 }

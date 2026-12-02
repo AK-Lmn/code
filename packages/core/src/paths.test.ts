@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PathError, isSecretPath, redact, resolveInProject } from './paths'
+import { redact as unifiedRedact } from './redact'
 
 let base: string
 let root: string
@@ -105,6 +106,24 @@ test('isSecretPath covers the deny list', () => {
   }
 })
 
+test('isSecretPath is case-insensitive for the deny list (case-insensitive APFS)', () => {
+  const home = '/Users/someone'
+  for (const p of [
+    '/repo/.ENV',
+    '/repo/.Env.Local',
+    '/repo/KEY.PEM',
+    '/repo/ID_RSA',
+    `${home}/.SSH/id_rsa`,
+    `${home}/.AWS/credentials`,
+    `${home}/.NETRC`,
+    `${home}/.NpmRc`,
+    `${home}/Library/keychains/login.keychain-db`,
+    `${home}/.Config/GH/hosts.yml`,
+  ]) {
+    expect(isSecretPath(p)).toBe(true)
+  }
+})
+
 test('isSecretPath allows ordinary files and near-miss names', () => {
   for (const p of [
     '/repo/src/index.ts',
@@ -141,4 +160,11 @@ test('redact masks the exact stored key and leaves other text alone', () => {
   expect(redact('key is sk-local-12345678 ok', 'sk-local-12345678')).toBe('key is [redacted] ok')
   expect(redact('nothing here', null)).toBe('nothing here')
   expect(redact('plain fi-short text')).toBe('plain fi-short text')
+})
+
+test('paths redact is the unified redact: masks truncated PEM and Bearer tokens', () => {
+  expect(redact('head\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc def')).toBe('head\n[redacted]')
+  expect(redact('Authorization: Bearer abcdefgh12345678')).toBe('Authorization: Bearer [redacted]')
+  const sample = 'a ghp_' + 'a'.repeat(36) + ' b -----BEGIN RSA PRIVATE KEY-----\nxx'
+  expect(redact(sample)).toBe(unifiedRedact(sample))
 })

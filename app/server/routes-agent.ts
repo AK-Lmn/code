@@ -34,6 +34,8 @@ export interface AgentRouteDeps {
   approvals: { status(id: string): string }
   /** Journal directory passed to undo.ts. */
   journalDir: string
+  /** Runs the agent loop for one user message. Awaited by the POST handler; absent means no loop (tests). */
+  runTurn?: (taskId: string) => Promise<void>
   newId?: () => string
 }
 
@@ -108,6 +110,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (typeof body.content !== 'string' || body.content.trim() === '') throw new InputError('content must be a non-empty string')
     task.session.append({ role: 'user', content: body.content })
     if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
+    if (deps.runTurn) await deps.runTurn(task.id)
     return json(summary(task), 201)
   }
 

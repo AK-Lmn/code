@@ -13,7 +13,17 @@ import {
 } from './panels.js'
 
 const REFRESH_MS = 3000
-const fetchImpl = (...args) => fetch(...args)
+
+// The launch token arrives in the URL fragment (never a query string, which would reach the server log).
+// It is read once, removed from the address bar, and sent only as a Bearer header on API calls.
+function takeToken() {
+  const token = location.hash.slice(1)
+  if (token !== '') history.replaceState(null, '', location.pathname + location.search)
+  return token
+}
+const TOKEN = takeToken()
+const fetchImpl = (url, init = {}) =>
+  fetch(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${TOKEN}` } })
 
 const state = { tasks: [], activeId: null, git: null, busy: false }
 

@@ -1,0 +1,138 @@
+// Per-task agent runtime: wires session.ts (mode, transcript), the executor (tools/executor.ts), the agent
+// loop (loop.ts) and the provider chat into the object routes-agent.ts expects. Approvals are minted on the
+// approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
+import type { Mode } from '../../packages/core/src/gate'
+import { runAgent, type ChatFn } from '../../packages/core/src/loop'
+import type { Msg, ToolCall as ProviderCall } from '../../packages/core/src/provider'
+import { TOOLS, CLEAN } from '../../packages/core/src/modes'
+import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
+import { createExecutor } from '../../packages/core/src/tools/executor'
+import { listChanges, undoTask } from '../../packages/core/src/undo'
+import type { AgentSession } from './routes-agent'
+
+export interface ApprovalPort {
+  open(payload: unknown): string
+  status(id: string): string
+}
+
+export interface RuntimeOpts {
+  chat: ChatFn
+  root: string
+  dataDir: string
+  approvals: ApprovalPort
+  approvalTtlMs?: number
+  pollMs?: number
+  maxSteps?: number
+}
+
+// The exact object the approval page must hash and echo back. Keys are canonicalised by approval.ts.
+export function approvalPayload(taskId: string, call: { name: string; args: unknown }) {
+  return { task: taskId, tool: call.name, args: call.args }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+interface Card { call: ProviderCall; expiresAt: number }
+
+export class TaskAgent implements AgentSession {
+  readonly id: string
+  readonly session: Session
+  private history: Msg[] = []
+  private readonly cards = new Map<string, Card>()
+  private queue: Promise<void> = Promise.resolve()
+  private readonly exec: ReturnType<typeof createExecutor>
+  private readonly o: RuntimeOpts
+
+  constructor(o: RuntimeOpts, id: string, mode: Mode) {
+    this.o = o
+    this.id = id
+    // tokenCeiling is 0 because provider.chat returns no usage; the ceiling is not charged yet (see report).
+    this.session = new Session({ id, mode, tokenCeiling: 0, executor: async () => ({ output: '' }) })
+    // The loop's gate is authoritative; the executor re-checks mode and runs only what the loop allowed.
+    this.exec = createExecutor({
+      env: { root: o.root, dataDir: o.dataDir },
+      state: () => ({ mode: this.session.mode, taint: CLEAN }),
+      taskId: id,
+    })
+  }
+
+  get messages(): readonly Message[] {
+    return this.session.messages
+  }
+
+  // Called by routes-agent for user messages. Keeps the loop history and the transcript in step.
+  append(msg: Message): void {
+    this.session.append(msg)
+    this.history.push({ role: msg.role, content: msg.content })
+  }
+
+  // Approval cards still waiting for a decision on the approval origin.
+  pending(): readonly PendingApproval[] {
+    const out: PendingApproval[] = []
+    for (const [id, c] of this.cards) {
+      if (this.o.approvals.status(id) !== 'pending') continue
+      const call: SessionCall = { id: c.call.id, name: c.call.name, args: (c.call.args ?? {}) as Record<string, unknown> }
+      out.push({ id, call, expiresAt: c.expiresAt })
+    }
+    return out
+  }
+
+  // One turn at a time per task: concurrent POSTs queue behind the running loop.
+  run(): Promise<void> {
+    const next = this.queue.then(() => this.runOnce())
+    this.queue = next.catch(() => undefined)
+    return next
+  }
+
+  private async runOnce(): Promise<void> {
+    const before = this.history.length
+    const result = await runAgent({
+      chat: this.o.chat,
+      mode: this.session.mode,
+      execute: async (call) => (await this.exec({ id: call.id, name: call.name, args: call.args as Record<string, unknown> })).output,
+      approve: (call) => this.awaitApproval(call),
+      messages: [...this.history],
+      maxSteps: this.o.maxSteps ?? 6,
+      tools: TOOLS,
+    })
+    this.history = result.messages
+    for (const m of result.messages.slice(before)) this.session.append({ role: m.role, content: m.content })
+  }
+
+  // Mints an approval on the approval origin and polls its status until a decision or expiry.
+  private async awaitApproval(call: ProviderCall): Promise<boolean> {
+    const approvalId = this.o.approvals.open(approvalPayload(this.id, call))
+    this.cards.set(approvalId, { call, expiresAt: Date.now() + (this.o.approvalTtlMs ?? 10 * 60 * 1000) })
+    try {
+      for (;;) {
+        const st = this.o.approvals.status(approvalId)
+        if (st === 'approved') return true
+        if (st !== 'pending') return false
+        await sleep(this.o.pollMs ?? 250)
+      }
+    } finally {
+      this.cards.delete(approvalId)
+    }
+  }
+}
+
+export interface AgentRuntime {
+  openSession(taskId: string, mode: Mode): TaskAgent
+  runTurn(taskId: string): Promise<void>
+  undo: { listChanges: typeof listChanges; undoTask: typeof undoTask }
+}
+
+export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
+  const agents = new Map<string, TaskAgent>()
+  return {
+    openSession: (taskId, mode) => {
+      const agent = new TaskAgent(o, taskId, mode)
+      agents.set(taskId, agent)
+      return agent
+    },
+    runTurn: async (taskId) => {
+      await agents.get(taskId)?.run()
+    },
+    undo: { listChanges, undoTask },
+  }
+}
