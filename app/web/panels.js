@@ -27,7 +27,7 @@ export function isoOrEmpty(ms) {
 
 // Verbs the agent uses at the start of a tool-activity line, with the icon each one shows.
 const VERB_ICON = {
-  Explored: 'folder',
+  Explored: 'search',
   Listed: 'folder',
   Read: 'folder',
   Searched: 'search',
@@ -144,7 +144,7 @@ function taskRow(t) {
         'span',
         { class: 'task-trail' },
         relativeTime(t.time) !== '' ? el('span', { class: 'task-age muted small' }, relativeTime(t.time)) : null,
-        icon('archive', 'icon task-archive'),
+        icon('archive-up', 'icon task-archive'),
       ),
     ),
   )
@@ -170,7 +170,12 @@ function paintTopbar() {
     nav = el('div', { id: 'topbar-nav', class: 'topbar-nav' })
     title.before(nav)
   }
-  nav.replaceChildren(iconButton('sidebar', 'Toggle sidebar'), iconButton('back', 'Back'), iconButton('forward', 'Forward'))
+  nav.replaceChildren(
+    iconButton('sidebar', 'Toggle sidebar'),
+    iconButton('back', 'Back'),
+    iconButton('forward', 'Forward'),
+    iconButton('new-chat', 'New chat'),
+  )
 
   let chips = $('topbar-chips')
   if (!chips) {
@@ -186,10 +191,10 @@ function paintTopbar() {
   const right = el(
     'div',
     { class: 'topbar-actions' },
-    el('button', { type: 'button', class: 'icon-button open-in', title: 'Open in', disabled: true }, icon('pencil'), icon('chevron')),
-    iconButton('commit', 'Changes'),
+    el('button', { type: 'button', class: 'icon-button open-in', title: 'Open in', disabled: true }, icon('finder'), icon('chevron')),
+    iconButton('changes', 'Changes', 'active'),
     iconButton('terminal', 'Terminal'),
-    iconButton('sidebar', 'Side panel', 'active'),
+    iconButton('panel-right', 'Side panel'),
   )
   chips.replaceChildren(el('div', { class: 'topbar-chip-group' }, left), right)
 }
@@ -312,7 +317,7 @@ function rowNode(row) {
   return el(
     'div',
     { class: row.role === 'user' ? 'message user' : 'message' },
-    el('div', { class: 'message-label' }, row.label),
+    row.role === 'user' ? el('div', { class: 'message-label' }, row.label) : null,
     el('div', { class: 'message-text' }, richNodes(row.text, 'prose')),
   )
 }
@@ -408,8 +413,7 @@ export function renderGoal(goal) {
     ? [el('p', { class: 'muted small' }, 'No checklist items yet. The agent adds them as it plans the goal.')]
     : [
         el('progress', { value: card.progress.done, max: card.progress.total, 'aria-label': 'Checklist progress' }),
-        el('p', { class: 'muted small' }, `${card.progress.done} of ${card.progress.total} checklist items`),
-        el(
+          el(
           'ul',
           { class: 'checklist' },
           card.checklist.map((i) =>
@@ -478,11 +482,6 @@ export function renderGit(git) {
       el('span', { class: 'git-trail muted' }, latest),
     ),
     el('hr', { class: 'hairline' }),
-    el(
-      'ul',
-      { class: 'git-list' },
-      p.changes.map((c) => el('li', { class: 'git-change' }, fileChip(c.path), el('span', { class: 'muted small' }, c.label))),
-    ),
   )
 }
 
@@ -525,11 +524,6 @@ function paintGitView(v) {
     ),
     el('hr', { class: 'hairline' }),
     el('p', { class: 'muted small' }, v.empty ? v.emptyText : v.summary),
-    el(
-      'ul',
-      { class: 'git-list' },
-      v.rows.map((r) => el('li', { class: 'git-change', title: r.key }, fileChip(r.path), el('span', { class: 'muted small' }, `${r.statusLabel} ${r.stats}`))),
-    ),
     v.commitDraft ? el('pre', { class: 'git-draft' }, v.commitDraft) : null,
     v.sensitive.length ? el('p', { class: 'muted small' }, `Sensitive: ${v.sensitive.join(', ')}`) : null,
   ].filter(Boolean))
@@ -548,6 +542,9 @@ function approvalExpiry(c) {
 export function renderApprovals(pending) {
   const cards = approvalCards(pending, Date.now())
   const box = $('approval-cards')
+  // With nothing waiting the whole Approvals block is hidden, as in the reference card.
+  const section = box?.closest?.('.approvals-block')
+  if (section) section.hidden = cards.length === 0
   if (unchanged('approvals', box, JSON.stringify(cards.map((c) => [c.id, c.title, c.summary, c.expired, Math.ceil(c.remainingMs / 1000)])))) return
   if (cards.length === 0) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'Nothing waiting for approval.'))

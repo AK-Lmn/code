@@ -209,7 +209,7 @@ describe('transcript tool lines', () => {
     expect(lines).toHaveLength(3)
 
     expect(q(lines[0], '.activity-verb').textContent).toBe('Explored')
-    expect(q(lines[0], 'use').getAttribute('href')).toBe('#i-folder')
+    expect(q(lines[0], 'use').getAttribute('href')).toBe('#i-search')
     expect(q(lines[0], '.file-name').textContent).toBe('src/app.js')
     expect(q(lines[0], '.file-type').textContent).toBe('JS')
 
@@ -318,9 +318,8 @@ describe('git tools rows', () => {
     expect(q(rows[1], '.git-label').textContent).toBe('feature/x')
     expect(q(rows[2], '.git-trail').textContent).toBe('feat: add panel')
 
-    const changes = qa(box, 'li.git-change')
-    expect(q(changes[0], '.small').textContent).toBe('Modified')
-    expect(q(changes[1], '.small').textContent).toBe('Untracked')
+    // The Git tools card lists no files; the files-changed card under the transcript carries them.
+    expect(qa(box, 'li.git-change')).toHaveLength(0)
     expect(panel('topbar-chips').textContent).toContain('feature/x')
   })
 

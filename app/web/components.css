@@ -1006,3 +1006,318 @@ progress {
   text-decoration: line-through;
   text-decoration-color: #5a5a5a;
 }
+
+/* Pixel pass against the ZCode reference (2x capture, CSS px = reference px / 2).
+   Values are px because the reference was measured in device px at a 1000px-wide window. */
+.transcript {
+  max-width: 481px;
+  padding: 26px 0 12px;
+  gap: 16px;
+}
+
+.message-text {
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.inline-code {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.steps-summary,
+.activity-line,
+.file-chip,
+.changes-head,
+.change-row {
+  font-size: 11px;
+}
+
+.activity-line {
+  line-height: 15px;
+}
+
+.file-chip {
+  line-height: 13px;
+}
+
+.card {
+  border-radius: 18px;
+  padding: 13px;
+}
+
+.git-row {
+  min-height: 25px;
+  font-size: 11px;
+  gap: 6px;
+}
+
+#git-panel .git-row,
+#git-panel .git-change,
+.git-hint {
+  min-height: 25px;
+}
+
+.git-hint {
+  font-size: 10px;
+}
+
+.git-icon,
+.git-chevron {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+}
+
+.checklist {
+  gap: 5px;
+}
+
+.checklist li {
+  font-size: 11px;
+  line-height: 13px;
+}
+
+.check-mark,
+.check-icon {
+  width: 11px;
+  height: 11px;
+}
+
+.goal-title {
+  font-size: 11px;
+  line-height: 13.5px;
+}
+
+.goal-card {
+  padding: 10px;
+  border-radius: 9px;
+}
+
+.composer {
+  width: 506px;
+  max-width: calc(100% - 24px);
+  border-radius: 18px;
+  padding: 8px 11px 11px;
+}
+
+.composer textarea {
+  font-size: 10px;
+  line-height: 15px;
+  min-height: 22px;
+}
+
+.composer-row {
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.composer-row .select-pill,
+.select-pill {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+.composer-row .round-btn,
+.round-btn,
+.composer-row .send-btn,
+.send-btn {
+  width: 20px;
+  height: 20px;
+}
+
+.send-btn .icon,
+.round-btn .icon {
+  width: 10px;
+  height: 10px;
+}
+
+/* Pixel pass 2 (ZCode reference, CSS px = reference px / 2). Topbar chips, transcript tool commands,
+   composer pills, and the right-hand cards. */
+.chip.branch-chip,
+.chip.folder-chip {
+  height: 18px;
+  line-height: 16px;
+  border: 1px solid #3a3a3a;
+  border-radius: 9px;
+  font-size: 11px;
+}
+
+.chip.branch-chip {
+  padding: 0 9px 0 10px;
+}
+
+.chip.folder-chip {
+  padding: 0 8px 0 4px;
+}
+
+.chip.branch-chip .icon,
+.chip.folder-chip .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.chip.branch-chip .icon {
+  margin: 0 2px 0 0;
+}
+
+.chip.branch-chip .icon:last-child {
+  width: 10px;
+  height: 10px;
+  margin: 0 0 0 2px;
+}
+
+/* The "..." button is a bare glyph until hovered or active */
+.icon-button.chip-round,
+.chip.chip-round {
+  width: 26px;
+  height: 22px;
+  border-radius: 10px;
+  background: transparent;
+}
+
+.icon-button.chip-round:hover,
+.icon-button.chip-round.active,
+.chip.chip-round:hover {
+  background: #2b2b2b;
+}
+
+/* Tool-row commands are plain muted monospace, no chip */
+.inline-code.command {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+
+/* Composer: placeholder 10px, effort pill has no caret, spinner and attach glyph sizes */
+.composer textarea::placeholder {
+  font-size: 10px;
+}
+
+.select-pill:has(#effort) .chevron {
+  display: none;
+}
+
+.composer-spinner {
+  width: 10px;
+  height: 10px;
+}
+
+.composer-add .icon {
+  width: 8px;
+  height: 8px;
+}
+
+/* Right-hand cards: 10px text, 8px icon-to-label gap, grey complete state, no file-type badges */
+.card {
+  padding: 12px 13px;
+}
+
+.card-title {
+  font-size: 10px;
+}
+
+.git-row {
+  font-size: 10px;
+  gap: 8px;
+}
+
+.checklist {
+  gap: 5.5px;
+}
+
+.checklist li {
+  font-size: 10px;
+}
+
+.goal-title {
+  font-size: 10px;
+}
+
+.goal-state.tone-ok {
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.side-panels .file-type {
+  display: none;
+}
+
+/* Pixel pass 3 (ZCode reference, CSS px = reference px / 2). Transcript prose and tool rows, file references
+   without a pill, chip text and glyph sizes, goal row metrics, checklist pitch, composer add and effort glyphs. */
+.message-text {
+  font-size: 9.75px;
+}
+
+.activity-line {
+  font-size: 9.75px;
+  line-height: 15px;
+}
+
+.file-chip {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  color: #c2c2c2;
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.file-type {
+  width: 9px;
+  min-width: 9px;
+  height: 9px;
+  padding: 0;
+  border-radius: 2px;
+  font-size: 5px;
+}
+
+.chip.branch-chip,
+.chip.folder-chip {
+  height: 17px;
+  line-height: 15px;
+  font-size: 9.5px;
+}
+
+.chip.folder-chip .icon {
+  width: 9px;
+  height: 9px;
+}
+
+.icon-button.chip-round .icon,
+.chip.chip-round .icon {
+  width: 10px;
+  height: 10px;
+}
+
+.goal-card {
+  gap: 8px;
+  padding: 10px 10px 10px 1px;
+}
+
+.goal-icon {
+  width: 9px;
+  height: 9px;
+  margin-top: 2px;
+}
+
+.goal-title {
+  line-height: 17.5px;
+}
+
+.checklist li {
+  min-height: 32px;
+}
+
+.composer-add {
+  margin-right: 2px;
+}
+
+.select-pill:has(#effort) .icon:not(.chevron) {
+  width: 9px;
+  height: 9px;
+}

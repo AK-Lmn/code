@@ -1,10 +1,11 @@
 /* Desktop shell: window frame, sidebar, top bar, right-hand panels. Loaded after components.css, so
-   layout and chrome rules here win at equal specificity. Reference: 2000px wide, 24px window radius,
-   sidebar ~20% (min 260px), right panel ~24% (min 288px). No inline styles (strict CSP: style-src 'self'). */
+   layout and chrome rules here win at equal specificity. Reference: ZCode desktop, dark theme, measured at
+   1000x617 CSS px (2x retina reference, CSS px = reference px / 2). With the root font clamp this viewport
+   gives rem = 12px. No inline styles (strict CSP: style-src 'self'). */
 
 body {
-  padding: 0.75rem;
-  background: var(--page);
+  padding: 4.5px 12.5px 8.5px 6.5px;
+  background: #111111;
   height: 100vh;
   overflow: hidden;
 }
@@ -14,41 +15,57 @@ body {
   min-height: 0;
 }
 
+/* Window frame: sidebar colour on the frame, the main panel is painted by ::before behind the columns */
 .app {
+  position: relative;
+  isolation: isolate;
   height: 100%;
   display: grid;
-  grid-template-columns: minmax(16.25rem, 20%) minmax(0, 1fr) minmax(18rem, 24%);
-  background: var(--window);
-  border: 1px solid var(--border);
-  border-radius: 24px;
+  grid-template-columns: 201px minmax(0, 1fr) 258px;
+  background: #1a1a1a;
+  border: 1px solid #353535;
+  border-radius: 20px;
   overflow: hidden;
+}
+
+.app::before {
+  content: "";
+  position: absolute;
+  top: 6.5px;
+  right: 6px;
+  bottom: 6.5px;
+  left: 201px;
+  z-index: -1;
+  background: #171717;
+  border: 1px solid #2c2c2c;
+  border-radius: 18px;
 }
 
 /* Icon-only buttons used in the sidebar and top bar */
 .icon-btn {
-  width: 2rem;
-  height: 2rem;
+  width: 18px;
+  height: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border: 1px solid #303030;
+  border-radius: 5px;
   color: var(--muted);
   background: transparent;
 }
 
 .icon-btn:hover:not(:disabled) {
-  background: var(--surface-alt);
+  background: #262626;
   color: var(--text);
 }
 
 .icon-button {
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 18px;
+  height: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 0.75rem;
+  border-radius: 6px;
   color: var(--text-soft);
   background: transparent;
   border: 1px solid transparent;
@@ -64,46 +81,77 @@ body {
   color: var(--text);
 }
 
+/* Split app pill: Finder icon and chevron inside one bordered 40x20 capsule */
 .icon-button.open-in {
-  width: auto;
-  padding: 0 0.5rem;
-  gap: 0.375rem;
+  width: 40px;
+  height: 20px;
+  padding: 0 7px;
+  gap: 0;
+  justify-content: space-between;
+  border-color: #303030;
+  border-radius: 10px;
 }
 
+/* More button: bare dots until hovered or pressed, then a 26x22 dark rounded square */
 .icon-button.chip-round {
-  width: 2rem;
-  height: 2rem;
-  border-radius: 999px;
+  width: 26px;
+  height: 22px;
+  border-radius: 10px;
+  border-color: transparent;
 }
 
-/* Sidebar */
+.icon-button.chip-round:hover:not(:disabled) {
+  background: #262626;
+}
+
+/* Sidebar: sits on the window frame, content runs from x 14 to x 202 */
 .sidebar {
-  background: var(--sidebar);
+  position: relative;
+  background: transparent;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 1rem 0.75rem 0.75rem;
-  gap: 0.25rem;
+  padding: 46px 6.5px 15px;
+  gap: 0;
+}
+
+/* Window traffic lights, drawn as one dot plus two box-shadow copies (centres x 35, 54, 73; y 30.5) */
+.sidebar::before {
+  content: "";
+  position: absolute;
+  left: 22.5px;
+  top: 20px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff5f57;
+  box-shadow: 19px 0 0 #febc2e, 38px 0 0 #28c840;
+}
+
+/* The in-flow traffic-light SVG duplicates the dots above and pushed the nav down 10px: hide it */
+.sidebar > .traffic-lights {
+  display: none;
 }
 
 .side-nav {
   display: flex;
   flex-direction: column;
-  gap: 0.125rem;
+  gap: 0;
 }
 
 .nav-row {
   width: 100%;
-  min-height: 2.75rem;
+  height: 28px;
+  min-height: 28px;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0 0.75rem;
-  border-radius: 0.75rem;
+  gap: 6px;
+  padding: 0 8.5px 0 7px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text);
-  font-size: 18px;
+  font-size: 10.6px;
   font-weight: 500;
   text-align: left;
 }
@@ -114,13 +162,13 @@ body {
 
 .nav-row:disabled {
   color: var(--text);
-  opacity: 0.9;
+  opacity: 1;
 }
 
 .nav-row .icon {
-  width: 1.25rem;
-  height: 1.25rem;
-  color: var(--text-soft);
+  width: 14px;
+  height: 14px;
+  color: #ebebeb;
 }
 
 .nav-label {
@@ -140,7 +188,7 @@ body {
   border: 0;
   outline: none;
   padding: 0;
-  font-size: 1.0625rem;
+  font-size: 11px;
   font-weight: 500;
 }
 
@@ -151,15 +199,15 @@ body {
 
 .kbd {
   margin-left: auto;
-  color: var(--muted);
+  color: #5c5c5c;
   font-family: inherit;
-  font-size: 0.875rem;
+  font-size: 10px;
   font-weight: 400;
 }
 
 .nav-submit {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 16px;
+  height: 16px;
   display: none;
   align-items: center;
   justify-content: center;
@@ -167,6 +215,11 @@ body {
   background: var(--send);
   color: #fff;
   flex: none;
+}
+
+.nav-submit .icon {
+  width: 10px;
+  height: 10px;
 }
 
 .nav-submit:disabled {
@@ -182,24 +235,43 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 1.25rem 0 0.375rem;
-  padding: 0 0.75rem;
+  height: 18px;
+  margin: 15px 0 0;
+  padding: 0 3.5px 0 7px;
 }
 
 .section-label {
   margin: 0;
-  font-size: 0.9375rem;
+  font-size: 11px;
   font-weight: 500;
-  color: var(--muted);
+  line-height: 18px;
+  color: #5b5b5b;
+}
+
+.tasks-head .icon-btn {
+  width: 18px;
+  height: 18px;
+  border-color: #303030;
+  color: #a3a3a3;
+}
+
+.tasks-head .icon-btn .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.sidebar > #sidebar-status:empty {
+  display: none;
 }
 
 .task-list {
   list-style: none;
-  margin: 0;
+  margin: 5.5px 0 0;
   padding: 0;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: none;
 }
 
 .project-group {
@@ -208,22 +280,30 @@ body {
   padding: 0;
 }
 
+.project-group + .project-group {
+  margin-top: 5px;
+}
+
 .project-row {
   display: flex;
   align-items: center;
-  gap: 0.625rem;
-  min-height: 2.25rem;
-  padding: 0 0.75rem;
+  gap: 6px;
+  height: 25px;
+  min-height: 25px;
+  padding: 0 8px 0 7.75px;
   color: var(--text-soft);
-  font-size: 1rem;
+  font-size: 10px;
   font-weight: 500;
 }
 
 .project-icon {
-  color: var(--muted);
+  width: 13.5px;
+  height: 13.5px;
+  color: #9a9a9a;
 }
 
 .project-name {
+  color: #9a9a9a;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -233,7 +313,7 @@ body {
 .project-tasks {
   list-style: none;
   margin: 0;
-  padding: 0 0 0.5rem 1.375rem;
+  padding: 0;
 }
 
 .task-row {
@@ -244,32 +324,35 @@ body {
 
 .task-item {
   width: 100%;
-  min-height: 2.25rem;
+  height: 25px;
+  min-height: 25px;
+  margin: 0 0 1.75px;
   display: grid;
-  grid-template-columns: 1rem minmax(0, 1fr) auto;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0 0.5rem 0 0.25rem;
-  border-radius: 0.75rem;
+  column-gap: 3px;
+  padding: 0 5px 0 11px;
+  border-radius: 11px;
   background: transparent;
-  color: var(--text-soft);
-  font-size: 0.9375rem;
+  color: #ececec;
+  font-size: 11px;
   text-align: left;
 }
 
 .task-item:hover {
-  background: #222222;
+  background: #242424;
 }
 
 .task-item.active {
-  background: var(--selected);
-  color: var(--text);
+  background: #303030;
+  color: #ececec;
+  border-radius: 11px;
 }
 
 .task-lead {
   position: relative;
-  width: 1rem;
-  height: 1rem;
+  width: 12px;
+  height: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -277,18 +360,18 @@ body {
 
 .task-dot {
   position: absolute;
-  left: 0.1875rem;
+  left: 0;
   top: 50%;
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-top: -0.25rem;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
   border-radius: 50%;
-  background: var(--accent);
+  background: #08aafb;
 }
 
 .task-pin {
-  width: 0.875rem;
-  height: 0.875rem;
+  width: 11px;
+  height: 11px;
   color: var(--muted);
   opacity: 0;
 }
@@ -303,6 +386,7 @@ body {
 
 .task-title {
   min-width: 0;
+  max-width: 133px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -311,23 +395,32 @@ body {
 .task-trail {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 3px;
+  min-width: 0;
+  justify-content: flex-end;
 }
 
 .task-age {
-  color: var(--muted);
-  font-size: 0.8125rem;
+  color: #9c9c9c;
+  font-size: 9px;
   font-variant-numeric: tabular-nums;
 }
 
+/* Done and selected rows keep the age in the same grey; the archive slot exists only on hover */
+.task-item.state-done .task-age,
+.task-item.active .task-age {
+  color: #9c9c9c;
+}
+
 .task-archive {
-  width: 0.9375rem;
-  height: 0.9375rem;
-  color: var(--muted);
-  opacity: 0;
+  display: none;
+  width: 11px;
+  height: 11px;
+  color: #a3a3a3;
 }
 
 .task-item:hover .task-archive {
+  display: block;
   opacity: 1;
 }
 
@@ -335,33 +428,30 @@ body {
   display: none;
 }
 
-.task-trail {
-  min-width: 1rem;
-  justify-content: flex-end;
-}
-
 .task-item:hover .task-trail {
-  min-width: 0.9375rem;
+  min-width: 11px;
 }
 
 .sidebar-footer {
   margin-top: auto;
+  height: 25px;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem 0.25rem 0;
-  border-top: 1px solid var(--hairline);
+  gap: 6.5px;
+  padding: 0 10px 0 6.5px;
+  border-top: 0;
 }
 
 .avatar {
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 25px;
+  height: 25px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   background: #3a3a3a;
   color: #f2f2f2;
+  font-size: 10px;
   font-weight: 600;
   flex: none;
 }
@@ -372,100 +462,122 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 1rem;
+  font-size: 10px;
   font-weight: 700;
+  color: #eeeeee;
 }
 
-/* Main column */
+/* Main column: the panel frame is the ::before of .app; this column is inset inside it */
 .main {
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  padding: 7.5px 0 6.5px;
 }
 
 .topbar {
+  position: relative;
   flex: none;
-  height: 4.5rem;
+  height: 37px;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0 1.25rem;
-  border-bottom: 1px solid var(--hairline);
+  gap: 6px;
+  padding: 0 10px 0 13.5px;
+  border-bottom: 1px solid #262626;
   min-width: 0;
+  margin-right: -252px;
 }
 
+/* Window controls, back and forward sit left of the panel, on the sidebar frame */
 .topbar-nav {
+  position: absolute;
+  left: -110px;
+  top: 8.5px;
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 8.5px;
   flex: none;
 }
 
 .topbar-nav .icon-button {
+  width: 18px;
+  height: 18px;
   color: var(--muted);
 }
 
 .topbar-title {
-  flex: 1 1 auto;
+  flex: 0 1 313px;
   min-width: 0;
-  padding: 0 0.75rem;
+  padding: 0;
 }
 
 .task-heading {
   margin: 0;
-  font-size: 1.0625rem;
+  font-size: 12px;
   font-weight: 600;
+  color: #e4e4e4;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .topbar-chips {
-  flex: none;
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 7px;
   min-width: 0;
+  margin-left: 2.5px;
 }
 
 .topbar-chip-group {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 6px;
   min-width: 0;
 }
 
 .chip {
-  height: 2rem;
+  height: 18px;
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
-  padding: 0 0.75rem;
-  border-radius: 999px;
-  border: 1px solid var(--chip-border);
-  background: var(--chip);
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 0;
+  background: #2b2b2b;
   color: var(--text-soft);
-  font-size: 0.875rem;
+  font-size: 11px;
   white-space: nowrap;
   min-width: 0;
 }
 
 .chip .icon {
-  width: 0.9375rem;
-  height: 0.9375rem;
+  width: 10px;
+  height: 10px;
   color: var(--muted);
 }
 
 .chip.folder-chip,
 .chip.branch-chip {
-  max-width: 14rem;
+  max-width: 124px;
   overflow: hidden;
   text-overflow: ellipsis;
+  background: #2b2b2b;
+  border: 1px solid #383838;
+  border-radius: 999px;
+  line-height: 16px;
+}
+
+.chip.branch-chip .icon {
+  width: 12px;
+  height: 12px;
 }
 
 .chip.chip-round {
-  width: 2rem;
+  width: 20px;
   padding: 0;
   justify-content: center;
 }
@@ -474,42 +586,66 @@ body {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 10px;
   flex: none;
+}
+
+.topbar-actions {
+  gap: 8.5px;
+  margin-right: 1px;
+}
+
+.topbar-actions .icon-button {
+  width: 20px;
+  height: 20px;
+}
+
+.topbar-actions .open-in {
+  width: 38.5px;
+  margin-right: -1.5px;
+}
+
+/* The filled state sits behind the Changes (list) icon; the Side panel icon stays plain */
+.topbar-actions .icon-button:nth-child(2) {
+  background: #2c2c2c;
+  color: var(--text);
 }
 
 .topbar-actions .icon-button.active {
-  background: #2c2c2c;
+  background: transparent;
 }
 
-/* Side panels: a column of cards; the page scrolls it as a whole */
-.side-panels {
-  min-width: 0;
+/* Transcript: the centre column, prose 10px / 15px */
+.transcript-panel {
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  padding: 0.75rem 0.75rem 0.75rem 0;
+  justify-content: flex-start;
+  padding: 0 12.5px 0 13.5px;
+  scrollbar-width: none;
 }
 
+.transcript {
+  width: 100%;
+  max-width: none;
+  padding: 40px 0 16px 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ZCode pixel polish: top bar, chips, sidebar selection (non-overlapping with the pixel pass below) */
 .side-panels .card {
   flex: none;
-  border-radius: 24px;
-  padding: 24px;
 }
 
 .side-panels .card-title {
   color: var(--muted);
 }
 
-/* Reference polish (ZCode look): top bar, chips, sidebar selection, composer */
 .topbar {
   height: 72px;
-}
-
-.transcript {
-  max-width: 960px;
 }
 
 .topbar-nav .icon-button,
@@ -526,8 +662,6 @@ body {
 .chip.folder-chip,
 .chip.branch-chip {
   background: #232323;
-  border: 1px solid #333333;
-  border-radius: 999px;
 }
 
 .task-item {
@@ -545,14 +679,50 @@ body {
   background: var(--accent);
 }
 
+.message-text,
+.message-label {
+  font-size: 10px;
+  line-height: 15px;
+}
+
+/* Composer: rounded box, 506px wide, flush against the right column */
 .composer {
-  border-radius: 24px;
+  flex: none;
+  width: auto;
+  max-width: none;
+  margin: 0 0 16px 13.5px;
+  background: #262626;
+  border: 1px solid #3d3d3d;
+  border-radius: 18px;
+  padding: 9px 10px 10px 9px;
+  display: flex;
+  flex-direction: column;
+}
+
+.composer textarea {
+  width: 100%;
+  height: 32px;
+  min-height: 0;
+  max-height: none;
+  resize: none;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 0;
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.composer textarea::placeholder {
+  color: #8a8a8a;
 }
 
 .composer-row {
+  display: flex;
   align-items: center;
-  min-height: 2.25rem;
-  margin-top: 0.625rem;
+  gap: 4px;
+  height: 20px;
+  margin-top: 10px;
 }
 
 .composer-row .round-btn,
@@ -560,14 +730,161 @@ body {
   flex: none;
 }
 
+.composer-spacer {
+  flex: 1 1 auto;
+}
+
+.composer-spinner {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #4a4a4a;
+  border-top-color: var(--text-soft);
+  margin: 0 4px;
+}
+
+.round-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: #bdbdbd;
+}
+
+.round-btn .icon {
+  width: 10px;
+  height: 10px;
+}
+
+.round-btn:hover:not(:disabled) {
+  background: #303030;
+}
+
+.send-btn {
+  width: 20px;
+  height: 20px;
+  background: var(--send);
+  color: #ffffff;
+}
+
+.send-btn .icon {
+  width: 10px;
+  height: 10px;
+}
+
+.send-btn:hover:not(:disabled) {
+  background: #1a7ab3;
+}
+
+.select-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  color: #bdbdbd;
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.select-pill:hover {
+  background: #2c2c2c;
+}
+
+.select-pill .icon:not(.chevron) {
+  width: 11px;
+  height: 11px;
+}
+
+.select-pill .chevron {
+  width: 8px;
+  height: 8px;
+}
+
+/* Backend warning and composer status are not part of the reference row */
+#backend-badge,
+#composer-status {
+  display: none;
+}
+
+/* Right column: one card (x 728 to 970, y 60 to 470) with hairline-separated sections */
+.side-panels {
+  align-self: start;
+  margin: 54.5px 16px 0 0;
+  height: 410.5px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 12px 13px;
+  font-size: 10px;
+  background: #262626;
+  border: 1px solid #3a3a3a;
+  border-radius: 18px;
+}
+
+.side-panels .card {
+  flex: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+.side-panels .card + .card {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #3a3a3a;
+}
+
+.side-panels .card-title {
+  margin: 0 0 8px;
+  font-size: 10px;
+  line-height: 13px;
+  font-weight: 500;
+  color: #8c8c8c;
+}
+
+.side-panels .git-card .card-title {
+  font-size: 9.5px;
+}
+
+.side-panels .git-row {
+  min-height: 20px;
+  gap: 8px;
+  font-size: 10px;
+}
+
+.side-panels .git-row .stat-add,
+.side-panels .git-row .stat-del {
+  font-size: 10px;
+}
+
 /* Narrow windows: drop the right column, then tighten the sidebar */
-@media (max-width: 1100px) {
+@media (max-width: 860px) {
   .app {
-    grid-template-columns: minmax(14rem, 22%) minmax(0, 1fr);
+    grid-template-columns: 201px minmax(0, 1fr);
+  }
+
+  .topbar {
+    margin-right: 0;
   }
 
   .side-panels {
     display: none;
+  }
+
+  .app::before {
+    right: 6px;
   }
 }
 
@@ -576,16 +893,104 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .app::before {
+    left: 0;
+    right: 0;
+  }
+
   .sidebar {
     display: none;
   }
 
   .topbar {
-    padding: 0 0.75rem;
+    padding: 0 12px;
+    margin-right: 0;
+  }
+
+  .topbar-nav {
+    display: none;
+  }
+
+  .transcript-panel {
+    padding: 0 12px;
+  }
+
+  .composer {
+    margin: 0 12px 13px;
   }
 
   .chip.folder-chip,
   .chip.branch-chip {
     display: none;
   }
+}
+
+/* Reference 28: the files-changed card sits under the transcript rows, in the centre column, and its Undo is a
+   small text action in the card header (not a full-width button). */
+.transcript-panel {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+#change-summary {
+  flex: none;
+  width: 100%;
+  padding: 0 0 16px 12.5px;
+}
+
+#change-summary .changes-card {
+  gap: 0;
+  padding: 12px 14px 4px;
+  background: #1c1c1c;
+  border: 1px solid #2e2e2e;
+  border-radius: 12px;
+}
+
+#change-summary .changes-head {
+  gap: 0 8px;
+  padding-bottom: 10px;
+  font-size: 10px;
+}
+
+#change-summary .changes-title {
+  font-size: 10px;
+  color: #d6d6d6;
+}
+
+#change-summary .undo-btn {
+  width: auto;
+  height: auto;
+  margin: 0 0 0 auto;
+  padding: 0;
+  gap: 4px;
+  background: transparent;
+  color: #9a9a9a;
+  font-size: 10px;
+  font-weight: 400;
+}
+
+#change-summary .undo-btn:hover:not(:disabled) {
+  background: transparent;
+  color: #d6d6d6;
+}
+
+#change-summary .changes-list {
+  margin: 0;
+}
+
+#change-summary .change-row {
+  padding: 7px 0;
+  font-size: 10px;
+}
+
+/* Reference 20: the Goal card title runs at card text size and wraps to the full goal (no ellipsis) */
+.side-panels .goal-title {
+  font-size: 10px;
+  line-height: 15px;
+  -webkit-line-clamp: 3;
+}
+
+/* Demo page (?demo=1, body.demo): the reference Progress card has no bar, only the checklist */
+body.demo progress {
+  display: none;
 }
