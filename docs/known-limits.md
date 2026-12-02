@@ -6,17 +6,11 @@ This page lists what flisk-code does not do yet, compared with Claude Code, and 
 
 ### Launch link
 
-`bun bin/flisk-code.ts` prints `open http://127.0.0.1:<port>/ in your browser`. That URL returns `403`, and so does every `/api/*` route, because the page has no session.
-
-- `/` is deliberately not served without a token (`app/server/static.ts`).
-- The page at `/index.html` loads, but it needs a one-time token in the URL fragment (`/index.html#<token>`). It exchanges the token once for an HttpOnly cookie through `POST /session`.
-- The launcher never prints that token. `app/server/index.ts` exposes it only as `session.launchToken` to in-process callers.
-
-Result: a person who follows the printed link cannot use the UI. Fix: print the one-time link from `bin/flisk-code.ts` and keep the token out of logs and the query string. Until then, do not promise a working browser session.
+The launcher prints a one-time link, `http://127.0.0.1:<port>/index.html#<token>`, to the terminal only. It works once, because the page exchanges the token for an HttpOnly cookie through `POST /session`. The bare `/` URL and `/api/*` routes return `403` without a session, by design. If the link is used or lost, restart the launcher.
 
 ### Approval page
 
-Approvals are decided on a second loopback origin with its own secret (ADR-105). The launcher prints only the main URL. `start()` returns the approval URL in `approval.url`, but nothing prints it, so a person cannot reach the approval page from the CLI output.
+Approvals are decided on a second loopback origin with its own secret (ADR-105). The launcher prints only the launch link. `start()` returns the approval URL in `approval.url`, but nothing prints it, so a person cannot reach the approval page from the CLI output.
 
 ### No project directory argument
 

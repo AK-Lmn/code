@@ -41,7 +41,7 @@ The launcher listens on `127.0.0.1` on a free port chosen at launch. Use `--port
 
 The launcher does not accept a project directory argument. Any extra word is an error (`unexpected argument`), so `cd` first.
 
-**Current gap:** the URL the launcher prints returns `403`, and the page cannot load its data from that link. The browser UI needs a one-time launch token in the URL fragment, and the launcher does not print it yet. See [known limits](known-limits.md#launch-link). Until that is fixed, the browser UI cannot be used from the printed link.
+The launcher prints a one-time link of the form `http://127.0.0.1:<port>/index.html#<token>` to the terminal. Open that link. It works once: the page exchanges the token for a session cookie. Do not share it or paste it into logs. The bare `http://127.0.0.1:<port>/` URL returns `403` by design.
 
 ## 5. Get an inference key and save it
 
