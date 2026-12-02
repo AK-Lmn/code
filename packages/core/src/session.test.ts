@@ -195,6 +195,17 @@ describe('approval queue', () => {
     expect(await s.run(call('rm_everything'))).toEqual({ status: 'denied', reason: 'gate' })
     expect(calls).toEqual([])
   })
+
+  test('switching to plan while a write card is pending blocks the approved write', async () => {
+    const { s, calls } = make({ mode: 'ask' })
+    const p = s.run(call('write_file', { path: 'a', content: 'x' }))
+    const id = s.pending()[0]!.id
+    s.setMode('plan')
+    expect(s.resolve(id, true)).toBe(true)
+    expect(await p).toEqual({ status: 'denied', reason: 'gate' })
+    expect(calls).toEqual([])
+    expect(s.messages.some((m) => m.role === 'tool')).toBe(false)
+  })
 })
 
 describe('messages and mode', () => {

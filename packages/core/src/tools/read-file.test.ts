@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileTool } from './read-file'
@@ -102,6 +103,13 @@ test('missing file is not-found', () => {
 
 test('a directory is refused as not-file', () => {
   expect(readFileTool(root, 'src')).toMatchObject({ ok: false, code: 'not-file' })
+})
+
+test('a FIFO is refused as not-file without blocking the process', () => {
+  const fifo = join(root, 'pipe')
+  execFileSync('mkfifo', [fifo])
+  // Without O_NONBLOCK the open would block until a writer appears and freeze the whole test run.
+  expect(readFileTool(root, 'pipe')).toMatchObject({ ok: false, code: 'not-file' })
 })
 
 test('empty path and bad maxBytes are invalid', () => {

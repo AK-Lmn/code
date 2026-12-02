@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 // Pre-image journal for write_file and edit_file, and the append-only decision log (ADR-118).
@@ -11,6 +11,9 @@ export type Entry = {
   preHash: string | null // null: the file did not exist before the write
   preImage: string // base64 bytes before the write ('' when the file did not exist)
   postHash: string | null // null until the write is known to have landed
+  intendedHash: string | undefined // sha of the data the write was going to put in place (absent when the caller did not give it)
+  seq?: number // write order within the app journal (absent on older entries); undo sorts by this, not by mtime
+  conflict?: true // recover found neither the pre-image nor the intended post-image: never restore
 }
 
 export class UndoRefused extends Error {}
@@ -57,16 +60,31 @@ function mustLoad(dir: string, key: string): Entry {
   return JSON.parse(bytes.toString('utf8')) as Entry
 }
 
-// Step 1 of a journaled write: the pre-image is on disk before the target is touched.
-export function beginWrite(dir: string, key: string, path: string): Entry {
+// One past the highest live seq, so a new entry always sorts after every entry still in the journal.
+function nextSeq(dir: string): number {
+  if (!existsSync(jdir(dir))) return 1
+  let max = 0
+  for (const name of readdirSync(jdir(dir))) {
+    if (!name.endsWith('.json')) continue
+    const s = (JSON.parse(readFileSync(join(jdir(dir), name), 'utf8')) as Entry).seq ?? 0
+    if (s > max) max = s
+  }
+  return max + 1
+}
+
+// Step 1 of a journaled write: the pre-image and the intended post-image hash are on disk before the target is touched.
+// Without `intended`, recover can only tell "never landed" (file still the pre-image) from "anything else" (conflict).
+export function beginWrite(dir: string, key: string, path: string, intended?: Buffer | string): Entry {
   if (readBytes(entryFile(dir, key))) throw new Error(`journal already has an entry for ${key}`)
   const before = readBytes(path)
   const entry: Entry = {
     key,
     path,
+    seq: nextSeq(dir),
     preHash: before ? sha(before) : null,
     preImage: before ? before.toString('base64') : '',
     postHash: null,
+    intendedHash: intended === undefined ? undefined : sha(intended),
   }
   saveEntry(dir, entry)
   return entry
@@ -82,7 +100,7 @@ export function endWrite(dir: string, key: string): Entry {
 
 // The write path used by write_file and edit_file: journal, write atomically, record post-image.
 export function journaledWrite(dir: string, key: string, path: string, data: Buffer | string): void {
-  beginWrite(dir, key, path)
+  beginWrite(dir, key, path, data)
   writeAtomic(path, data)
   endWrite(dir, key)
 }
@@ -90,6 +108,7 @@ export function journaledWrite(dir: string, key: string, path: string, data: Buf
 // Restores the pre-image byte for byte. Refuses if the file changed since the write, or if the write never completed.
 export function undo(dir: string, key: string): void {
   const e = mustLoad(dir, key)
+  if (e.conflict) throw new UndoRefused(`${e.path} changed since the write`)
   if (e.postHash === null) throw new UndoRefused(`write ${key} did not complete; run recover() first`)
   if (hashFile(e.path) !== e.postHash) throw new UndoRefused(`${e.path} changed since the write`)
   if (e.preHash === null) rmSync(e.path, { force: true })
@@ -97,7 +116,9 @@ export function undo(dir: string, key: string): void {
   rmSync(entryFile(dir, key), { force: true })
 }
 
-// After a crash: entries with no post-hash either never landed (dropped) or landed (post-hash recorded).
+// After a crash: the file is either the pre-image (write never landed: entry dropped), the intended
+// post-image (write landed: post-hash recorded), or neither (someone else changed it: entry marked conflict,
+// so undo refuses). Only the intended hash proves the agent's write landed; any other hash is not adopted.
 // Leftover .tmp files in the journal dir are removed. Returns the keys that were settled.
 export function recover(dir: string): string[] {
   if (!existsSync(jdir(dir))) return []
@@ -109,9 +130,11 @@ export function recover(dir: string): string[] {
       continue
     }
     const e = JSON.parse(readFileSync(file, 'utf8')) as Entry
-    if (e.postHash !== null) continue
-    if (hashFile(e.path) === e.preHash) rmSync(file, { force: true })
-    else saveEntry(dir, { ...e, postHash: hashFile(e.path) })
+    if (e.postHash !== null || e.conflict) continue
+    const now = hashFile(e.path)
+    if (now === e.preHash) rmSync(file, { force: true })
+    else if (e.intendedHash !== undefined && now === e.intendedHash) saveEntry(dir, { ...e, postHash: now })
+    else saveEntry(dir, { ...e, conflict: true })
     settled.push(e.key)
   }
   return settled
@@ -119,7 +142,16 @@ export function recover(dir: string): string[] {
 
 // Decision log: one JSON object per line, sequence numbers from 1, never rewritten.
 
-export type LogLine = { seq: number; ts: string; type: string; payload: unknown; payloadSha256: string }
+// prev: lineSha256 of the previous line ('' for the first). lineSha256: hash of this whole record, including prev.
+export type LogLine = {
+  seq: number
+  ts: string
+  type: string
+  payload: unknown
+  payloadSha256: string
+  prev: string
+  lineSha256: string
+}
 
 const LOG = 'decisions.jsonl'
 
@@ -136,21 +168,77 @@ export function canonical(v: unknown): string {
 
 export const payloadSha256 = (payload: unknown) => sha(canonical(payload))
 
-export function readDecisions(dir: string): LogLine[] {
-  const bytes = readBytes(join(dir, LOG))
-  if (!bytes) return []
-  return bytes
+// Only the last line may be torn: a crash mid-append leaves an unterminated fragment after the final newline.
+// `keep` is the byte length of the valid prefix; `tornTail` is true when bytes past `keep` are an unparseable fragment.
+function parseLog(bytes: Buffer): { lines: LogLine[]; keep: number; tornTail: boolean; needsNewline: boolean } {
+  const cut = bytes.lastIndexOf(0x0a) + 1
+  const lines = bytes
+    .subarray(0, cut)
     .toString('utf8')
     .split('\n')
     .filter((l) => l.length > 0)
     .map((l) => JSON.parse(l) as LogLine)
+  const tail = bytes.subarray(cut).toString('utf8')
+  if (tail.length === 0) return { lines, keep: bytes.length, tornTail: false, needsNewline: false }
+  try {
+    return { lines: [...lines, JSON.parse(tail) as LogLine], keep: bytes.length, tornTail: false, needsNewline: true }
+  } catch {
+    return { lines, keep: cut, tornTail: true, needsNewline: false }
+  }
+}
+
+// Hash of the whole record, including the link to the line before it (prev is '' for the first line).
+const lineHash = (l: Omit<LogLine, 'lineSha256'>) =>
+  sha(canonical({ seq: l.seq, ts: l.ts, type: l.type, payload: l.payload, payloadSha256: l.payloadSha256, prev: l.prev }))
+
+// Every line must have seq = its position, a payload hash matching its payload, and a chain link to the previous line.
+// Any edit, reorder, deletion or insertion breaks the chain, so readDecisions throws instead of returning it.
+function verifyChain(lines: LogLine[]): LogLine[] {
+  let prev = ''
+  lines.forEach((l, i) => {
+    const ok =
+      l.seq === i + 1 && l.payloadSha256 === payloadSha256(l.payload) && l.prev === prev && l.lineSha256 === lineHash(l)
+    if (!ok) throw new Error(`decisions.jsonl: line ${i + 1} fails verification (edited, reordered or removed)`)
+    prev = l.lineSha256
+  })
+  return lines
+}
+
+export function readDecisions(dir: string): LogLine[] {
+  const bytes = readBytes(join(dir, LOG))
+  if (!bytes) return []
+  return verifyChain(parseLog(bytes).lines)
 }
 
 // The only writer of the decision log. Callers pass an event type and payload; seq, time and hash are set here.
+// A torn final line is cut off (with a warning) before the new record, so the log stays one parseable line per record.
+// Last seq and byte size this process left the log at. If the size still matches, nothing was appended or torn
+// behind our back, so the next append skips re-reading and re-parsing the whole log.
+const tails = new Map<string, { seq: number; size: number; hash: string }>()
+const fileSize = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0
+
 export function appendDecision(dir: string, type: string, payload: unknown): LogLine {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const seq = (readDecisions(dir).at(-1)?.seq ?? 0) + 1
-  const line: LogLine = { seq, ts: new Date().toISOString(), type, payload, payloadSha256: payloadSha256(payload) }
-  appendFileSync(join(dir, LOG), `${JSON.stringify(line)}\n`, { mode: 0o600 })
+  const file = join(dir, LOG)
+  let prefix = ''
+  let tail = tails.get(file)
+  if (!tail || tail.size !== fileSize(file)) {
+    const bytes = readBytes(file) ?? Buffer.alloc(0)
+    const log = parseLog(bytes)
+    if (log.tornTail) {
+      console.warn(`decisions.jsonl: dropping torn final line (${bytes.length - log.keep} bytes) left by an interrupted append`)
+      truncateSync(file, log.keep)
+    }
+    if (log.needsNewline) prefix = '\n'
+    const last = log.lines.at(-1)
+    tail = { seq: last?.seq ?? 0, size: log.keep, hash: last?.lineSha256 ?? '' }
+  }
+  // Store the payload as JSON round-trips it, so the hash written here is the hash readDecisions recomputes.
+  const stored: unknown = JSON.parse(JSON.stringify(payload) ?? 'null')
+  const seq = tail.seq + 1
+  const base = { seq, ts: new Date().toISOString(), type, payload: stored, payloadSha256: payloadSha256(stored), prev: tail.hash }
+  const line: LogLine = { ...base, lineSha256: lineHash(base) }
+  appendFileSync(file, `${prefix}${JSON.stringify(line)}\n`, { mode: 0o600 })
+  tails.set(file, { seq, size: fileSize(file), hash: line.lineSha256 })
   return line
 }

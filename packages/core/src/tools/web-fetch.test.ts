@@ -158,3 +158,14 @@ test('a transport error is reported, not thrown', async () => {
   })
   expect(r).toMatchObject({ ok: false, reason: 'fetch failed: socket reset' })
 })
+
+test('a body that throws mid-stream is reported, not thrown', async () => {
+  const body = (async function* () {
+    yield new TextEncoder().encode('ab')
+    throw new Error('reset mid-body')
+  })()
+  const t = transport({ status: 200, body })
+  const r = await webFetchTool('https://a.example/', { fetch: t.fetch, resolve: scripted([PUBLIC]) })
+  expect(r).toMatchObject({ ok: false, reason: 'fetch failed: reset mid-body' })
+  expect(r.hops.length).toBe(1)
+})

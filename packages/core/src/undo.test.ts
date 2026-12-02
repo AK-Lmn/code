@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beginWrite, endWrite, journaledWrite } from './journal'
@@ -128,7 +128,7 @@ test('undoTask restores a write that landed but was never closed with endWrite',
   const { app, file } = setup()
   const path = file('landed.txt')
   writeFileSync(path, 'orig\n')
-  beginWrite(app, 'task-land:1', path)
+  beginWrite(app, 'task-land:1', path, 'new\n')
   writeFileSync(path, 'new\n')
   const r = undoTask(app, 'task-land')
   expect(r.status).toBe('undone')
@@ -143,4 +143,50 @@ test('undoTask for an unknown task is a no-op with an empty summary', () => {
     status: 'undone',
     summary: { task: 'nothing-here', files: [], added: 0, removed: 0 },
   })
+})
+
+test('undoTask restores the original bytes when journal mtimes disagree with write order', () => {
+  const { app, file } = setup()
+  const path = file('order.txt')
+  writeFileSync(path, 'A\n')
+  journaledWrite(app, 'task-ord:1', path, 'B\n')
+  journaledWrite(app, 'task-ord:2', path, 'C\n')
+  const jdir = join(app, 'journal')
+  const entryFiles = readdirSync(jdir).filter((n) => n.endsWith('.json'))
+  const byKey = new Map(entryFiles.map((n) => [(JSON.parse(readFileSync(join(jdir, n), 'utf8')) as { key: string }).key, join(jdir, n)]))
+  // Make the later write's journal file look older than the earlier one.
+  utimesSync(byKey.get('task-ord:2') as string, new Date(1_000_000), new Date(1_000_000))
+  utimesSync(byKey.get('task-ord:1') as string, new Date(2_000_000), new Date(2_000_000))
+  const r = undoTask(app, 'task-ord')
+  expect(r.status).toBe('undone')
+  expect(readFileSync(path, 'utf8')).toBe('A\n')
+})
+
+test('undoTask restores the original bytes when two same-path entries share an mtime', () => {
+  const { app, file } = setup()
+  const path = file('tie.txt')
+  writeFileSync(path, 'A\n')
+  journaledWrite(app, 'task-tie:1', path, 'B\n')
+  journaledWrite(app, 'task-tie:2', path, 'C\n')
+  const jdir = join(app, 'journal')
+  for (const n of readdirSync(jdir).filter((f) => f.endsWith('.json'))) {
+    utimesSync(join(jdir, n), new Date(3_000_000), new Date(3_000_000))
+  }
+  const r = undoTask(app, 'task-tie')
+  expect(r.status).toBe('undone')
+  expect(readFileSync(path, 'utf8')).toBe('A\n')
+})
+
+test("listChanges during another writer's in-flight write keeps its journal entry", () => {
+  const { app, file } = setup()
+  const path = file('inflight.txt')
+  writeFileSync(path, 'orig\n')
+  beginWrite(app, 'task-x:1', path, 'new\n')
+  // A listing runs while the write has not touched the file yet.
+  listChanges(app, 'task-x')
+  writeFileSync(path, 'new\n')
+  expect(() => endWrite(app, 'task-x:1')).not.toThrow()
+  const r = undoTask(app, 'task-x')
+  expect(r.status).toBe('undone')
+  expect(readFileSync(path, 'utf8')).toBe('orig\n')
 })

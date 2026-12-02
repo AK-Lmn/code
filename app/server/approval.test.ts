@@ -67,6 +67,18 @@ describe('minting', () => {
     expect(s.status(approvalId)).toBe('expired')
     s.server.stop(true)
   })
+
+  test('expired and decided records are evicted so the record count stays bounded', () => {
+    let clock = 1_000
+    const port = freePort()
+    const s = startApprovalServer({ port, secret: SECRET, now: () => clock, ttlMs: 1_000 })
+    for (let i = 0; i < 5_000; i++) {
+      s.mint({ i })
+      clock += 1_000
+    }
+    expect(s.recordCount()).toBeLessThanOrEqual(4)
+    s.server.stop(true)
+  })
 })
 
 describe('approve and deny', () => {

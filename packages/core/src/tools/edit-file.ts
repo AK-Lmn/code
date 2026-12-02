@@ -7,6 +7,9 @@ import { MAX_CONTENT_BYTES, fail, protectedRefusal, type ToolCtx, type ToolResul
 
 export type EditInput = { key: string; path: string; old_string: string; new_string: string }
 
+// Input cap: files larger than this are refused before they are read. Matches search's per-file cap.
+export const MAX_EDIT_FILE_BYTES = 1024 * 1024
+
 export function editFile(ctx: ToolCtx, input: EditInput): ToolResult {
   const { path, old_string: oldStr, new_string: newStr } = input
   if (typeof path !== 'string' || path.length === 0) return { ok: false, error: 'path must be a non-empty string' }
@@ -58,6 +61,9 @@ function readUtf8(real: string): string | null {
     return null
   }
   if (!st.isFile()) return null
+  if (st.size > MAX_EDIT_FILE_BYTES) {
+    throw new Error(`file too large to edit: ${st.size} bytes; the input cap is ${MAX_EDIT_FILE_BYTES}. Nothing written`)
+  }
   const buf = readFileSync(real)
   const text = buf.toString('utf8')
   if (!Buffer.from(text, 'utf8').equals(buf)) throw new Error('file is not valid UTF-8; edit_file refuses it')

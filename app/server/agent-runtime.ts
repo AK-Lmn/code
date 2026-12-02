@@ -1,8 +1,10 @@
 // Per-task agent runtime: wires session.ts (mode, transcript), the executor (tools/executor.ts), the agent
 // loop (loop.ts) and the provider chat into the object routes-agent.ts expects. Approvals are minted on the
 // approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
+import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
+import { loadKey } from '../../packages/core/src/keystore'
 import type { Msg, ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, CLEAN, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
@@ -19,6 +21,8 @@ export interface RuntimeOpts {
   chat: ChatFn
   root: string
   dataDir: string
+  /** Paste-key file. Defaults to <dataDir>/key, the same default index.ts uses. */
+  keyPath?: string
   approvals: ApprovalPort
   approvalTtlMs?: number
   pollMs?: number
@@ -54,10 +58,16 @@ export class TaskAgent implements AgentSession {
     // tokenCeiling is 0 because provider.chat returns no usage; the ceiling is not charged yet (see report).
     this.session = new Session({ id, mode, tokenCeiling: 0, executor: async () => ({ output: '' }) })
     // The loop's gate is authoritative; the executor re-checks mode and runs only what the loop allowed.
+    // The stored paste key is masked by exact value in every tool output (ADR-106, ADR-114 point 7), read per call.
+    const keyPath = o.keyPath ?? join(o.dataDir, 'key')
     this.exec = createExecutor({
       env: { root: o.root, dataDir: o.dataDir },
       state: () => ({ mode: this.session.mode, taint: this.taint }),
       taskId: id,
+      knownKeys: () => {
+        const k = loadKey(keyPath)
+        return k ? [k] : []
+      },
     })
   }
 

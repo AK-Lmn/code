@@ -3,6 +3,7 @@ import { mkdtempSync, statSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chat, MAX_TOKENS_CAP } from './provider'
+import { checkResponseModel } from './policy'
 import { loadKey, redact, saveKey } from './keystore'
 
 const fake = (status: number, json: unknown, seen?: { body?: any; auth?: string }) =>
@@ -65,4 +66,9 @@ test('rejects non-object tool args', async () => {
   for (const a of ['[1,2]', '"str"', '3', 'null']) {
     await expect(chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], fetch: fake(200, { choices: [{ message: { tool_calls: [{ id: '1', function: { name: 'a', arguments: a } }] } }] }) })).rejects.toThrow('not an object')
   }
+})
+test('a reply that omits its model is not reported as the requested model', async () => {
+  const r = await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'flisk-wolf-chat', messages: [], fetch: fake(200, { choices: [{ message: { content: 'hi' } }] }) })
+  expect(r.model).not.toBe('flisk-wolf-chat')
+  expect(checkResponseModel('flisk-wolf-chat', r.model).ok).toBe(false)
 })

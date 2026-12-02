@@ -23,6 +23,13 @@ Both sit on the second loopback origin defined in ADR-105. ADR-105 and the minte
 3. The live gaps are recorded as open. The GET pending listing and the approve route are not to be treated as complete. Before M5 they must satisfy the ADR-105 tests (a) to (e), and the approve route must keep the nonce POST and the minter-only-in-approval-route rule.
 4. Nothing in M0 to M4 may depend on a GET pending or approve route that is not yet specified. If an earlier milestone needs one, that is a re-plan, not a silent addition.
 5. ADR-024 must not be cited. References to login must point at ADR-109 or ADR-106.
+6. Re-plan (recorded here, not silent). The chat origin serves `GET /api/approvals?task=<id>` from `app/server/routes-agent.ts`, mounted in `app/server/index.ts` behind `guard()`. The agent end-to-end test (`app/server/agent-e2e.test.ts`) polls it to find an approval card. This is the earlier-milestone dependency that Decision 4 requires to be a re-plan. Its spec:
+   - Origin: chat (the guarded `127.0.0.1` server), never the approval origin. The approval origin keeps only `POST /approve` and `POST /deny`.
+   - Method: GET only. POST returns 405. Other methods return 405.
+   - Query: `task` is required. An unknown task returns 404.
+   - Row fields, exactly: `id`, `tool`, `args`, `payloadSha256`, `expiresAt`, `status`. `status` is read from the approval port, and the listing never changes approval state.
+   - The rows expose the arguments, so the Residual risk 1 check (ADR-105 origin split and ADR-121 cookie exchange) applies to this route. Its tests are pinned in `app/server/routes-agent.test.ts`.
+   - The `docs/plans/code-plan-v0.4.md` plan has no matching entry yet. That plan update is still owed and is not made by this ADR.
 
 ## Consequences
 
@@ -51,7 +58,7 @@ Checked 2026-12-02 by reading the tree (no git run).
 
 **Live gaps in the approval surface**
 - The approve route exists: `POST /approve` and `POST /deny` in `app/server/approval.ts`, with the nonce and origin checks of ADR-105.
-- GET pending listing: not implemented. `approval.ts` has no GET route. `status(id)` is an internal function, not an endpoint, so pending cards cannot be listed after a reload. Any other path returns 404.
+- GET pending listing: `approval.ts` has no GET route, and `status(id)` is an internal function there. The GET listing that does exist is on the chat origin, in `app/server/routes-agent.ts`, under the Decision 6 re-plan spec. Any other path on the approval origin returns 404.
 - Test (c), replay, covers the approve route (`app/server/approval.test.ts`). The ADR-105 tests (a) to (e) are not all green (test e is missing).
 
 **Not implemented (M5)**

@@ -5,57 +5,149 @@ import {
   goalCard,
   gitPanel,
   sidebarTasks,
+  taskListKey,
+  transcriptKey,
   transcriptRows,
   truncate,
   undoCard,
 } from './model.js'
 import { $, el, setStatus } from './dom.js'
 
-export function renderTasks(tasks, activeId) {
-  const rows = sidebarTasks(tasks, activeId)
-  $('task-list').replaceChildren(
-    ...rows.map((t) =>
-      el(
-        'li',
-        {},
-        el(
-          'button',
-          { type: 'button', class: t.active ? 'task-item active' : 'task-item', 'data-id': t.id, 'aria-current': t.active ? 'true' : false },
-          el('span', { class: 'task-title' }, t.title),
-          el('span', { class: `badge ${t.state}` }, t.stateLabel),
-        ),
-      ),
-    ),
+// Last rendered keys. A refresh that changes nothing returns early, so focused controls and
+// screen-reader position inside the list and transcript are not torn down every tick.
+let lastTranscriptKey = undefined
+const lastKeys = new Map()
+
+// True when this panel already shows `key` inside `box`. Keys are per container, so a new container always renders.
+function unchanged(name, box, key) {
+  const prev = lastKeys.get(name)
+  if (prev && prev.box === box && prev.key === key) return true
+  lastKeys.set(name, { box, key })
+  return false
+}
+
+function taskClass(t) {
+  return t.active ? 'task-item active' : 'task-item'
+}
+
+function taskButton(t) {
+  return el(
+    'button',
+    { type: 'button', class: taskClass(t), 'data-id': t.id, 'aria-current': String(t.active) },
+    el('span', { class: 'task-title' }, t.title),
+    el('span', { class: `badge ${t.state}` }, t.stateLabel),
   )
+}
+
+// Updates a button in place so a focused button keeps focus when its title or state changes.
+function updateTaskButton(button, t) {
+  button.className = taskClass(t)
+  button.setAttribute('aria-current', String(t.active))
+  const [title, badge] = button.children
+  title.replaceChildren(document.createTextNode(t.title))
+  badge.className = `badge ${t.state}`
+  badge.replaceChildren(document.createTextNode(t.stateLabel))
+}
+
+let taskIds = null
+
+// The data-id of the task button that holds focus inside the list, or null.
+function focusedTaskId(box) {
+  const active = document.activeElement
+  return active && box.contains(active) ? active.getAttribute('data-id') : null
+}
+
+export function renderTasks(tasks, activeId) {
+  const box = $('task-list')
+  if (unchanged('tasks', box, taskListKey(tasks, activeId))) return
+  const rows = sidebarTasks(tasks, activeId)
+  const ids = rows.map((t) => t.id).join('\n')
+  // Same ids in the same order: update the existing buttons. Only a changed list rebuilds its nodes.
+  if (ids === taskIds && box.children.length === rows.length) {
+    rows.forEach((t, i) => updateTaskButton(box.children[i].children[0], t))
+  } else {
+    taskIds = ids
+    const focusedId = focusedTaskId(box)
+    let restored = null
+    box.replaceChildren(
+      ...rows.map((t) => {
+        const button = taskButton(t)
+        if (t.id === focusedId) restored = button
+        return el('li', {}, button)
+      }),
+    )
+    // Rebuilding removes the focused button and drops focus to body; give it back to the same task.
+    restored?.focus()
+  }
   setStatus('sidebar-status', rows.length === 0 ? 'No tasks yet.' : '')
+}
+
+// #transcript is the aria-live="polite" container, so a render must not rebuild it. Row nodes are kept between
+// renders: a new row is appended, and a changed row is updated in place. Screen readers then announce only the
+// new or changed text, not the whole conversation again.
+let transcriptBox = null
+let transcriptEntries = [] // { key, sig, node } in DOM order
+
+function rowNode(row) {
+  if (row.kind === 'steps') {
+    return el(
+      'div',
+      { class: 'steps' },
+      el('div', {}, row.label),
+      el('ol', {}, row.items.map((item) => el('li', {}, item.preview))),
+    )
+  }
+  return el(
+    'div',
+    { class: row.role === 'user' ? 'message user' : 'message' },
+    el('div', { class: 'message-label' }, row.label),
+    el('p', { class: 'message-text' }, row.text),
+  )
+}
+
+// Keeps the existing node and swaps in the new contents, so the node itself stays in the live region.
+function updateRowNode(node, row) {
+  const fresh = rowNode(row)
+  node.className = fresh.className
+  node.replaceChildren(...Array.from(fresh.children))
 }
 
 export function renderTranscript(messages, hasTask) {
   const box = $('transcript')
+  const key = hasTask ? transcriptKey(messages) : null
+  if (key === lastTranscriptKey) return
+  lastTranscriptKey = key
+  if (box !== transcriptBox) {
+    transcriptBox = box
+    transcriptEntries = []
+  }
   if (!hasTask) {
+    transcriptEntries = []
     box.replaceChildren(el('p', { class: 'muted' }, 'Start a task to see its transcript.'))
     return
   }
   const rows = transcriptRows(messages)
-  box.replaceChildren(
-    ...rows.map((row) => {
-      if (row.kind === 'steps') {
-        return el(
-          'div',
-          { class: 'steps' },
-          el('div', {}, row.label),
-          el('ol', {}, row.items.map((item) => el('li', {}, item.preview))),
-        )
-      }
-      return el(
-        'div',
-        { class: row.role === 'user' ? 'message user' : 'message' },
-        el('div', { class: 'message-label' }, row.label),
-        el('p', { class: 'message-text' }, row.text),
-      )
-    }),
-  )
-  if (rows.length === 0) box.append(el('p', { class: 'muted' }, 'No messages yet.'))
+  if (rows.length === 0) {
+    transcriptEntries = []
+    box.replaceChildren(el('p', { class: 'muted' }, 'No messages yet.'))
+    return
+  }
+  const previous = new Map(transcriptEntries.map((e) => [e.key, e]))
+  const next = rows.map((row) => {
+    const sig = JSON.stringify(row)
+    const old = previous.get(row.key)
+    if (!old) return { key: row.key, sig, node: rowNode(row) }
+    if (old.sig !== sig) {
+      updateRowNode(old.node, row)
+      old.sig = sig
+    }
+    return old
+  })
+  const kept = Array.from(box.children)
+  const prefixKept = kept.length <= next.length && kept.every((node, i) => node === next[i].node)
+  transcriptEntries = next
+  if (prefixKept) box.append(...next.slice(kept.length).map((e) => e.node))
+  else box.replaceChildren(...next.map((e) => e.node))
 }
 
 export function renderGoal(goal) {
@@ -99,6 +191,7 @@ export function renderGit(git) {
 export function renderApprovals(pending) {
   const cards = approvalCards(pending, Date.now())
   const box = $('approval-cards')
+  if (unchanged('approvals', box, JSON.stringify(cards.map((c) => [c.id, c.title, c.summary, c.expired, Math.ceil(c.remainingMs / 1000)])))) return
   if (cards.length === 0) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'Nothing waiting for approval.'))
     return
@@ -121,6 +214,7 @@ export function renderChanges(summary) {
   const card = changeSummaryCard(summary)
   $('undo-button').hidden = !card || card.empty
   const box = $('change-summary')
+  if (unchanged('changes', box, JSON.stringify(card))) return
   if (!card) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'No changes recorded.'))
     return

@@ -1,12 +1,13 @@
 // Agent route handler factory for /api/tasks, /api/tasks/:id/messages, /api/approvals and /api/undo.
-// Not wired into index.ts yet. Every dependency is injected as a narrow port, so this module never
-// imports the executor and never touches the filesystem directly. The caller mounts it behind guard().
+// Mounted by index.ts behind guard(). Every dependency is injected as a narrow port, so this module never
+// imports the executor and never touches the filesystem directly. GET /api/approvals is the ADR-109 Decision 6 re-plan.
 // Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
 import { randomUUID } from 'node:crypto'
 import type { Mode } from '../../packages/core/src/gate'
 import type { Goal, GoalInput } from '../../packages/core/src/goal'
 import type { ChangeSummary, UndoResult } from '../../packages/core/src/undo'
 import type { Message, PendingApproval } from '../../packages/core/src/session'
+import { payloadHash } from './approval'
 
 export interface AgentSession {
   readonly id: string
@@ -143,9 +144,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (req.method !== 'GET') return notAllowed()
     const task = lookup(searchParams.get('task') ?? '')
     if (!task) return json({ error: 'unknown task' }, 404)
+    // Rows carry the exact arguments and the hash the approve page must echo, so the user sees what they allow.
+    // The payload shape mirrors approvalPayload() in agent-runtime.ts; routes-agent.test pins the equality.
     const approvals = task.session.pending().map((p) => ({
       id: p.id,
       tool: p.call.name,
+      args: p.call.args,
+      payloadSha256: payloadHash({ task: task.id, tool: p.call.name, args: p.call.args }),
       expiresAt: p.expiresAt,
       status: deps.approvals.status(p.id),
     }))

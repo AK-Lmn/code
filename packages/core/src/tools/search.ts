@@ -26,8 +26,11 @@ export interface SearchHit {
 export interface SearchOk {
   ok: true
   hits: SearchHit[]
+  // True when the hit cap was reached or any file was only partly scanned (see partialFiles).
   truncated: boolean
   filesScanned: number
+  // Files larger than maxFileBytes: only their first maxFileBytes were searched.
+  partialFiles: string[]
 }
 
 export type SearchResult = SearchOk | ToolFailure
@@ -41,6 +44,7 @@ interface Ctx {
   hits: SearchHit[]
   filesScanned: number
   truncated: boolean
+  partialFiles: string[]
 }
 
 function byName(a: Dirent, b: Dirent): number {
@@ -59,14 +63,16 @@ function matcherFor(query: string | RegExp): (line: string) => boolean {
 }
 
 function scanFile(file: string, ctx: Ctx): void {
-  let text: string
+  let read: ReturnType<typeof readCapped>
   try {
-    text = readCapped(file, ctx.maxFileBytes).text
+    read = readCapped(file, ctx.maxFileBytes)
   } catch {
     return
   }
+  const text = read.text
   if (text.includes('\u0000')) return
   ctx.filesScanned++
+  if (read.truncated) ctx.partialFiles.push(relPath(ctx.root, file))
   const lines = text.split('\n')
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].replace(/\r$/, '')
@@ -118,9 +124,11 @@ export function searchTool(root: string, query: string | RegExp, opts: SearchOpt
       hits: [],
       filesScanned: 0,
       truncated: false,
+      partialFiles: [],
     }
     walk(start, ctx)
-    return { ok: true, hits: ctx.hits, truncated: ctx.truncated, filesScanned: ctx.filesScanned }
+    const truncated = ctx.truncated || ctx.partialFiles.length > 0
+    return { ok: true, hits: ctx.hits, truncated, filesScanned: ctx.filesScanned, partialFiles: ctx.partialFiles }
   } catch (e) {
     return toFailure(e)
   }

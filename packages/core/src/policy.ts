@@ -72,7 +72,8 @@ export function remaining(b: Budget): number {
 
 export function charge(b: Budget, tokens: number): Result<Budget> {
   if (!Number.isFinite(tokens) || tokens < 0) return fail('token count must be >= 0')
-  const used = b.used + Math.floor(tokens)
+  // Round up: any fractional token is a whole token spent, so sub-1 charges cannot be free.
+  const used = b.used + Math.ceil(tokens)
   if (used > b.ceiling) {
     return fail(`token ceiling ${b.ceiling} exceeded (would reach ${used})`)
   }

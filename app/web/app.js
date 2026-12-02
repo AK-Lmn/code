@@ -22,10 +22,19 @@ function takeToken() {
   return token
 }
 const TOKEN = takeToken()
-const fetchImpl = (url, init = {}) =>
-  fetch(url, { ...init, headers: { ...(init.headers ?? {}), authorization: `Bearer ${TOKEN}` } })
+// Exchange the one-time launch token for the HttpOnly session cookie (ADR-121 D3). After this the token is dead
+// and API calls ride on the cookie, so no secret stays in page JavaScript.
+if (TOKEN !== '') {
+  await fetch('/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: TOKEN }),
+    credentials: 'same-origin',
+  }).catch(() => null)
+}
+const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
-const state = { tasks: [], activeId: null, git: null, busy: false }
+const state = { tasks: [], activeId: null, git: null, busy: false, rerunRequested: false }
 
 async function refreshTasks() {
   state.tasks = await listTasks(fetchImpl)
@@ -45,18 +54,26 @@ async function refreshActive() {
     renderChanges(null)
     return
   }
+  const id = state.activeId
   const [messages, pending, changes] = await Promise.all([
-    listMessages(fetchImpl, state.activeId),
-    listApprovals(fetchImpl, state.activeId),
-    getChanges(fetchImpl, state.activeId),
+    listMessages(fetchImpl, id),
+    listApprovals(fetchImpl, id),
+    getChanges(fetchImpl, id),
   ])
+  // The user selected another task while these requests were in flight: drop them, the rerun renders the new one.
+  if (id !== state.activeId) return
   renderTranscript(messages, true)
   renderApprovals(pending)
   renderChanges(changes)
 }
 
+// A refresh that is requested while another one is in flight is queued and runs once the first finishes,
+// so a task selected mid-refresh is rendered right away instead of on the next tick.
 async function refreshAll() {
-  if (state.busy) return
+  if (state.busy) {
+    state.rerunRequested = true
+    return
+  }
   state.busy = true
   try {
     await refreshTasks()
@@ -65,12 +82,32 @@ async function refreshAll() {
     setStatus('composer-status', describeError(err))
   } finally {
     state.busy = false
+    if (state.rerunRequested) {
+      state.rerunRequested = false
+      refreshAll()
+    }
   }
 }
 
 function selectTask(id) {
   if (id !== state.activeId) renderUndoResult(null)
   state.activeId = id
+}
+
+// Ignores a submit while the previous one for the same form is still in flight, so a double Enter or
+// double click cannot create the same task or message twice. The flag clears on failure too, so a retry works.
+function singleFlight(handler) {
+  let inFlight = false
+  return async (event) => {
+    event.preventDefault()
+    if (inFlight) return
+    inFlight = true
+    try {
+      await handler(event)
+    } finally {
+      inFlight = false
+    }
+  }
 }
 
 function wire() {
@@ -81,8 +118,7 @@ function wire() {
     await refreshAll()
   })
 
-  $('new-task-form').addEventListener('submit', async (event) => {
-    event.preventDefault()
+  $('new-task-form').addEventListener('submit', singleFlight(async () => {
     const input = $('new-task-text')
     const text = input.value.trim()
     if (text === '') return
@@ -94,10 +130,9 @@ function wire() {
     } catch (err) {
       setStatus('sidebar-status', describeError(err))
     }
-  })
+  }))
 
-  $('composer').addEventListener('submit', async (event) => {
-    event.preventDefault()
+  $('composer').addEventListener('submit', singleFlight(async () => {
     const box = $('composer-text')
     const content = box.value.trim()
     if (content === '') return
@@ -113,11 +148,13 @@ function wire() {
     } catch (err) {
       setStatus('composer-status', describeError(err))
     }
-  })
+  }))
 
   $('undo-button').addEventListener('click', async () => {
     if (!state.activeId) return
-    if (!window.confirm('Undo all recorded changes for this task?')) return
+    const task = state.tasks.find((t) => t.id === state.activeId)
+    const name = task?.title || 'this task'
+    if (!window.confirm(`Undo all recorded changes for "${name}"?`)) return
     try {
       renderUndoResult(await undoTask(fetchImpl, state.activeId))
       await refreshAll()

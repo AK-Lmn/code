@@ -36,5 +36,5 @@ export async function chat(
   })
   // A truncated reply may hold a half-written tool call: reject it, never run it (ADR-107).
   if (choice.finish_reason === 'length' && toolCalls.length > 0) throw new Error('inference reply truncated; tool calls rejected')
-  return { text: typeof m.content === 'string' ? m.content : '', toolCalls, model: String(j.model ?? o.model) }
+  return { text: typeof m.content === 'string' ? m.content : '', toolCalls, model: typeof j.model === 'string' ? j.model : '' }
 }

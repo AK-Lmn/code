@@ -59,8 +59,10 @@ export function relPath(root: string, real: string): string {
 }
 
 // Reads at most maxBytes from an already-contained real path. Refuses anything that is not a regular file.
+// O_NONBLOCK makes open() on a FIFO return at once instead of waiting for a writer; fstat then refuses it.
 export function readCapped(real: string, maxBytes: number): { text: string; bytes: number; truncated: boolean } {
-  const fd = openSync(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+  const fd = openSync(real, flags)
   try {
     const st = fstatSync(fd)
     if (!st.isFile()) throw new ToolError('not-file', 'not a regular file')

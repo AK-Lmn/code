@@ -2,7 +2,7 @@
 // ceiling (ADR-107 / policy.ts) and a promise-based approval queue (ADR-105 shape).
 // Tool execution, path resolution and model calls are injected ports, so this module does no IO.
 import { randomUUID } from 'node:crypto'
-import type { Mode } from './gate'
+import type { Decision, Mode } from './gate'
 import { CLEAN, afterResult, clearTaint, decideCall, TOOLS, type TaintState, type ToolDef } from './modes'
 import { charge, newBudget, remaining, type Budget } from './policy'
 import { isSecretPath } from './paths'
@@ -177,12 +177,8 @@ export class Session {
   // Decides via decideCall (gate + taint), asks for approval on 'card', then executes.
   // A tool with no runner is denied before any card. Taint is updated from the result after every executed call.
   async run(call: ToolCall): Promise<RunResult> {
-    // ADR-103 rules 3 and 5: the deny list is checked before the gate, so a denied path never cards.
-    const def = this.tools.find((t) => t.name === call.name)
-    const denied = def !== undefined && this.onDenyList(call, def.cls)
-    const decision = denied ? 'deny' : decideCall(call.name, this._mode, this.taint, this.tools)
-    if (decision === 'deny' || !this.canExecute(call.name)) return { status: 'denied', reason: 'gate' }
-    if (decision === 'card') {
+    if (this.gateDecision(call) === 'deny') return { status: 'denied', reason: 'gate' }
+    if (this.gateDecision(call) === 'card') {
       let approved: boolean
       try {
         approved = await this.request(call)
@@ -190,11 +186,23 @@ export class Session {
         return { status: 'denied', reason: 'expired' }
       }
       if (!approved) return { status: 'denied', reason: 'user' }
+      // The mode or taint may have changed while the card was pending: re-gate before executing.
+      const recheck = this.gateDecision(call)
+      if (recheck !== 'card' && recheck !== 'auto') return { status: 'denied', reason: 'gate' }
     }
     const outcome = await this.executor(call)
     this.taint = afterResult(this.taint, call.name, { outsideRoot: outcome.outsideRoot })
     this.append({ role: 'tool', content: outcome.output })
     return { status: 'ran', output: outcome.output }
+  }
+
+  // Current gate verdict for a call: deny list (ADR-103 rules 3 and 5) first, then the mode and taint gate.
+  // A tool with no runner is denied here too, so the user is never carded for an action that cannot run.
+  private gateDecision(call: ToolCall): Decision {
+    const def = this.tools.find((t) => t.name === call.name)
+    if (def !== undefined && this.onDenyList(call, def.cls)) return 'deny'
+    if (!this.canExecute(call.name)) return 'deny'
+    return decideCall(call.name, this._mode, this.taint, this.tools)
   }
 
   // True when the call's path (if any) is a secret path or, for a non-read call, under .git.

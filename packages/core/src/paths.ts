@@ -48,17 +48,24 @@ function isDanglingLink(p: string): boolean {
   }
 }
 
+// Plaintext credential files that the auto-run read tools must never return.
+const PLAIN_CREDENTIAL_FILES = new Set(['.pypirc', '.htpasswd', '.my.cnf', '.dockercfg', '.s3cfg'])
+
 // Secret-path deny list (ADR-117). Checks every segment of the real path.
 // Matching is case-insensitive: the default APFS volume on darwin is case-insensitive,
 // so '.ENV' and '.env' name the same file.
 export function isSecretPath(p: string): boolean {
   const segs = p.split(sep).filter(Boolean).map((s) => s.toLowerCase())
   const base = segs[segs.length - 1] ?? ''
-  if (/\.pem$/.test(base) || /^id_rsa/.test(base)) return true
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(base) || /^id_(rsa|dsa|ecdsa|ed25519)/.test(base)) return true
+  if (PLAIN_CREDENTIAL_FILES.has(base)) return true
   return segs.some((seg, i) => {
     if (/^\.env(\.|$)/.test(seg)) return true
-    if (['.ssh', '.aws', '.netrc', '.npmrc'].includes(seg)) return true
-    if (seg === '.config' && segs[i + 1] === 'gh') return true
+    if (['.ssh', '.aws', '.netrc', '.npmrc', '.git-credentials', '.pgpass', '.gnupg', '.kube', '.azure'].includes(seg)) {
+      return true
+    }
+    if (seg === '.docker' && segs[i + 1] === 'config.json') return true
+    if (seg === '.config' && (segs[i + 1] === 'gh' || segs[i + 1] === 'gcloud')) return true
     return seg === 'library' && segs[i + 1] === 'keychains'
   })
 }
@@ -73,6 +80,11 @@ export function resolveInProject(root: string, target: string, appDataDir?: stri
     throw new PathError('app-data', `path is inside the app data dir: ${target}`)
   }
   if (isSecretPath(real)) throw new PathError('secret', `path is on the secret deny list: ${target}`)
+  // Git metadata (.git/config can hold URL userinfo or auth headers). Checked relative to the root,
+  // so a project that happens to live under a directory named .git still works.
+  if (relative(realRoot, real).split(sep).some((s) => s.toLowerCase() === '.git')) {
+    throw new PathError('secret', `protected: path is inside the .git directory: ${target}`)
+  }
   return real
 }
 

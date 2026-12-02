@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MAX_HITS, searchTool } from './search'
+import { MAX_FILE_BYTES, MAX_HITS, searchTool } from './search'
 
 let base: string
 let root: string
@@ -116,4 +116,26 @@ test('empty query and bad RegExp-free options are invalid', () => {
 test('refuses a root that is itself on the secret list', () => {
   const r = searchTool(join(root, '.ssh'), 'needle')
   expect(r).toMatchObject({ ok: false, code: 'secret' })
+})
+
+test('a match past MAX_FILE_BYTES is reported as an incomplete scan', () => {
+  const big = mkdtempSync(join(tmpdir(), 'search-big-'))
+  try {
+    const filler = 'a'.repeat(MAX_FILE_BYTES)
+    writeFileSync(join(big, 'huge.txt'), `${filler}\nNEEDLE\n`)
+    writeFileSync(join(big, 'small.txt'), 'needle here\n')
+    const r = searchTool(big, 'NEEDLE')
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.hits).toEqual([])
+      expect(r.partialFiles).toEqual(['huge.txt'])
+      expect(r.truncated).toBe(true)
+      expect(r.filesScanned).toBe(2)
+    }
+    const small = searchTool(big, 'needle here')
+    expect(small.ok && small.hits.map((h) => h.path)).toEqual(['small.txt'])
+    expect(small.ok && small.partialFiles).toEqual(['huge.txt'])
+  } finally {
+    rmSync(big, { recursive: true, force: true })
+  }
 })

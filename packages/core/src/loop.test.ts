@@ -158,3 +158,91 @@ test('each tool message is preceded by an assistant message carrying its tool_ca
     { id: 'r2', type: 'function', function: { name: 'list_dir', arguments: '{}' } },
   ])
 })
+
+test('approve that rejects (ApprovalExpired) is a decline, and the run still completes', async () => {
+  let executed = 0
+  const { chat, seen } = scripted([reply('', [call('run_command', 'a1')]), reply('fin')])
+  const r = await runAgent({
+    ...base, chat, mode: 'ask',
+    execute: async () => { executed++; return '' },
+    approve: async () => { throw new Error('ApprovalExpired') },
+    maxSteps: 3,
+  })
+  expect(executed).toBe(0)
+  expect(r.stopReason).toBe('done')
+  expect(r.text).toBe('fin')
+  const toolMsg = seen[1].messages.find((m) => m.role === 'tool')!
+  expect(toolMsg.tool_call_id).toBe('a1')
+  expect(toolMsg.content).toContain('declined')
+})
+
+// Path-argument calls: the deny list must see args.path before any card or execute.
+const pathCall = (name: string, path: string, id = `p-${name}`): ToolCall => ({ id, name, args: { path } })
+
+test('ask: a write to .git/config never reaches execute, even when approve() returns true', async () => {
+  let executed = 0
+  const { chat } = scripted([reply('', [pathCall('write_file', '.git/config')]), reply('fin')])
+  const r = await runAgent({
+    ...base, chat, mode: 'ask',
+    execute: async () => { executed++; return '' },
+    approve: async () => true,
+    maxSteps: 3,
+  })
+  expect(executed).toBe(0)
+  expect(r.stopReason).toBe('done')
+})
+
+test('ask: an edit to .git/hooks/pre-commit is denied before the card, so approve() is never asked', async () => {
+  let executed = 0
+  let asked = 0
+  const { chat, seen } = scripted([reply('', [pathCall('edit_file', '.git/hooks/pre-commit')]), reply('fin')])
+  await runAgent({
+    ...base, chat, mode: 'ask',
+    execute: async () => { executed++; return '' },
+    approve: async () => { asked++; return true },
+    maxSteps: 3,
+  })
+  expect(executed).toBe(0)
+  expect(asked).toBe(0)
+  expect(seen[1].messages.find((m) => m.role === 'tool')!.content).toContain('denied')
+})
+
+test('a secret path (.env) is denied by the denyPath hook even when approve() returns true', async () => {
+  let executed = 0
+  const denied: string[] = []
+  const denyPath = (c: ToolCall) => {
+    const p = (c.args as { path?: string }).path ?? ''
+    const hit = /(^|\/)\.env(\.|$)/.test(p)
+    if (hit) denied.push(c.name)
+    return hit
+  }
+  const { chat } = scripted([reply('', [pathCall('write_file', '.env')]), reply('fin')])
+  await runAgent({
+    ...base, chat, mode: 'ask',
+    execute: async () => { executed++; return '' },
+    approve: async () => true,
+    denyPath,
+    maxSteps: 3,
+  })
+  expect(executed).toBe(0)
+  expect(denied).toEqual(['write_file'])
+})
+
+test('a secret path read is denied by denyPath in plan mode (reads are denied too)', async () => {
+  let executed = 0
+  const { chat } = scripted([reply('', [pathCall('read_file', 'config/.env')]), reply('fin')])
+  await runAgent({
+    ...base, chat, mode: 'plan',
+    execute: async () => { executed++; return 'SECRET=1' },
+    denyPath: (c) => /(^|\/)\.env(\.|$)/.test((c.args as { path?: string }).path ?? ''),
+    maxSteps: 3,
+  })
+  expect(executed).toBe(0)
+})
+
+test('a read under .git still runs (the .git rule covers writes and shell only)', async () => {
+  let executed = 0
+  const { chat } = scripted([reply('', [pathCall('read_file', '.git/config')]), reply('fin')])
+  await runAgent({ ...base, chat, mode: 'plan', execute: async () => { executed++; return '[core]' }, maxSteps: 3 })
+  expect(executed).toBe(1)
+})

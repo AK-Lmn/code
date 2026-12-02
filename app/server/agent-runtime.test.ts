@@ -98,3 +98,35 @@ describe('TaskAgent overlapping user messages', () => {
     expect(secondContents).toContain('u1')
   })
 })
+
+// The stored paste key has no fi- shape, so only the exact-value list (ADR-114 point 7) can mask it.
+describe('TaskAgent masks the stored paste key in tool output', () => {
+  test('a read_file result containing the stored key reaches the model as [redacted]', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-key-root-'))
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-key-data-'))
+    try {
+      const keyPath = join(dataDir, 'key')
+      const key = 'pastekey-7Q9xZr2mLq'
+      writeFileSync(keyPath, key, { mode: 0o600 })
+      writeFileSync(join(root, 'leak.txt'), `token=${key}`)
+      const chatCalls: { role: string; content: unknown }[][] = []
+      let n = 0
+      const chat: ChatFn = async ({ messages }) => {
+        chatCalls.push(messages.map((m) => ({ role: m.role, content: m.content })))
+        n++
+        if (n === 1) return { text: '', toolCalls: [{ id: 'c1', name: 'read_file', args: { path: 'leak.txt' } }], model: 'test' }
+        return says('done')
+      }
+      const agent = new TaskAgent({ chat, root, dataDir, keyPath, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }, 'task-key', 'plan')
+      agent.append({ role: 'user', content: 'read leak.txt' })
+      await agent.run()
+
+      const seen = JSON.stringify(chatCalls)
+      expect(seen).not.toContain(key)
+      expect(seen).toContain('[redacted]')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+})

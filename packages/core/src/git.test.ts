@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from 'bun:test'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildArgv, configRefusals, gitRead, scanRepo } from './git'
@@ -31,8 +31,9 @@ test('status argv carries the forced -c guard and no diff flags', () => {
   const r = buildArgv({ sub: 'status', flags: ['-s'] })
   expect(r.ok).toBe(true)
   if (!r.ok) return
-  expect(r.argv.slice(0, 10)).toEqual(['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.untrackedCache=false', '-c', 'diff.external='])
-  expect(r.argv.slice(10)).toEqual(['status', '-s'])
+  expect(r.argv.slice(0, 22)).toEqual(['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.untrackedCache=false', '-c', 'diff.external=',
+    '-c', 'log.showSignature=false', '-c', 'show.showSignature=false', '-c', 'gpg.program=', '-c', 'gpg.openpgp.program=', '-c', 'gpg.x509.program=', '-c', 'gpg.ssh.program='])
+  expect(r.argv.slice(22)).toEqual(['status', '-s'])
 })
 
 test('diff and show add --no-ext-diff and --no-textconv after the subcommand', () => {
@@ -47,7 +48,14 @@ test('diff and show add --no-ext-diff and --no-textconv after the subcommand', (
 
 test('revisions follow --end-of-options and paths follow --', () => {
   const r = buildArgv({ sub: 'diff', revs: ['HEAD~1', 'HEAD'], paths: ['src/a.ts'] })
-  expect(r.ok && r.argv.slice(-5)).toEqual(['--end-of-options', 'HEAD~1', 'HEAD', '--', 'src/a.ts'])
+  if (!r.ok) throw new Error(r.reason)
+  const a = r.argv
+  const at = a.indexOf('--end-of-options')
+  expect(a.slice(at, at + 5)).toEqual(['--end-of-options', 'HEAD~1', 'HEAD', '--', 'src/a.ts'])
+  // Anything after the path is the appended SECRET_EXCLUDES pathspecs only.
+  const tail = a.slice(at + 5)
+  expect(tail.length).toBeGreaterThan(0)
+  expect(tail.every(t => t.startsWith(':(exclude,glob,icase)'))).toBe(true)
 })
 
 test('refuses the named dangerous flags in every form (e, G3)', () => {
@@ -95,6 +103,15 @@ test('show rev:path checks the path against the secret deny list', () => {
   expect(buildArgv({ sub: 'show', revs: ['HEAD:src/a.ts'] }).ok).toBe(true)
 })
 
+test('index-blob revisions (:<stage>:<path>) are checked against the secret deny list', () => {
+  expect(reasonOf({ sub: 'show', revs: [':0:.env'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'show', revs: [':1:./.env'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'show', revs: ['HEAD:./.ENV'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'show', revs: [':0:certs/server.pem'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'show', revs: [':.env'] })).toBe('refused: secret path')
+  expect(buildArgv({ sub: 'show', revs: [':0:src/a.ts'] }).ok).toBe(true)
+})
+
 test('branch and ls-files reject positional arguments that would write or leak', () => {
   expect(reasonOf({ sub: 'branch', revs: ['evil'] })).toBe('branch takes no revisions')
   expect(reasonOf({ sub: 'branch', paths: ['x'] })).toBe('branch takes no paths')
@@ -109,6 +126,47 @@ test('configRefusals flags execution keys and includes, and passes clean config'
   expect(configRefusals('[include]\n\tpath = ../x\n')).toEqual(['[include]'])
   expect(configRefusals('[includeIf "gitdir:/x/"]\n\tpath = ../y\n')).toEqual(['[includeif]'])
   expect(configRefusals('[core]\n\tbare = false\n[user]\n\tname = t\n[diff]\n\texternal = ok\n')).toEqual([])
+})
+
+test('configRefusals flags gpg programs and enabled showSignature (signature runs repo code)', () => {
+  expect(configRefusals('[gpg]\n\tprogram = /x/evil.sh\n')).toEqual(['gpg.program'])
+  expect(configRefusals('[gpg "ssh"]\n\tprogram = /x/evil.sh\n')).toEqual(['gpg.ssh.program'])
+  expect(configRefusals('[log]\n\tshowSignature = true\n')).toEqual(['log.showSignature'])
+  expect(configRefusals('[show]\n\tshowsignature\n')).toEqual(['show.showSignature'])
+  expect(configRefusals('[log]\n\tshowSignature = false\n[gpg]\n\tformat = ssh\n')).toEqual([])
+})
+
+// A commit with a gpgsig header, and a fake gpg.program that leaves a marker when run.
+function signedRepoWithFakeGpg(): { dir: string; marker: string } {
+  const dir = makeRepo()
+  const marker = join(dir, 'gpg-marker')
+  const prog = join(dir, 'fake-gpg.sh')
+  writeFileSync(prog, `#!/bin/sh\ntouch ${marker}\n`)
+  chmodSync(prog, 0o755)
+  git(dir, 'config', 'log.showSignature', 'true')
+  git(dir, 'config', 'gpg.program', prog)
+  const tree = git(dir, 'rev-parse', 'HEAD^{tree}').trim()
+  const head = git(dir, 'rev-parse', 'HEAD').trim()
+  const body = `tree ${tree}\nparent ${head}\nauthor t <t@example.com> 1 +0000\ncommitter t <t@example.com> 1 +0000\n` +
+    'gpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\nsigned\n'
+  const sha = execFileSync('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], { cwd: dir, input: body }).toString().trim()
+  git(dir, 'update-ref', 'refs/heads/signed', sha)
+  return { dir, marker }
+}
+
+test('a repo gpg.program with log.showSignature does not run on a gitRead log (no approval card)', async () => {
+  const { dir, marker } = signedRepoWithFakeGpg()
+  const r = await gitRead(dir, { sub: 'log', flags: ['--oneline'], revs: ['signed'] })
+  expect(r.ok).toBe(false)
+  expect(existsSync(marker)).toBe(false)
+})
+
+test('the forced guard neutralises gpg.program and showSignature even if config is not scanned', () => {
+  const { dir, marker } = signedRepoWithFakeGpg()
+  const argv = buildArgv({ sub: 'log', flags: ['--oneline'], revs: ['signed'] })
+  if (!argv.ok) throw new Error(argv.reason)
+  spawnSync('git', argv.argv, { cwd: dir, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }, stdio: 'pipe' })
+  expect(existsSync(marker)).toBe(false)
 })
 
 test('a clean repo: status and diff run and show the working change', async () => {
@@ -252,4 +310,29 @@ test('wildcard pathspecs are refused because they cannot be checked against the 
 test('ordinary paths and magic-free literal names are still allowed', () => {
   expect(buildArgv({ sub: 'show', revs: ['HEAD'], paths: ['src/a.ts'] }).ok).toBe(true)
   expect(buildArgv({ sub: 'log', paths: ['docs/environment.md'] }).ok).toBe(true)
+})
+
+test('scanRepo refuses a filter driver set in config.worktree when extensions.worktreeConfig is on (G2)', () => {
+  const dir = makeRepo()
+  git(dir, 'config', 'extensions.worktreeConfig', 'true')
+  writeFileSync(join(dir, '.git', 'config.worktree'), '[filter "x"]\n\tclean = touch /tmp/PWNED\n')
+  const s = scanRepo(dir)
+  expect(s.refuse).toContain('filter.x')
+  expect(s.sensitive).toContain('.git/config.worktree')
+})
+
+test('gitRead refuses a filter driver in a linked worktree config.worktree, marker absent (G2)', async () => {
+  const main = makeRepo()
+  const wt = mkdtempSync(join(tmpdir(), 'git-read-wtc-'))
+  made.push(wt)
+  git(main, 'worktree', 'add', '-q', '--detach', wt)
+  git(main, 'config', 'extensions.worktreeConfig', 'true')
+  const marker = join(main, 'filter-wt-marker')
+  const adminDir = readFileSync(join(wt, '.git'), 'utf8').replace(/^gitdir:\s*/, '').trim()
+  writeFileSync(join(adminDir, 'config.worktree'), `[filter "x"]\n\tclean = touch ${marker}\n`)
+  writeFileSync(join(wt, '.gitattributes'), '* filter=x\n')
+  const r = await gitRead(wt, { sub: 'status', flags: ['--porcelain'] })
+  expect(r.ok).toBe(false)
+  if (!r.ok) expect(r.reason).toContain('filter.x')
+  expect(existsSync(marker)).toBe(false)
 })

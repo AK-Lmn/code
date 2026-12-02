@@ -48,11 +48,13 @@ describe('state and shape adapters', () => {
   })
 
   test('turns an approval row into the card input shape', () => {
-    expect(toApproval({ id: 'a1', tool: 'run_command', expiresAt: 500, status: 'pending' })).toEqual({
+    const args = { argv: ['git', 'push'], cwd: '/repo', path: 'src/a.ts' }
+    expect(toApproval({ id: 'a1', tool: 'run_command', args, expiresAt: 500, status: 'pending' })).toEqual({
       id: 'a1',
-      call: { name: 'run_command', args: {} },
+      call: { name: 'run_command', args },
       expiresAt: 500,
     })
+    expect(toApproval({ id: 'a2', tool: 'run_command', expiresAt: 500 }).call.args).toEqual({})
   })
 })
 
@@ -131,16 +133,53 @@ describe('static shell rules', () => {
   const dir = dirname(fileURLToPath(import.meta.url))
   const sources = readdirSync(dir).filter((f) => f.endsWith('.js') && f !== 'model.js' && !f.endsWith('.test.js'))
 
-  test('no JavaScript in app/web writes model text through innerHTML', () => {
+  // Every DOM sink that parses a string as markup. Any of them can bypass text-only rendering of model output.
+  const MARKUP_SINK = /innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|srcdoc/
+  // Inline event-handler attributes (onclick=, onerror=, ...) and javascript: URLs, both blocked by a strict CSP.
+  const INLINE_HANDLER = /\son[a-z]+\s*=/i
+  const JS_URL = /javascript:/i
+
+  test('no JavaScript in app/web writes model text through a markup sink', () => {
     for (const f of sources) {
-      expect(readFileSync(join(dir, f), 'utf8')).not.toContain('innerHTML')
+      expect(readFileSync(join(dir, f), 'utf8')).not.toMatch(MARKUP_SINK)
     }
   })
 
-  test('index.html has no inline script or inline style', () => {
+  test('the markup sink guard catches planted sinks and ignores text-only code', () => {
+    for (const line of [
+      'el.innerHTML = text',
+      'el.outerHTML = text',
+      'el.insertAdjacentHTML("beforeend", text)',
+      'document.write(text)',
+      'new DOMParser().parseFromString(text, "text/html")',
+      'frame.srcdoc = text',
+    ]) {
+      expect(line).toMatch(MARKUP_SINK)
+    }
+    expect('el.textContent = text').not.toMatch(MARKUP_SINK)
+  })
+
+  test('index.html has no inline script, inline style, inline event handler or javascript: URL', () => {
     const html = readFileSync(join(dir, 'index.html'), 'utf8')
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/)
     expect(html).not.toMatch(/\sstyle=/)
+    expect(html).not.toMatch(INLINE_HANDLER)
+    expect(html).not.toMatch(JS_URL)
     expect(html).toContain('<script type="module" src="./app.js">')
+  })
+
+  test('the handler guard catches planted inline handlers and javascript: URLs', () => {
+    for (const line of ['<button onclick="go()">', '<img src="x" onerror=alert(1)>', '<a href="javascript:go()">']) {
+      expect(INLINE_HANDLER.test(line) || JS_URL.test(line)).toBe(true)
+    }
+    expect(INLINE_HANDLER.test('<button type="button">Send</button>')).toBe(false)
+    expect(JS_URL.test('<a href="https://flisk.si">')).toBe(false)
+  })
+
+  test('model and effort selects are disabled with a not-available note, since the server never reads them', () => {
+    const html = readFileSync(join(dir, 'index.html'), 'utf8')
+    expect(html).toMatch(/<select id="model"[^>]*\bdisabled\b/)
+    expect(html).toMatch(/<select id="effort"[^>]*\bdisabled\b/)
+    expect(html).toContain('not available yet')
   })
 })

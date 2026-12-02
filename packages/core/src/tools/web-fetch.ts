@@ -98,7 +98,12 @@ export async function webFetchTool(raw: string, opts: WebFetchOptions): Promise<
       continue
     }
 
-    const body = await readCapped(res.body, maxBytes)
+    let body: Awaited<ReturnType<typeof readCapped>>
+    try {
+      body = await readCapped(res.body, maxBytes)
+    } catch (e) {
+      return { ok: false, reason: `fetch failed: ${msg(e)}`, hops }
+    }
     return {
       ok: true,
       url: pinned.url.href,
