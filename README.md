@@ -25,6 +25,9 @@ The agent works in the `[dir]` you pass, or the directory you run the launcher f
 - `--open` / `--no-open`: open the launch link in a browser, or only print it.
 - `--base-url <url>`: inference endpoint (https, or http on localhost); env `FLISK_INFERENCE_URL`.
 - `--model <id>`: model id to request.
+- `--key-file <path>`: inference key file (`~` is expanded; must be mode 600); env `FLISK_KEY_FILE`.
+
+Example, OpenRouter: `flisk-code --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key`.
 
 `FLISK_INFERENCE_KEY` is NOT read by the app. Paste the key in the UI, or write it to `~/.flisk-code/key` with mode 600.
 

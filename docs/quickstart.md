@@ -52,6 +52,13 @@ Save the key in one of these ways:
 - **Key screen.** On first run the UI shows a paste screen. Paste the key and save. The server writes it to `~/.flisk-code/key` with mode 0600 and never returns it.
 - **File.** Write the key to `~/.flisk-code/key` yourself, with `chmod 600`. `doctor` reports a FAIL for a file with wider permissions, and the server refuses to read it.
 
+- **Another file or provider.** Pass `--key-file <path>` (or set `FLISK_KEY_FILE`); the file must be mode 0600 and `~` is expanded. For OpenRouter:
+
+```sh
+chmod 600 ~/.flisk-code/openrouter-key
+flisk-code --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key
+```
+
 Key rules: 8 to 200 characters from letters, digits, `_`, `.` and `-`. Anything else is refused as an invalid key.
 
 **There is no environment variable.** `FLISK_INFERENCE_KEY` is not read by the app. It only changes the report text of `scripts/m0-gates.mjs`.
