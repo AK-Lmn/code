@@ -93,7 +93,8 @@ import {
   ArrowUturnLeftIcon,
   CodeBracketIcon,
 } from '@heroicons/react/24/outline'
-import { useAgent } from './agent'
+import { useAgent, DEMO } from './agent'
+import { createKeyScreen } from '../web/key-screen.js'
 
 const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
 const MODES = [
@@ -150,7 +151,7 @@ function TaskItem({ task, onSelect }) {
   )
 }
 
-function Rail({ agent, onNewTask, handleRef }) {
+function Rail({ agent, onNewTask, onOpenKey, handleRef }) {
   const toast = useToast()
   const groups = groupByProject(agent.tasks.map((t) => ({ ...t, project: agent.rawTasks.find((r) => String(r.id) === t.id)?.project })), agent.status.project)
   return (
@@ -172,7 +173,7 @@ function Rail({ agent, onNewTask, handleRef }) {
       }
       footer={
         <SideNavSection title="Account" isHeaderHidden>
-          <Item density="compact" startContent={<Avatar name={agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</Text>} endContent={<Button label="Settings" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={Cog6ToothIcon} size="sm" />} />} />
+          <Item density="compact" startContent={<Avatar name={agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</Text>} endContent={<Button label="API key" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Cog6ToothIcon} size="sm" />} onClick={onOpenKey} />} />
         </SideNavSection>
       }>
       <SideNavSection title="Menu" isHeaderHidden>
@@ -646,11 +647,48 @@ function NewTaskDialog({ agent, isOpen, onOpenChange }) {
   )
 }
 
+const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
+
+// API key dialog. The key goes to PUT /api/key through the key-screen controller and is not shown back.
+function KeyDialog({ isOpen, onOpenChange, hasKey }) {
+  const screen = useMemo(() => createKeyScreen(keyFetch), [])
+  const [value, setValue] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!isOpen) { setValue(''); return }
+    if (DEMO) return
+    screen.refresh().then((st) => setMessage(st.message))
+  }, [isOpen])
+  const save = async () => {
+    setBusy(true)
+    const st = await screen.save(value)
+    setBusy(false)
+    setMessage(st.message)
+    if (st.state === 'saved') onOpenChange(false)
+  }
+  return (
+    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={460}>
+      <DialogHeader title="API key" onOpenChange={onOpenChange} hasDivider />
+      <VStack gap={3} style={{ padding: 16 }}>
+        <Text color="secondary">{message || (hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet. Paste your key to continue.')}</Text>
+        <TextInput label="Provider key" type="password" value={value} onChange={setValue} placeholder="Paste key" autoComplete="off" hasAutoFocus onEnter={save} />
+        <HStack gap={2} hAlign="end">
+          <Button label="Cancel" variant="ghost" onClick={() => onOpenChange(false)} />
+          <Button label="Save key" variant="primary" isDisabled={busy || value.trim() === ''} isLoading={busy} onClick={save} />
+        </HStack>
+      </VStack>
+    </Dialog>
+  )
+}
+
 export function App() {
   const agent = useAgent()
   const toast = useToast()
   const [value, setValue] = useState('')
   const [newOpen, setNewOpen] = useState(false)
+  const [keyOpen, setKeyOpen] = useState(false)
+  useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
   const [previewOpen, setPreviewOpen] = useState(true)
   const railRef = useRef(null)
   const [view, setView] = useState('details')
@@ -680,7 +718,7 @@ export function App() {
   }, [])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={() => setNewOpen(true)} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={() => setNewOpen(true)} onOpenKey={() => setKeyOpen(true)} />}>
       <HStack className="fl-main" style={{ minWidth: 0, height: '100%' }}>
         <VStack style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Toolbar
@@ -728,6 +766,7 @@ export function App() {
       </HStack>
       {confirm.element}
       <NewTaskDialog agent={agent} isOpen={newOpen} onOpenChange={setNewOpen} />
+      <KeyDialog isOpen={keyOpen} onOpenChange={setKeyOpen} hasKey={agent.status.hasKey !== false} />
     </AppShell></Card>
   )
 }
