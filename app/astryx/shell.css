@@ -145,3 +145,8 @@ nav[aria-label="Side navigation"] [aria-expanded] { color: #8a8a8a; font-size: 1
 .fl-main .astryx-spinner > .astryx-text { display: none !important; }
 .fl-main button[aria-label="High"] > span > span:last-child { display: none !important; }
 .fl-main [role="log"] article { font-size: 0.95em; }
+.fl-main .astryx-chat-message-list { padding-bottom: 0 !important; }
+.fl-main .astryx-chat-message-list > div:last-child { padding-bottom: 0 !important; }
+.fl-main .astryx-chat-message-list { margin-bottom: -18px; }
+.fl-main .astryx-chat-message-list { margin-bottom: -40px; }
+nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-child) { display: none; }
