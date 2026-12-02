@@ -131,3 +131,15 @@ nav[aria-label="Side navigation"] [aria-expanded] { color: #8a8a8a; font-size: 1
 .fl-details h2 { font-size: 9.6px; }
 .fl-tasks-head button { width: 20px; height: 20px; margin-right: -6px; }
 .fl-task { padding-left: 17px !important; }
+.fl-main form button[aria-label*="Send" i] { border-radius: 8px !important; width: 40px; height: 40px; background: #1c8fc9 !important; }
+.fl-main form button[aria-haspopup]:last-of-type svg:last-child:not(:first-child) { display: none; }
+.fl-check svg { width: 14px; height: 14px; }
+.fl-main button[aria-label="Send"] { border-radius: 8px !important; width: 40px !important; height: 40px !important; background: #1c8fc9 !important; }
+.fl-main button[aria-haspopup="menu"]:not([aria-label=""]):not(:first-of-type) > svg:last-child:not(:first-child) { display: none; }
+.fl-main button[aria-label="High"] svg:last-child { display: none; }
+.fl-main button[aria-label="High"] svg:first-child { display: block; }
+.fl-main button[aria-label="Send"] { width: 20px !important; height: 20px !important; min-width: 0 !important; padding: 0 !important; border-radius: 5px !important; }
+.fl-main button[aria-label="Send"] svg { width: 13px; height: 13px; }
+.fl-main button[aria-label="High"] svg:nth-of-type(2) { display: none !important; }
+.fl-main button[aria-label="High"] svg:first-of-type { width: 14px; height: 14px; }
+.fl-main .astryx-spinner > .astryx-text { display: none !important; }

@@ -196,6 +196,12 @@ const SidebarGlyph = (props) => (
   </svg>
 )
 
+const BrainGlyph = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <path d="M12 4.5v15M9.5 4.5A3 3 0 0 0 6.6 7.3 3.2 3.2 0 0 0 5 10.2a3 3 0 0 0 1 2.3 3.2 3.2 0 0 0 .8 4.3 3 3 0 0 0 5.2 1.7M14.5 4.5a3 3 0 0 1 2.9 2.8 3.2 3.2 0 0 1 1.6 2.9 3 3 0 0 1-1 2.3 3.2 3.2 0 0 1-.8 4.3 3 3 0 0 1-5.2 1.7" />
+  </svg>
+)
+
 const extOf = (path) => (path.split('.').pop() || '').toLowerCase()
 
 function FileMark({ path }) {
@@ -309,7 +315,7 @@ function Composer({ agent, value, setValue }) {
             items={[{ label: agent.modelLabel || 'Model set by the launcher', isDisabled: true }]}
           />
           <DropdownMenu
-            button={{ label: effort.label, variant: 'ghost', size: 'sm', icon: <Icon icon={CpuChipIcon} size="sm" />, children: agent.demo && effort.value === 'high' ? 'Max' : effort.label }}
+            button={{ label: effort.label, variant: 'ghost', size: 'sm', icon: <Icon icon={BrainGlyph} size="sm" />, children: agent.demo && effort.value === 'high' ? 'Max' : effort.label }}
             items={EFFORTS.map((m) => ({ label: m.label, onClick: () => agent.setEffort(m.value) }))}
           />
         </>
