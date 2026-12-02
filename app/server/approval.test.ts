@@ -274,3 +274,28 @@ describe('cookie exchange (ADR-121 D3)', () => {
     expect(ex.verify(new Request(origin))).toBe(false)
   })
 })
+
+describe('approval page and pending list', () => {
+  test('serves the static page without the secret; /pending needs the nonce and lists the payload', async () => {
+    const { s, origin, payload, post, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    for (const p of ['/', '/approvals.js', '/approvals.css']) {
+      const r = await fetch(`${origin}${p}`)
+      expect(r.status).toBe(200)
+      expect(r.headers.get('content-security-policy')).toContain("script-src 'self'")
+      expect(await r.text()).not.toContain(SECRET)
+    }
+    expect((await fetch(`${origin}/pending`)).status).toBe(403)
+    expect((await fetch(`${origin}/pending`, { headers: { 'x-approval-nonce': 'b'.repeat(64) } })).status).toBe(403)
+    const list = await (await fetch(`${origin}/pending`, { headers: { 'x-approval-nonce': SECRET } })).json() as any
+    expect(list.approvals[0]).toMatchObject({ approvalId, payloadSha256, payload })
+    expect((await post('/deny', { approvalId, payloadSha256, nonce: SECRET })).status).toBe(200)
+    expect((await post('/approve', { approvalId, payloadSha256, nonce: 'b'.repeat(64) }, { 'x-approval-nonce': 'b'.repeat(64) })).status).toBe(403)
+    const after = await (await fetch(`${origin}/pending`, { headers: { 'x-approval-nonce': SECRET } })).json() as any
+    expect(after.approvals).toEqual([])
+    const second = s.mint(payload)
+    expect((await post('/approve', { ...second, nonce: SECRET })).status).toBe(200)
+    expect(s.status(second.approvalId)).toBe('approved')
+    stop()
+  })
+})

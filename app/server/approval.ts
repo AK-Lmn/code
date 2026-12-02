@@ -2,12 +2,13 @@
 // This module is the only minter of approvals. The loop and tool modules must not import it.
 // The approval server ignores cookies: its only credential is the per-launch secret in X-Approval-Nonce.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { APPROVAL_FILES, serveFile } from './static'
 
 export const APPROVAL_TTL_MS = 10 * 60 * 1000
 export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
 
 export interface ApprovalOpts { port: number; secret: string; now?: () => number; ttlMs?: number }
-interface Entry { payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'> }
+interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'> }
 
 const HEADERS = {
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
@@ -94,7 +95,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     sweep()
     const approvalId = randomBytes(16).toString('hex')
     const payloadSha256 = payloadHash(payload)
-    records.set(approvalId, { payloadSha256, expiresAt: now() + ttlMs, state: 'pending' })
+    records.set(approvalId, { payload, payloadSha256, expiresAt: now() + ttlMs, state: 'pending' })
     return { approvalId, payloadSha256 }
   }
 
@@ -103,6 +104,19 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (!r) return 'unknown'
     if (r.state === 'pending' && now() >= r.expiresAt) r.state = 'expired'
     return r.state
+  }
+
+  // Pending rows for the approval page. Strings are capped so one huge argument cannot flood the page.
+  const cap = (v: unknown): unknown =>
+    typeof v === 'string' ? (v.length > 4000 ? `${v.slice(0, 4000)}... (${v.length - 4000} more characters)` : v)
+      : Array.isArray(v) ? v.map(cap)
+      : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cap(x)]))
+      : v
+  function pending(): unknown[] {
+    sweep()
+    return [...records].filter(([id]) => status(id) === 'pending').map(([id, r]) => ({
+      approvalId: id, payloadSha256: r.payloadSha256, expiresAt: r.expiresAt, payload: cap(r.payload),
+    }))
   }
 
   async function decide(req: Request, want: 'approved' | 'denied'): Promise<Response> {
@@ -136,6 +150,14 @@ export function startApprovalServer(opts: ApprovalOpts) {
       const denied = checkHost(req, opts.port)
       if (denied) return denied
       const { pathname } = new URL(req.url)
+      // Static page and assets carry no secret; the secret reaches the page only through the URL fragment.
+      const file = req.method === 'GET' ? APPROVAL_FILES.get(pathname) : undefined
+      if (file) return serveFile(file, HEADERS)
+      if (pathname === '/pending') {
+        if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405)
+        if (!eq(req.headers.get('x-approval-nonce') ?? '', opts.secret)) return json({ error: 'bad nonce' }, 403)
+        return json({ approvals: pending() })
+      }
       if (pathname === '/approve' || pathname === '/deny') {
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
         return decide(req, pathname === '/approve' ? 'approved' : 'denied')

@@ -539,12 +539,19 @@ function approvalExpiry(c) {
   return `Expires in ${Math.ceil(c.remainingMs / 1000)} s`
 }
 
-export function renderApprovals(pending) {
+export function renderApprovals(pending, link = null) {
   const cards = approvalCards(pending, Date.now())
   const box = $('approval-cards')
   // With nothing waiting the whole Approvals block is hidden, as in the reference card.
   const section = box?.closest?.('.approvals-block')
   if (section) section.hidden = cards.length === 0
+  const a = $('approvals-link')
+  if (a) {
+    const n = cards.filter((c) => !c.expired).length
+    a.hidden = !(link && n > 0)
+    if (link) a.href = link
+    a.textContent = `${n} action${n === 1 ? '' : 's'} waiting - Open approvals`
+  }
   if (unchanged('approvals', box, JSON.stringify(cards.map((c) => [c.id, c.title, c.summary, c.expired, Math.ceil(c.remainingMs / 1000)])))) return
   if (cards.length === 0) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'Nothing waiting for approval.'))
@@ -558,7 +565,7 @@ export function renderApprovals(pending) {
         el('strong', {}, c.title),
         el('code', {}, c.summary),
         el('span', { class: 'muted small' }, approvalExpiry(c)),
-        el('span', { class: 'muted small' }, 'Decide on the approval page.'),
+        el('span', { class: 'muted small' }, 'Decide on the approvals page.'),
       ),
     ),
   )

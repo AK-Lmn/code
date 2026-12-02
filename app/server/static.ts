@@ -38,6 +38,14 @@ export const FILES: ReadonlyMap<string, string> = new Map([
   ['/components.css', 'components.css'],
 ])
 
+// Files the approval origin serves (approval.ts). They hold no secret; the page reads it from the URL fragment.
+export const APPROVAL_FILES: ReadonlyMap<string, string> = new Map([
+  ['/', 'approvals.html'],
+  ['/approvals.html', 'approvals.html'],
+  ['/approvals.js', 'approvals.js'],
+  ['/approvals.css', 'approvals.css'],
+])
+
 // Reads one whitelisted file. Returns 404 when the file is missing on disk.
 export async function serveFile(name: string, headers: Record<string, string>): Promise<Response> {
   const file = Bun.file(join(WEB, name))

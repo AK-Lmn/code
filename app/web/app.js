@@ -34,6 +34,12 @@ if (!DEMO && launchToken !== '') {
 }
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
+let approvalsLink = null
+async function loadApprovalsLink() {
+  const r = await call(fetchImpl, '/api/approvals/link').catch(() => null)
+  if (r?.status === 200 && typeof r.body?.url === 'string') approvalsLink = r.body.url
+}
+
 const state = { tasks: [], activeId: null, busy: false, rerunRequested: false }
 const refreshGit = DEMO ? null : mountGitPanel(fetchImpl)
 
@@ -63,7 +69,8 @@ async function refreshActive() {
   // The user selected another task while these requests were in flight: drop them, the rerun renders the new one.
   if (id !== state.activeId) return
   renderTranscript(messages, true)
-  renderApprovals(pending)
+  if (pending.length > 0 && approvalsLink === null && !DEMO) await loadApprovalsLink()
+  renderApprovals(pending, approvalsLink)
   renderChanges(changes)
 }
 
