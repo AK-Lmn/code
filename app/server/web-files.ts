@@ -17,6 +17,7 @@ import f12 from '../web/git-panel-mount.js' with { type: 'file' }
 import f13 from '../web/git-panel-view.js' with { type: 'file' }
 import f14 from '../web/index.html' with { type: 'file' }
 import f15 from '../web/key-screen.js' with { type: 'file' }
+import f26 from '../web/lang-switch.js' with { type: 'file' }
 import f16 from '../web/keyboard-wire.js' with { type: 'file' }
 import f17 from '../web/mode-control.js' with { type: 'file' }
 import f18 from '../web/mode-state.js' with { type: 'file' }
@@ -44,6 +45,7 @@ export const WEB_FILES: Readonly<Record<string, string>> = {
   'git-panel-view.js': f13,
   'index.html': f14,
   'key-screen.js': f15,
+  'lang-switch.js': f26,
   'keyboard-wire.js': f16,
   'mode-control.js': f17,
   'mode-state.js': f18,
