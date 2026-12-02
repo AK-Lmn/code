@@ -2300,3 +2300,386 @@ html body .topbar-chips .chip-round .icon {
   width: 18px;
   height: 18px;
 }
+
+/* ==== Astryx mix: shell-side-nav rail, ai-chat-landing composer, ai-chat thread and artifact previewer ==== */
+html body .side-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 40px 0 0 14px;
+  height: 26px;
+}
+
+html body .brand-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #f2f2f2;
+  color: #1a1a1a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html body .brand-logo .icon {
+  width: 13px;
+  height: 13px;
+}
+
+html body .brand-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f0f0f0;
+}
+
+html body .side-nav {
+  margin-top: 8px;
+}
+
+html body .nav-row:hover:not(:disabled) {
+  background: #252528;
+}
+
+/* group headers: chevron on the right, status dots instead of ages */
+html body .project-row {
+  position: relative;
+}
+
+html body .project-chevron {
+  margin-left: auto;
+  margin-right: 14px;
+  width: 11px;
+  height: 11px;
+  color: #8a8a8a;
+}
+
+html body .task-trail .task-status {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8a8a8d;
+  flex: none;
+}
+
+html body .task-trail .task-status.status-done {
+  background: #7fd18b;
+}
+
+html body .task-trail .task-status.status-running {
+  background: #e8c15a;
+}
+
+html body .task-trail .task-status.status-idle {
+  background: #8a8a8d;
+}
+
+html body .project-tasks .task-item {
+  border-radius: 8px;
+}
+
+/* Landing zero state */
+html body .landing {
+  margin: 12% auto 0;
+  max-width: 420px;
+}
+
+html body .landing-hi {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: #e6e6e6;
+}
+
+html body .landing-hi .icon {
+  width: 13px;
+  height: 13px;
+}
+
+html body .landing-title {
+  margin: 0 0 18px;
+  font-size: 22px;
+  font-weight: 500;
+  color: #f4f4f4;
+}
+
+html body .landing-chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+html body .landing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: transparent;
+  color: #d6d6d6;
+  font-size: 10.5px;
+}
+
+html body .landing-chip:hover {
+  background: #2a2a2d;
+}
+
+html body .landing-chip .icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* Composer: tools row on top, pills below, round mic and send */
+html body .composer {
+  background: #1b1b1d;
+  border: 1px solid #333336;
+  border-radius: 18px;
+}
+
+html body .composer-tools {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 2px -4px;
+}
+
+html body .composer-tools .round-btn {
+  width: 20px;
+  height: 20px;
+  color: #a8a8ab;
+}
+
+html body .composer-tools .round-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
+html body .composer-row .composer-mic {
+  color: #cfcfd2;
+  margin-right: 4px;
+}
+
+html body .composer-row .select-pill {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 11px;
+  margin: 0 4px 0 0;
+}
+
+html body .composer-row .select-pill:hover {
+  background: #2a2a2d;
+}
+
+html body .composer-row .send-btn {
+  border-radius: 50%;
+  background: #8c8c90;
+  color: #1a1a1a;
+  margin-left: 0;
+}
+
+html body .composer-row .composer-add + .select-pill,
+html body .composer-row .select-pill:has(#effort) {
+  margin-left: 0;
+}
+
+/* Thread: user bubbles on the right with a Delivered line, assistant with an avatar */
+html body .transcript .message.user {
+  align-self: flex-end;
+  max-width: 62%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: #2f2f33;
+}
+
+html body .transcript .message.user .message-label {
+  display: none;
+}
+
+html body .transcript .message.user::after {
+  content: "Delivered";
+  display: block;
+  margin: 6px -4px -2px auto;
+  text-align: right;
+  font-size: 8.5px;
+  color: #7d7d80;
+}
+
+html body .transcript > .message:not(.user) {
+  position: relative;
+  padding-left: 28px;
+}
+
+html body .transcript > .message:not(.user)::before {
+  content: "A";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #2f2f33;
+  color: #d8d8d8;
+  font-size: 9px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Right panel: previewer header + document, Details tab keeps the Git / Goal / Progress cards */
+html body .side-panels {
+  overflow-y: auto;
+  padding: 0;
+  height: auto;
+  bottom: 0;
+}
+
+html body .preview-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #333336;
+}
+
+html body .preview-icon {
+  color: #a8a8ab;
+}
+
+html body .preview-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
+html body .preview-titles {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+html body .preview-title {
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #f0f0f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html body .preview-sub {
+  margin: 1px 0 0;
+  font-size: 8.5px;
+  color: #8a8a8d;
+}
+
+html body .preview-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #1b1b1d;
+}
+
+html body .preview-tab {
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 9px;
+  color: #9a9a9d;
+  background: transparent;
+}
+
+html body .preview-tab[aria-selected="true"] {
+  background: #33333a;
+  color: #f0f0f0;
+}
+
+html body .preview-head .icon-button {
+  width: 18px;
+  height: 18px;
+  color: #a8a8ab;
+}
+
+html body .preview-head .icon-button .icon {
+  width: 12px;
+  height: 12px;
+}
+
+html body .preview-doc {
+  padding: 14px 16px 16px;
+  font-size: 9.6px;
+  line-height: 15px;
+  color: #dcdcdf;
+}
+
+html body .preview-doc h1 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 19px;
+  font-weight: 600;
+  color: #f4f4f4;
+}
+
+html body .preview-doc h2 {
+  margin: 14px 0 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f0f0f0;
+}
+
+html body .preview-doc p {
+  margin: 0 0 7px;
+}
+
+html body .preview-doc ul,
+html body .preview-doc ol {
+  margin: 0 0 7px;
+  padding-left: 16px;
+}
+
+html body .preview-doc li {
+  margin-bottom: 3px;
+}
+
+html body .preview-doc code,
+html body .preview-doc .inline-code {
+  font-size: 9px;
+}
+
+html body .side-panels[data-view="preview"] > .card {
+  display: none;
+}
+
+html body .side-panels[data-view="details"] > .preview-doc {
+  display: none;
+}
+
+html body .side-panels[data-view="details"] > .card {
+  margin: 0 12px;
+}
+
+html body .preview-head {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+html body .preview-tabs {
+  order: 5;
+  flex: 0 0 100%;
+}
+
+html body .preview-tab {
+  flex: 1 1 0;
+}
+
+html body .preview-sub {
+  white-space: nowrap;
+}
+
+html body .transcript .message.user .message-text {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}

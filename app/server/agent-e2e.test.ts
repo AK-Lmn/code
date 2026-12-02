@@ -163,9 +163,9 @@ describe('guard and static UI over the same server', () => {
     expect(res.status).toBe(403)
   })
 
-  test('index.html and app.js are public, carry the chat CSP, and the page has no inline script', async () => {
+  test('classic.html and app.js are public, carry the chat CSP, and the page has no inline script', async () => {
     boot([])
-    const page = await fetch(`${s.url}/index.html`, { headers: { origin: s.url } })
+    const page = await fetch(`${s.url}/classic.html`, { headers: { origin: s.url } })
     expect(page.status).toBe(200)
     expect(page.headers.get('content-security-policy')).toBe(
       "default-src 'self'; script-src 'self'; img-src 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'",

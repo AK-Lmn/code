@@ -77,6 +77,7 @@ Architecture decision records:
 - [ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md) Egress and model routing, no silent fallback
 - [ADR-121](docs/adr/0121-host-origin-cookie-exchange.md) Host, Origin and cookie exchange
 - [ADR-122](docs/adr/0122-optional-playwright-egress-browser-driver.md) Optional Playwright egress driver
+- [ADR-123](docs/adr/0123-astryx-react-ui.md) Astryx (React) UI as a pre-built bundle
 
 ## Contributing
 

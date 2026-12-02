@@ -1,0 +1,570 @@
+// @ts-nocheck
+// The agent UI built from real @astryxdesign/core components: AppShell + SideNav (shell-side-nav template),
+// ChatLayout/ChatMessage/ChatComposer (ai-chat and ai-chat-landing templates) and a resizable preview panel.
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AppShell } from '@astryxdesign/core/AppShell'
+import { Avatar } from '@astryxdesign/core/Avatar'
+import { Badge } from '@astryxdesign/core/Badge'
+import { Button } from '@astryxdesign/core/Button'
+import { Card } from '@astryxdesign/core/Card'
+import { ChatComposer, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, ChatToolCalls } from '@astryxdesign/core/Chat'
+import { ClickableCard } from '@astryxdesign/core/ClickableCard'
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
+import { Divider } from '@astryxdesign/core/Divider'
+import { DropdownMenu } from '@astryxdesign/core/DropdownMenu'
+import { Icon } from '@astryxdesign/core/Icon'
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout'
+import { Markdown } from '@astryxdesign/core/Markdown'
+import { MoreMenu } from '@astryxdesign/core/MoreMenu'
+import { NavIcon } from '@astryxdesign/core/NavIcon'
+import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable'
+import { Section } from '@astryxdesign/core/Section'
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
+import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack'
+import { Spinner } from '@astryxdesign/core/Spinner'
+import { StatusDot } from '@astryxdesign/core/StatusDot'
+import { Tab, TabList } from '@astryxdesign/core/TabList'
+import { Text, Heading } from '@astryxdesign/core/Text'
+import { TextArea } from '@astryxdesign/core/TextArea'
+import { Toolbar } from '@astryxdesign/core/Toolbar'
+import { useToast } from '@astryxdesign/core/Toast'
+import { useClipboard } from '@astryxdesign/core/hooks'
+import { useImperativeAlertDialog } from '@astryxdesign/core/AlertDialog'
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArchiveBoxIcon,
+  Bars3Icon,
+  HandRaisedIcon,
+  BoltIcon,
+  EllipsisHorizontalIcon,
+  ViewColumnsIcon,
+  CommandLineIcon,
+  FolderIcon,
+  ListBulletIcon,
+  CheckCircleIcon,
+  CpuChipIcon,
+  PencilIcon,
+  ChevronDownIcon,
+  ViewColumnsIcon as PanelIcon,
+  Squares2X2Icon,
+  ChevronLeftIcon,
+  CodeBracketSquareIcon,
+  ArrowPathIcon,
+  CommandLineIcon as TermIcon,
+  Cog8ToothIcon,
+  SparklesIcon as WandIcon,
+  ViewfinderCircleIcon,
+  PlusIcon as Plus2,
+  PlusIcon as PlusIcon2,
+  AtSymbolIcon,
+  BookOpenIcon,
+  ClipboardDocumentIcon,
+  TrashIcon,
+  ArrowsPointingOutIcon,
+  GlobeAltIcon,
+  ChatBubbleLeftEllipsisIcon,
+  RectangleStackIcon,
+  XMarkIcon,
+  ComputerDesktopIcon,
+  PlusCircleIcon,
+  Cog6ToothIcon,
+  DocumentTextIcon,
+  FolderPlusIcon,
+  PaperClipIcon,
+  PlusCircleIcon,
+  PlusIcon,
+  MicrophoneIcon,
+  ShareIcon,
+  SparklesIcon,
+  UserCircleIcon,
+  XMarkIcon,
+  ArrowUturnLeftIcon,
+  CodeBracketIcon,
+} from '@heroicons/react/24/outline'
+import { useAgent } from './agent'
+
+const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
+const MODES = [
+  { value: 'plan', label: 'Plan' },
+  { value: 'ask', label: 'Ask before changes' },
+]
+const EFFORTS = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+]
+const SUGGESTIONS = [
+  { heading: 'Explain this codebase', prompt: 'Explain the structure of this project' },
+  { heading: 'Fix a bug', prompt: 'Find and fix the bug in' },
+  { heading: 'Add a feature', prompt: 'Add a feature that' },
+  { heading: 'Write tests', prompt: 'Write tests for' },
+]
+
+function groupByProject(tasks, fallback) {
+  const map = new Map()
+  for (const t of tasks) {
+    const key = t.project || fallback || 'Tasks'
+    if (!map.has(key)) map.set(key, [])
+    map.get(key).push(t)
+  }
+  return [...map.entries()]
+}
+
+function TaskItem({ task, onSelect }) {
+  return (
+    <SideNavItem
+      className="fl-task"
+      label={task.title}
+      href="#"
+      isSelected={task.active}
+      icon={task.active ? <span className="fl-dot" /> : <span className="fl-dot fl-dot-off" />}
+      onClick={(e) => {
+        e.preventDefault()
+        onSelect(task.id)
+      }}
+      endContent={<span className="fl-age">{task.time}</span>}
+    />
+  )
+}
+
+function Rail({ agent, onNewTask, handleRef }) {
+  const toast = useToast()
+  const groups = groupByProject(agent.tasks.map((t) => ({ ...t, project: agent.rawTasks.find((r) => String(r.id) === t.id)?.project })), agent.status.project)
+  return (
+    <SideNav
+      handleRef={handleRef}
+      collapsible
+      resizable={{ defaultWidth: 203, minWidth: 170, maxWidth: 380, autoSaveId: 'flisk-rail-3' }}
+      header={
+        <div className="fl-sidehead">
+          <span className="fl-lights" aria-hidden="true"><i /><i /><i /></span>
+          <Button label="Toggle sidebar" variant="ghost" size="sm" isIconOnly icon={<Icon icon={SidebarGlyph} size="sm" />} onClick={() => handleRef?.current?.getCollapseState()?.toggle()} />
+          <Button label="Back" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowLeftIcon} size="sm" />} />
+          <Button label="Forward" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArrowRightIcon} size="sm" />} />
+        </div>
+      }
+      footer={
+        <SideNavSection title="Account" isHeaderHidden>
+          <div className="fl-account">
+            <span className="fl-avatar" aria-hidden="true" />
+            <span className="fl-account-name">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</span>
+            <Button label="Settings" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={Cog6ToothIcon} size="sm" />} />
+          </div>
+        </SideNavSection>
+      }>
+      <SideNavSection title="Menu" isHeaderHidden>
+        <SideNavItem label="New Task" icon={PlusCircleIcon} href="#" endContent={<Text type="supporting" color="secondary">⌘N</Text>} onClick={(e) => { e.preventDefault(); onNewTask() }} />
+        <SideNavItem label="Open Workspace" icon={FolderPlusIcon} href="#" onClick={(e) => { e.preventDefault(); toast({ body: 'Open Workspace is not available yet', uniqueID: 'ws' }) }} />
+        <SideNavItem label="Skills" icon={WandIcon} href="#" onClick={(e) => { e.preventDefault(); toast({ body: 'Skills are not available yet', uniqueID: 'skills' }) }} />
+      </SideNavSection>
+      <SideNavSection title="Tasks" isHeaderHidden>
+        <div className="fl-tasks-head"><span>Tasks</span><Button label="Archive tasks" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={ArchiveBoxIcon} size="sm" />} /></div>
+        {groups.length === 0 && <Text type="supporting" color="secondary">No tasks yet. Start one with New Task.</Text>}
+        {groups.map(([name, items]) => (
+          <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
+            <VStack gap={0.5}>
+              {items.map((t) => (
+                <TaskItem key={t.id} task={t} onSelect={agent.select} />
+              ))}
+            </VStack>
+          </SideNavItem>
+        ))}
+      </SideNavSection>
+    </SideNav>
+  )
+}
+
+function Landing({ onPick }) {
+  return (
+    <VStack gap={6} vAlign="center" hAlign="center" height="100%" style={{ padding: 24 }}>
+      <VStack gap={1} hAlign="center">
+        <Icon icon={SparklesIcon} size="lg" color="accent" />
+        <Heading level={1} type="display-2">Where should we start?</Heading>
+        <Text color="secondary">Pick a task or describe what you want to build.</Text>
+      </VStack>
+      <HStack gap={3} wrap="wrap" hAlign="center">
+        {SUGGESTIONS.map((s) => (
+          <ClickableCard key={s.heading} label={s.heading} variant="muted" padding={3} onClick={() => onPick(`${s.prompt}: `)}>
+            <Text type="label" weight="semibold">{s.heading}</Text>
+          </ClickableCard>
+        ))}
+      </HStack>
+    </VStack>
+  )
+}
+
+// Bare file names in prose become links (bold, underlined) like the reference; code spans are left alone.
+const linkFiles = (text) =>
+  text.split(/(`[^`]*`)/).map((part) => (part.startsWith('`') ? part : part.replace(/\b([\w-]+\.(?:html|css|js|ts|tsx|json|md))\b/g, '[$1](#)'))).join('')
+
+const SidebarGlyph = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <rect x="4" y="4.5" width="16" height="15" rx="3" /><path d="M9.5 4.5v15M15.5 9.5 13 12l2.5 2.5" />
+  </svg>
+)
+
+const BrainGlyph = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <path d="M12 4.5v15M9.5 4.5A3 3 0 0 0 6.6 7.3 3.2 3.2 0 0 0 5 10.2a3 3 0 0 0 1 2.3 3.2 3.2 0 0 0 .8 4.3 3 3 0 0 0 5.2 1.7M14.5 4.5a3 3 0 0 1 2.9 2.8 3.2 3.2 0 0 1 1.6 2.9 3 3 0 0 1-1 2.3 3.2 3.2 0 0 1-.8 4.3 3 3 0 0 1-5.2 1.7" />
+  </svg>
+)
+
+const extOf = (path) => (path.split('.').pop() || '').toLowerCase()
+
+function FileMark({ path }) {
+  return <span className={`fl-file fl-file-${extOf(path)}`} aria-hidden="true">{extOf(path) === 'html' ? '5' : extOf(path) === 'css' ? '#' : extOf(path).slice(0, 2)}</span>
+}
+
+const verbOf = (text, fallback) => text.match(/^(Ran|Wrote|Updated|Explored|Edited|Read)\b/)?.[1] ?? fallback
+
+function ToolLine({ verb, text, failed }) {
+  const files = verb === 'Wrote' || verb === 'Updated' || verb === 'Edited' ? (text.match(/[\w.-]+\.(?:html|css|js|ts|tsx|json|md)/g) ?? []) : []
+  const stat = text.match(/\+\d+(?: -\d+)?$/)?.[0]
+  return (
+    <div className={failed ? 'fl-tool fl-tool-failed' : 'fl-tool'}>
+      <Icon icon={verb === 'Ran' ? TermIcon : verb === 'Explored' ? ViewfinderCircleIcon : PencilIcon} size="sm" color="secondary" />
+      <span className="fl-tool-verb">{verb}</span>
+      {files.length > 0 ? (
+        <>
+          {files.map((f, i) => (
+            <span key={f} className="fl-tool-file"><FileMark path={f} />{f}{i < files.length - 1 ? ',' : ''}</span>
+          ))}
+          {stat && <span className="fl-tool-stat">{stat.split(' ').map((x, i) => <b key={x} className={x.startsWith('+') ? 'pos' : 'neg'}>{x}</b>)}</span>}
+        </>
+      ) : (
+        <>
+          <span className="fl-tool-cmd">{text.replace(new RegExp(`^${verb}\\s*`), '').replace(/\s*Failed$/, '')}</span>
+          {failed && <span className="fl-tool-fail">Failed</span>}
+        </>
+      )}
+    </div>
+  )
+}
+
+function Thread({ agent }) {
+  if (!agent.activeId) return null
+  return (
+    <ChatMessageList>
+      {agent.rows.map((row) => {
+        if (row.kind === 'group') {
+          return (
+            <ChatMessage key={row.key} sender="assistant">
+              {row.items.map((it) => (
+                <ToolLine key={it.key} verb={verbOf(it.text, row.verb)} text={it.text} failed={/Failed$/.test(it.text)} />
+              ))}
+            </ChatMessage>
+          )
+        }
+        if (row.role === 'user') {
+          return (
+            <ChatMessage key={row.key} sender="user">
+              <ChatMessageBubble>{row.text}</ChatMessageBubble>
+            </ChatMessage>
+          )
+        }
+        return (
+          <ChatMessage key={row.key} sender="assistant">
+            <ChatMessageBubble variant="ghost" width="100%">
+              <Markdown density="compact">{linkFiles(row.text)}</Markdown>
+            </ChatMessageBubble>
+          </ChatMessage>
+        )
+      })}
+      {agent.changes && !agent.changes.empty && (
+        <ChatMessage sender="assistant">
+          <div className="fl-changes">
+            <div className="fl-changes-head">
+              <b>{agent.changes.title}</b>
+              <span className="pos">{agent.changes.stat.split(' ')[0]}</span>
+              <span className="neg">{agent.changes.stat.split(' ')[1]}</span>
+              <span className="fl-spacer" />
+              <button type="button" className="fl-undo" onClick={() => agent.onUndo()}>Undo <Icon icon={ArrowUturnLeftIcon} size="sm" /></button>
+            </div>
+            {agent.changes.files.map((f) => (
+              <div key={f.path} className="fl-changes-row">
+                <FileMark path={f.path} />
+                <span className="fl-changes-name">{f.path}</span>
+                <span className="fl-spacer" />
+                <span className="pos">+{f.added}</span>
+                <span className="neg">-{f.removed}</span>
+              </div>
+            ))}
+          </div>
+        </ChatMessage>
+      )}
+      {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}</ChatSystemMessage>}
+      {agent.running && agent.active?.state === 'running' && <ChatSystemMessage>Working…</ChatSystemMessage>}
+    </ChatMessageList>
+  )
+}
+
+function Composer({ agent, value, setValue }) {
+  const toast = useToast()
+  const mode = MODES.find((m) => m.value === agent.mode) ?? MODES[0]
+  const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
+  const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
+  return (
+    <ChatComposer
+      value={value}
+      onChange={setValue}
+      onSubmit={async (text) => {
+        if (agent.demo) return
+        const ok = await agent.send(text)
+        if (ok) setValue('')
+      }}
+      placeholder={agent.activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
+      status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
+      sendActions={
+        <>
+          {(agent.demo || agent.running) && <Spinner size="sm" label="Working" isLabelHidden />}
+          <DropdownMenu
+            button={{ label: agent.modelLabel || 'Model', variant: 'ghost', size: 'sm', children: agent.modelLabel || 'Model' }}
+            items={[{ label: agent.modelLabel || 'Model set by the launcher', isDisabled: true }]}
+          />
+          <DropdownMenu
+            button={{ label: effort.label, variant: 'ghost', size: 'sm', icon: <Icon icon={BrainGlyph} size="sm" />, children: agent.demo && effort.value === 'high' ? 'Max' : effort.label }}
+            items={EFFORTS.map((m) => ({ label: m.label, onClick: () => agent.setEffort(m.value) }))}
+          />
+        </>
+      }
+      footerActions={
+        <>
+          <Button label="Add attachment" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PlusIcon} size="sm" />} onClick={() => soon('Attachments')} />
+          <DropdownMenu
+            button={{ label: mode.label, variant: 'ghost', size: 'sm', icon: <Icon icon={HandRaisedIcon} size="sm" />, children: mode.label }}
+            items={MODES.map((m) => ({ label: m.label, onClick: () => agent.setMode(m.value) }))}
+          />
+        </>
+      }
+    />
+  )
+}
+
+const TAB_META = {
+  details: { label: 'Details', icon: ListBulletIcon },
+  preview: { label: 'Document', icon: DocumentTextIcon },
+}
+
+function PanelBar({ agent, view, setView, tabs, setTabs, onClose, onExpand }) {
+  const toast = useToast()
+  const { copy } = useClipboard({ announce: 'Copied' })
+  const doc = agent.doc
+  const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: `soon-${what}` })
+  const open = (id) => {
+    setTabs((t) => (t.includes(id) ? t : [...t, id]))
+    setView(id)
+  }
+  const close = (id) => {
+    const next = tabs.filter((t) => t !== id)
+    setTabs(next)
+    if (view === id) setView(next[0] ?? 'details')
+  }
+  const ch = agent.changes
+  return (
+    <Toolbar
+      label="Panel"
+      className="fl-panelbar"
+      dividers={['bottom']}
+      startContent={
+        <HStack gap={1} vAlign="center">
+          <TabList size="sm" value={view} onChange={setView} aria-label="Panel tabs">
+            {tabs.map((id) => <Tab key={id} value={id} label={TAB_META[id].label} icon={<Icon icon={TAB_META[id].icon} size="sm" />} />)}
+          </TabList>
+          <DropdownMenu
+            button={{ label: 'Open tabs', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={ChevronDownIcon} size="sm" /> }}
+            items={tabs.map((id) => ({
+              label: TAB_META[id].label,
+              icon: TAB_META[id].icon,
+              onClick: () => setView(id),
+              endContent: tabs.length > 1 ? <Icon icon={XMarkIcon} size="sm" color="secondary" /> : undefined,
+            }))}
+          />
+          <DropdownMenu
+            button={{ label: 'New tab', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={PlusIcon2} size="sm" /> }}
+            items={[
+              { label: 'Changes', icon: CodeBracketSquareIcon, description: undefined, endContent: <HStack gap={2} vAlign="center">{ch && <><span className="pos">+{ch.added}</span><span className="neg">−{ch.removed}</span></>}<span className="fl-kbd">⇧⌘D</span></HStack>, onClick: () => open('details') },
+              { label: 'Browser', icon: GlobeAltIcon, endContent: <span className="fl-kbd">⇧⌘B</span>, onClick: () => soon('Browser') },
+              { label: 'Files', icon: FolderIcon, endContent: <span className="fl-kbd">⇧⌘F</span>, onClick: () => open('preview') },
+              { label: 'Terminal', icon: TermIcon, endContent: <span className="fl-kbd">⌘J</span>, onClick: () => soon('Terminal') },
+              { label: 'iOS Simulator', icon: ComputerDesktopIcon, onClick: () => soon('iOS Simulator') },
+              { type: 'divider' },
+              { label: 'New side chat', icon: ChatBubbleLeftEllipsisIcon, onClick: () => soon('Side chat') },
+              { label: 'Background tasks', icon: RectangleStackIcon, onClick: () => soon('Background tasks') },
+            ]}
+          />
+        </HStack>
+      }
+      endContent={
+        <HStack gap={1} vAlign="center">
+          {view === 'preview' && <Button label="Copy" variant="ghost" size="sm" isIconOnly isDisabled={!doc} icon={<Icon icon={ClipboardDocumentIcon} size="sm" />} onClick={() => doc && copy(doc.markdown).then((ok) => toast({ body: ok ? 'Copied' : 'Could not copy', uniqueID: 'copy' }))} />}
+          {view === 'preview' && <Button label="Share" variant="ghost" size="sm" isIconOnly isDisabled={!doc} icon={<Icon icon={ShareIcon} size="sm" />} onClick={() => soon('Sharing')} />}
+          <Button label="Close tab" variant="ghost" size="sm" isIconOnly icon={<Icon icon={TrashIcon} size="sm" />} onClick={() => close(view)} isDisabled={tabs.length < 2} />
+          <Button label="Expand panel" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ArrowsPointingOutIcon} size="sm" />} onClick={onExpand} />
+          <Button label="Hide panel" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={onClose} />
+        </HStack>
+      }
+    />
+  )
+}
+
+function Preview({ agent, view }) {
+  const doc = agent.doc
+  if (view === 'details') return <Details agent={agent} />
+  return (
+    <Section variant="transparent" style={{ flex: 1, overflowY: 'auto' }}>
+      {doc ? (
+        <>
+          <Text type="label" weight="semibold">{doc.title}</Text>
+          <Text type="supporting" color="secondary">{doc.sub}</Text>
+          <Markdown>{doc.markdown}</Markdown>
+        </>
+      ) : <Text color="secondary">Nothing to preview yet. The latest reply shows up here.</Text>}
+    </Section>
+  )
+}
+
+function Details({ agent }) {
+  const { git, goal, approvals, changes } = agent
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="fl-details">
+      <section className="fl-card">
+        <h2>Git tools</h2>
+        <div className="fl-row fl-click" role="button" tabIndex={0} aria-expanded={open} onClick={() => setOpen((v) => !v)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && setOpen((v) => !v)}><Icon icon={DocumentTextIcon} size="sm" /><span>Changes</span><span className="fl-spacer" />{changes && <><span className="pos">+{changes.added}</span><span className="neg">-{changes.removed}</span></>}</div>
+        <div className="fl-row"><Icon icon={CodeBracketIcon} size="sm" /><span>{git?.error ? git.error : git?.branchLabel || 'no branch'}</span><Icon icon={ChevronDownIcon} size="sm" color="secondary" /></div>
+        <div className="fl-row"><Icon icon={ArrowPathIcon} size="sm" /><span>Commit</span><Icon icon={EllipsisHorizontalIcon} size="sm" color="secondary" /></div>
+        {open && git && !git.error && git.rows.length > 0 && git.rows.map((r) => (
+          <div key={r.key} className="fl-row fl-row-sub"><FileMark path={r.path} /><span>{r.path}</span><span className="fl-spacer" /><span className="fl-muted">{r.statusLabel}</span></div>
+        ))}
+        {approvals.length > 0 && <h3 className="fl-sub">Approvals</h3>}
+        {approvals.map((a) => (
+          <div key={a.id} className="fl-approval"><b>{a.title}</b><span className="fl-muted">{a.summary}</span><span className="fl-muted">{a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page (link in your terminal).</span></div>
+        ))}
+      </section>
+      <section className="fl-card">
+        <h2>Goal<span className="fl-spacer" /><span className="fl-muted fl-h2-r">{goal?.statusLabel === 'Done' ? 'Complete' : goal?.statusLabel}</span></h2>
+        {goal ? (
+          <div className="fl-row fl-goal"><Icon icon={ViewfinderCircleIcon} size="sm" /><div><div>{goal.text}</div><div className="fl-muted">{goal.meta}</div></div></div>
+        ) : <p className="fl-muted">No goal for this task.</p>}
+      </section>
+      <section className="fl-card">
+        <h2>Progress</h2>
+        {goal ? goal.checklist.map((i) => (
+          <div key={i.id} className={i.done ? 'fl-check done' : 'fl-check'}><Icon icon={CheckCircleIcon} size="sm" /><span>{i.label}</span></div>
+        )) : <p className="fl-muted">Nothing to show yet.</p>}
+        {goal && goal.budget.ceiling > 0 && <p className="fl-muted">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</p>}
+      </section>
+    </div>
+  )
+}
+
+function NewTaskDialog({ agent, isOpen, onOpenChange }) {
+  const [text, setText] = useState('')
+  const submit = async () => {
+    const goal = text.trim()
+    if (goal === '') return
+    setText('')
+    onOpenChange(false)
+    await agent.startTask(goal)
+  }
+  return (
+    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={520}>
+      <DialogHeader title="New Task" onOpenChange={onOpenChange} hasDivider />
+      <VStack gap={3} style={{ padding: 16 }}>
+        <TextArea label="Task goal" value={text} onChange={setText} rows={3} maxLength={500} placeholder="What should the agent do?" hasAutoFocus />
+        <HStack gap={2} hAlign="end">
+          <Button label="Cancel" variant="ghost" onClick={() => onOpenChange(false)} />
+          <Button label="Start task" variant="primary" isDisabled={text.trim() === ''} onClick={submit} />
+        </HStack>
+      </VStack>
+    </Dialog>
+  )
+}
+
+export function App() {
+  const agent = useAgent()
+  const toast = useToast()
+  const [value, setValue] = useState('')
+  const [newOpen, setNewOpen] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(true)
+  const railRef = useRef(null)
+  const [view, setView] = useState('details')
+  const [tabs, setTabs] = useState(['details', 'preview'])
+  const [wide, setWide] = useState(false)
+  const resize = useResizable({ defaultSize: 300, minSize: 260, maxSize: 760, autoSaveId: 'flisk-preview-5' })
+  const confirm = useImperativeAlertDialog()
+  agent.onUndo = () =>
+    confirm.show({
+      title: `Undo all recorded changes for "${agent.active?.title || 'this task'}"?`,
+      description: 'This restores the files the agent changed.',
+      actionLabel: 'Undo',
+      onAction: () => {
+        confirm.hide()
+        agent.undoAll()
+      },
+    })
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        setNewOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  return (
+    <div className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={() => setNewOpen(true)} />}>
+      <HStack className="fl-main" style={{ minWidth: 0, height: '100%' }}>
+        <VStack style={{ flex: 1, minWidth: 0, height: '100%' }}>
+        <Toolbar
+          label="Task"
+          dividers={['bottom']}
+          startContent={
+            <HStack gap={2} vAlign="center" className="fl-topleft">
+              <Text as="h1" type="label" weight="semibold" className="fl-title">{agent.active ? agent.active.title || 'Untitled task' : 'No task selected'}</Text>
+              <DropdownMenu
+                button={{ label: 'Task actions', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={ChevronDownIcon} size="sm" /> }}
+                items={[{ label: 'Rename', isDisabled: true }, { label: 'Archive', isDisabled: true }]}
+              />
+              {(agent.demo ? 'gomoku-ai' : agent.status.project) && <Badge label={agent.demo ? 'gomoku-ai' : agent.status.project} icon={<Icon icon={FolderIcon} size="sm" />} />}
+              {agent.branch && <Badge label={agent.branch} icon={<Icon icon={CodeBracketIcon} size="sm" />} />}
+              <MoreMenu size="sm" label="More" items={[{ label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
+            </HStack>
+          }
+          endContent={
+            <HStack gap={1} vAlign="center">
+              <DropdownMenu
+                button={{ label: 'Open in', variant: 'ghost', size: 'sm', icon: <span className="fl-finder" aria-hidden="true" />, isIconOnly: true }}
+                items={[{ label: 'Finder', isDisabled: true }, { label: 'Terminal', isDisabled: true }]}
+              />
+              <Button label="Share" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ShareIcon} size="sm" />} onClick={() => toast({ body: 'Sharing is not available yet', uniqueID: 'share-task' })} />
+              <Button label="Task outline" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} onClick={() => { setView('details'); setPreviewOpen(true) }} />
+              <Button label={previewOpen ? 'Hide panel' : 'Show panel'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
+            </HStack>
+          }
+        />
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<Composer agent={agent} value={value} setValue={setValue} />}>
+            {agent.activeId ? <Thread agent={agent} /> : <Landing onPick={setValue} />}
+          </ChatLayout>
+        </VStack>
+        {previewOpen && (
+          <>
+            <ResizeHandle direction="horizontal" resizable={resize.props} isReversed hasDivider label="Resize panel" />
+            <div className="fl-preview" style={{ width: wide ? '60%' : resize.size }}>
+              <VStack style={{ height: '100%' }}>
+                <PanelBar agent={agent} view={view} setView={setView} tabs={tabs} setTabs={setTabs} onClose={() => setPreviewOpen(false)} onExpand={() => setWide((w) => !w)} />
+                <Preview agent={agent} view={view} />
+              </VStack>
+            </div>
+          </>
+        )}
+      </HStack>
+      {confirm.element}
+      <NewTaskDialog agent={agent} isOpen={newOpen} onOpenChange={setNewOpen} />
+    </AppShell></div>
+  )
+}

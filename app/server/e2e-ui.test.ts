@@ -28,7 +28,7 @@ test('UI loads with the launch cookie, every imported module is 200, and a task 
   const cookie = (ex.headers.get('set-cookie') ?? '').split(';')[0]
   sessionCookie = cookie
 
-  const index = await fetch(`${s.url}/index.html`)
+  const index = await fetch(`${s.url}/classic.html`)
   expect(index.status).toBe(200)
   const html = await index.text()
   const queue = [...html.matchAll(/<script[^>]*src="\.\/([^"]+)"/g)].map((m) => m[1])
@@ -66,14 +66,14 @@ afterAll(() => { st.server.stop(true); st.approval.server.stop(true) })
 const web = (name: string) => Bun.file(join(import.meta.dir, '..', 'web', name)).text()
 
 test('index.html, js and css load without a token, with the security headers and types', async () => {
-  for (const [path, type] of [['index.html', 'text/html'], ['app.js', 'text/javascript'], ['styles.css', 'text/css']] as const) {
+  for (const [path, type] of [['classic.html', 'text/html'], ['app.js', 'text/javascript'], ['styles.css', 'text/css']] as const) {
     const r = await fetch(`${st.url}/${path}`)
     expect(r.status).toBe(200)
     expect(r.headers.get('content-type')).toContain(type)
     expect(r.headers.get('content-security-policy')).toBe(CSP)
     expect(r.headers.get('x-frame-options')).toBe('DENY')
     expect(r.headers.get('cache-control')).toBe('no-store')
-    expect(await r.text()).toBe(await web(path))
+    expect(await r.text()).toBe(await web(path === 'classic.html' ? 'index.html' : path))
   }
 })
 
@@ -127,5 +127,22 @@ test('no approvals link route, and no main-origin response or file carries the a
   for (const p of [...FILES.keys(), '/api/tasks', '/api/approvals/link']) {
     const r = await fetch(`${s.url}${p}`, { headers: { cookie } })
     expect(await r.text()).not.toContain(s.approval.secret)
+  }
+})
+
+test('astryx.html serves the React UI: external script and css only, style-src limited to listed hashes', async () => {
+  const page = await fetch(`${st.url}/astryx.html`)
+  expect(page.status).toBe(200)
+  const csp = page.headers.get('content-security-policy') ?? ''
+  expect(csp.startsWith(CSP)).toBe(true)
+  expect(csp).toMatch(/style-src 'self' ('sha256-[A-Za-z0-9+/=]+' ?)+$/)
+  expect(csp).not.toContain('unsafe-inline')
+  const html = await page.text()
+  expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/)
+  expect(html).not.toMatch(/\sstyle=/)
+  for (const path of ['astryx.js', 'astryx.css']) {
+    const r = await fetch(`${st.url}/${path}`)
+    expect(r.status).toBe(200)
+    expect(r.headers.get('content-security-policy')).toBe(CSP)
   }
 })

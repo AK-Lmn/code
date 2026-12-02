@@ -103,7 +103,7 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
         if (pathname === '/api/git') return handleGit(req, opts, { repo: deps.projectRoot ?? process.cwd() })
-        if (pathname === '/') return serveFile('index.html', HEADERS)
+        if (pathname === '/') return serveFile('astryx.html', HEADERS)
         return json({ error: 'not found' }, 404)
       } catch (e) {
         let msg = (e as Error).message
@@ -127,6 +127,6 @@ export function start(port = 0, deps: Deps = {}) {
 if (import.meta.main) {
   const s = start(7777)
   // The launch token travels only in the URL fragment (never the query string). It is one-time: exchanged at POST /session.
-  console.log(`flisk-code on ${s.url}/index.html#${s.session.launchToken}  (one-time launch link)`)
+  console.log(`flisk-code on ${s.url}/astryx.html#${s.session.launchToken}  (one-time launch link)`)
   console.log(`approvals: ${s.approval.link}  (open to approve or deny agent actions)`)
 }

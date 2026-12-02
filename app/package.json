@@ -1,1 +1,15 @@
-{ "name": "@flisk-code/app", "private": true, "type": "module", "version": "0.0.0", "dependencies": {} }
+{
+  "name": "@flisk-code/app",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "dependencies": {},
+  "devDependencies": {
+    "@astryxdesign/core": "0.7.17",
+    "@astryxdesign/theme-neutral": "^0.7.17",
+    "@heroicons/react": "^2.2.0",
+    "@stylexjs/stylex": "^0.19.2",
+    "react": "19",
+    "react-dom": "19"
+  }
+}
