@@ -97,6 +97,9 @@ import { useAgent, DEMO } from './agent'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
 import { Selector } from '@astryxdesign/core/Selector'
+import { Switch } from '@astryxdesign/core/Switch'
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
+import { ServerStackIcon } from '@heroicons/react/24/outline'
 
 const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
 const MODES = [
@@ -175,7 +178,7 @@ function Rail({ agent, onNewTask, onOpenKey, handleRef }) {
       }
       footer={
         <SideNavSection title="Account" isHeaderHidden>
-          <Item density="compact" startContent={<Avatar name={agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</Text>} endContent={<Button label="Provider settings" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Cog6ToothIcon} size="sm" />} onClick={onOpenKey} />} />
+          <Item density="compact" startContent={<Avatar name={agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</Text>} endContent={<Button label="Settings" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Cog6ToothIcon} size="sm" />} onClick={onOpenKey} />} />
         </SideNavSection>
       }>
       <SideNavSection title="Menu" isHeaderHidden>
@@ -651,54 +654,48 @@ function NewTaskDialog({ agent, isOpen, onOpenChange }) {
 
 const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
-// Provider settings: base URL, model (picked from the provider's list), and the API key. The key goes through the
-// key-screen controller to PUT /api/key and is never shown back; base URL and model go to PUT /api/settings.
-function ProviderDialog({ isOpen, onOpenChange }) {
-  const screen = useMemo(() => createKeyScreen(keyFetch), [])
-  const [baseUrl, setBaseUrl] = useState('')
-  const [model, setModel] = useState('')
+// Settings, built from the Astryx settings-dialog layout: a navigation rail with grouped panels, and one card per
+// subject. Providers: pick the active one, then its base URL, API key and model. Profile: this local project.
+const PROVIDER_ICON = ServerStackIcon
+
+function ProviderPanel({ status, setStatus, onSaved }) {
+  const providers = status?.providers ?? []
+  const [tab, setTab] = useState(status?.active ?? providers[0]?.id ?? 'flisk')
+  const [drafts, setDrafts] = useState({})
   const [keyValue, setKeyValue] = useState('')
-  const [hasKey, setHasKey] = useState(false)
-  const [models, setModels] = useState([])
+  const [models, setModels] = useState({})
   const [loadingModels, setLoadingModels] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-
-  const loadModels = async () => {
-    setLoadingModels(true)
-    const r = await call(keyFetch, '/api/models').catch(() => null)
-    setLoadingModels(false)
-    setModels(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])
-  }
+  const current = providers.find((p) => p.id === tab) ?? providers[0]
+  const draft = drafts[tab] ?? { baseUrl: current?.baseUrl ?? '', model: current?.model ?? '' }
+  const setDraft = (patch) => setDrafts((d) => ({ ...d, [tab]: { ...draft, ...patch } }))
 
   useEffect(() => {
-    if (!isOpen) { setKeyValue(''); setMessage(''); return }
-    if (DEMO) return
-    call(keyFetch, '/api/status')
-      .then((r) => {
-        if (!r?.ok) { setMessage('Could not load settings. Try again.'); return }
-        setBaseUrl(r.body.baseUrl ?? '')
-        setModel(r.body.model ?? '')
-        setHasKey(r.body.hasKey === true)
-        setMessage(r.body.hasKey ? '' : 'No key saved yet. Paste your key to continue.')
-        if (r.body.hasKey) loadModels()
-        else setModels([])
-      })
-      .catch(() => setMessage('Could not load settings. Try again.'))
-  }, [isOpen])
+    setKeyValue('')
+    setMessage('')
+    if (!current?.hasKey || DEMO) return
+    if (models[tab]) return
+    setLoadingModels(true)
+    call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
+      .then((r) => setModels((m) => ({ ...m, [tab]: r?.ok && Array.isArray(r.body?.models) ? r.body.models : [] })))
+      .catch(() => setModels((m) => ({ ...m, [tab]: [] })))
+      .finally(() => setLoadingModels(false))
+  }, [tab])
 
   const save = async () => {
     setBusy(true)
+    setMessage('')
     try {
       if (keyValue.trim() !== '') {
-        const st = await screen.save(keyValue)
-        if (st.state !== 'saved') { setMessage(st.message); return }
+        const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab }) })
+        if (!r?.ok) { setMessage('That does not look like a valid key. Check for missing or extra characters.'); return }
         setKeyValue('')
-        setHasKey(true)
       }
-      const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ baseUrl, model }) })
-      if (!r?.ok) { setMessage(r?.body?.error ? 'Check the base URL: https, or http on localhost only.' : 'Could not save the settings. Try again.'); return }
-      onOpenChange(false)
+      const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: tab, providers: { [tab]: { baseUrl: draft.baseUrl, model: draft.model } } }) })
+      if (!r?.ok) { setMessage('Check the base URL: https, or http on localhost only.'); return }
+      setDrafts({})
+      onSaved()
     } catch {
       setMessage('Could not save. Try again.')
     } finally {
@@ -706,26 +703,103 @@ function ProviderDialog({ isOpen, onOpenChange }) {
     }
   }
 
-  const modelOptions = models.length > 0 ? models : model ? [model] : []
+  const modelOptions = (models[tab] && models[tab].length ? models[tab] : []).concat(draft.model && !(models[tab] ?? []).includes(draft.model) ? [draft.model] : [])
+  const isActive = status?.active === tab
   return (
-    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={480}>
-      <DialogHeader title="Provider settings" onOpenChange={onOpenChange} hasDivider />
-      <VStack gap={3} style={{ padding: 16 }}>
-        {message && <Text color="secondary">{message}</Text>}
-        <Card variant="muted" padding={3}>
-          <VStack gap={3}>
-            <TextInput label="Base URL" value={baseUrl} onChange={setBaseUrl} placeholder="https://provider.example" autoComplete="off" />
-            <TextInput label="API key" type="password" value={keyValue} onChange={setKeyValue} placeholder={hasKey ? 'Paste a new key to replace' : 'Paste key'} autoComplete="off" />
-          </VStack>
-        </Card>
-        <Card variant="muted" padding={3}>
-          <Selector label="Model" value={model} onChange={setModel} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={hasKey ? 'Choose a model' : 'Save a key to list models'} />
-        </Card>
-        <HStack gap={2} hAlign="end">
-          <Button label="Cancel" variant="ghost" onClick={() => onOpenChange(false)} />
-          <Button label="Save" variant="primary" isDisabled={busy || (keyValue.trim() === '' && baseUrl === '' && model === '')} isLoading={busy} onClick={save} />
-        </HStack>
-      </VStack>
+    <VStack gap={3}>
+      <SegmentedControl value={tab} onChange={setTab} label="Provider">
+        {providers.map((p) => <SegmentedControlItem key={p.id} value={p.id} label={p.label} />)}
+      </SegmentedControl>
+      <Card variant="muted" padding={3}>
+        <VStack gap={3}>
+          <HStack gap={3} vAlign="center" hAlign="space-between">
+            <VStack gap={0}>
+              <Text type="label" weight="semibold">Use for chat</Text>
+              <Text type="supporting" color="secondary">Chat runs on the active provider.</Text>
+            </VStack>
+            <Switch label="Use for chat" isLabelHidden isChecked={isActive} onChange={(on) => on && save()} />
+          </HStack>
+          <Divider />
+          <HStack gap={3} vAlign="center" hAlign="space-between">
+            <Text type="label" weight="semibold">Base URL</Text>
+            <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
+          </HStack>
+          <Divider />
+          <HStack gap={3} vAlign="center" hAlign="space-between">
+            <VStack gap={0}>
+              <Text type="label" weight="semibold">API key</Text>
+              <Text type="supporting" color="secondary">{current?.hasKey ? 'Saved. Paste a new key to replace it.' : 'Not saved yet.'}</Text>
+            </VStack>
+            <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />
+          </HStack>
+          <Divider />
+          <HStack gap={3} vAlign="center" hAlign="space-between">
+            <Text type="label" weight="semibold">Model</Text>
+            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey ? 'Choose a model' : 'Save a key to list models'} width={260} />
+          </HStack>
+        </VStack>
+      </Card>
+      {message && <Text color="secondary">{message}</Text>}
+      <HStack gap={2} hAlign="end">
+        <Button label="Save" variant="primary" isDisabled={busy} isLoading={busy} onClick={save} />
+      </HStack>
+    </VStack>
+  )
+}
+
+function ProfilePanel({ status }) {
+  return (
+    <VStack gap={3}>
+      <Card variant="muted" padding={3}>
+        <VStack gap={3}>
+          <HStack gap={3} vAlign="center" hAlign="space-between">
+            <Text type="label" weight="semibold">Project folder</Text>
+            <Text color="secondary">{status?.project || 'Not set'}</Text>
+          </HStack>
+          <Divider />
+          <HStack gap={3} vAlign="center" hAlign="space-between">
+            <Text type="label" weight="semibold">Chat provider</Text>
+            <Text color="secondary">{status?.providers?.find((p) => p.id === status?.active)?.label ?? 'Not set'}</Text>
+          </HStack>
+        </VStack>
+      </Card>
+      <Text type="supporting" color="secondary">This is a local profile. Accounts and sign-in are not part of this app yet.</Text>
+    </VStack>
+  )
+}
+
+// The settings dialog: a navigation rail of panels and the open panel. Status is loaded when it opens.
+function SettingsDialog({ isOpen, onOpenChange }) {
+  const [panel, setPanel] = useState('providers')
+  const [status, setStatus] = useState(null)
+  const [loadError, setLoadError] = useState(false)
+  const load = () => {
+    if (DEMO) return
+    call(keyFetch, '/api/status')
+      .then((r) => { if (r?.ok) { setStatus(r.body); setLoadError(false) } else setLoadError(true) })
+      .catch(() => setLoadError(true))
+  }
+  useEffect(() => { if (isOpen) load() }, [isOpen])
+  return (
+    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
+      <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
+      <HStack gap={0} style={{ minHeight: 420 }}>
+        <VStack gap={0} style={{ width: 200, padding: 8, borderRight: '1px solid var(--color-border)' }}>
+          <SideNav aria-label="Settings sections">
+            <SideNavSection title="Account" isHeaderHidden>
+              <SideNavItem label="Profile" icon={UserCircleIcon} isSelected={panel === 'profile'} href="#" onClick={(e) => { e.preventDefault(); setPanel('profile') }} />
+            </SideNavSection>
+            <SideNavSection title="Workspace" isHeaderHidden>
+              <SideNavItem label="Providers" icon={PROVIDER_ICON} isSelected={panel === 'providers'} href="#" onClick={(e) => { e.preventDefault(); setPanel('providers') }} />
+            </SideNavSection>
+          </SideNav>
+        </VStack>
+        <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16 }}>
+          <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
+          {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
+          {panel === 'profile' ? <ProfilePanel status={status} /> : <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onOpenChange(false) }} />}
+        </VStack>
+      </HStack>
     </Dialog>
   )
 }
@@ -814,7 +888,7 @@ export function App() {
       </HStack>
       {confirm.element}
       <NewTaskDialog agent={agent} isOpen={newOpen} onOpenChange={setNewOpen} />
-      <ProviderDialog isOpen={keyOpen} onOpenChange={setKeyOpen} />
+      <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} />
     </AppShell></Card>
   )
 }

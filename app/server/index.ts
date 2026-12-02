@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { chat, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
@@ -12,7 +12,7 @@ import { createAgentRuntime } from './agent-runtime'
 import { createAgentRoutes } from './routes-agent'
 import { serveFile, staticFor } from './static'
 import { handleGit } from './routes-git'
-import { listModels, loadSettings, saveSettings, validateSettings } from './provider-settings'
+import { defaultSettings, listModels, loadSettings, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
 
 export interface Deps {
   keyPath?: string
@@ -39,7 +39,14 @@ export function start(port = 0, deps: Deps = {}) {
   const keyPath = deps.keyPath ?? join(dataDir, 'key')
   const settingsPath = join(dataDir, 'provider.json')
   // Saved settings (from the app's dialog) win over the launcher defaults and flags.
-  let provider = loadSettings(settingsPath, { baseUrl: deps.baseUrl ?? 'https://inference.flisk.si', model: deps.model ?? 'flisk-wolf-chat' })
+  // Saved settings win over the launcher defaults and flags for the flisk provider; OpenCode is set only in the dialog.
+  let settings: Settings = loadSettings(settingsPath, defaultSettings({ baseUrl: deps.baseUrl, model: deps.model }))
+  const activeProvider = () => {
+    const preset = presetOf(settings.active) ?? PRESETS[0]
+    return { id: preset.id, label: preset.label, keyPath: keyPathFor(preset.keyFile), ...settings.providers[preset.id] }
+  }
+  // Each provider's key sits in its own 0600 file next to the flisk key (the flisk key keeps its original name).
+  const keyPathFor = (keyFile: string) => (keyFile === 'key' ? keyPath : join(dirname(keyPath), keyFile))
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
@@ -50,9 +57,11 @@ export function start(port = 0, deps: Deps = {}) {
   const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret })
   const approvalsLink = `${approval.url}/#${approvalSecret}`
   const chatFn: ChatFn = withTextTools(({ messages, tools }) => {
-    const key = loadKey(keyPath)
+    const p = activeProvider()
+    const key = loadKey(p.keyPath)
     if (!key) return Promise.reject(new Error('no key'))
-    return chat({ baseUrl: provider.baseUrl, key, model: provider.model, messages, tools, fetch: deps.fetch })
+    if (!p.model) return Promise.reject(new Error('choose a model'))
+    return chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch })
   })
   const runtime = createAgentRuntime({
     chat: chatFn,
@@ -90,35 +99,55 @@ export function start(port = 0, deps: Deps = {}) {
       const routed = await agent(req)
       if (routed) return routed
       try {
-        if (pathname === '/api/status' && req.method === 'GET') return json({ hasKey: loadKey(keyPath) !== null, model: provider.model, baseUrl: provider.baseUrl, project: basename(deps.projectRoot ?? process.cwd()) })
+        if (pathname === '/api/status' && req.method === 'GET') {
+          const a = activeProvider()
+          const providers = PRESETS.map((preset) => ({
+            id: preset.id,
+            label: preset.label,
+            baseUrl: settings.providers[preset.id].baseUrl,
+            model: settings.providers[preset.id].model,
+            hasKey: loadKey(keyPathFor(preset.keyFile)) !== null,
+          }))
+          return json({ hasKey: loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, project: basename(deps.projectRoot ?? process.cwd()) })
+        }
         if (pathname === '/api/key' && req.method === 'PUT') {
-          const body = (await req.json()) as { key?: string }
-          saveKey(keyPath, String(body.key ?? ''))
+          const body = (await req.json()) as { key?: unknown; provider?: unknown }
+          const preset = presetOf(body.provider ?? settings.active)
+          if (!preset) return json({ error: 'unknown provider' }, 400)
+          try {
+            saveKey(keyPathFor(preset.keyFile), String(body.key ?? '').trim()) // saveKey checks the key format
+          } catch {
+            return json({ error: 'invalid key' }, 400)
+          }
           return json({ ok: true }) // never echo the key
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await req.json()) as { baseUrl?: unknown; model?: unknown }
-          const checked = validateSettings(body, provider)
+          const body = (await req.json()) as { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
+          const checked = validateSettings(body, settings)
           if (!checked.ok) return json({ error: checked.error }, 400)
           saveSettings(settingsPath, checked.value)
-          provider = checked.value
-          return json({ ok: true, ...provider })
+          settings = checked.value
+          return json({ ok: true })
         }
         if (pathname === '/api/models' && req.method === 'GET') {
-          const key = loadKey(keyPath)
+          const preset = presetOf(new URL(req.url).searchParams.get('provider') ?? settings.active)
+          if (!preset) return json({ error: 'unknown provider' }, 400)
+          const key = loadKey(keyPathFor(preset.keyFile))
           if (!key) return json({ error: 'no key' }, 400)
           try {
-            return json({ models: await listModels(provider.baseUrl, key, deps.fetch) })
+            return json({ models: await listModels(settings.providers[preset.id].baseUrl, key, deps.fetch) })
           } catch (e) {
             return json({ error: redact((e as Error).message, key) }, 502)
           }
         }
         if (pathname === '/api/chat' && req.method === 'POST') {
-          const key = loadKey(keyPath)
+          const a = activeProvider()
+          const key = loadKey(a.keyPath)
           if (!key) return json({ error: 'no key' }, 400)
           const body = (await req.json()) as { messages?: Msg[]; maxTokens?: number }
           if (!Array.isArray(body.messages) || body.messages.length === 0) return json({ error: 'messages required' }, 400)
-          const r = await chat({ baseUrl: provider.baseUrl, key, model: provider.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch })
+          if (!a.model) return json({ error: 'choose a model' }, 400)
+          const r = await chat({ baseUrl: a.baseUrl, key, model: a.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch })
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
         if (pathname === '/api/git') return handleGit(req, opts, { repo: deps.projectRoot ?? process.cwd() })
