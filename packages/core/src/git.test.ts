@@ -1,0 +1,181 @@
+import { afterAll, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildArgv, configRefusals, gitRead, scanRepo } from './git'
+
+const made: string[] = []
+afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true }) })
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString()
+
+// Temp repo with one committed file, a.txt.
+function makeRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'git-read-'))
+  made.push(dir)
+  git(dir, 'init', '-q')
+  writeFileSync(join(dir, 'a.txt'), 'one\n')
+  git(dir, 'add', 'a.txt')
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'init')
+  return dir
+}
+
+const reasonOf = (call: Parameters<typeof buildArgv>[0]): string => {
+  const r = buildArgv(call)
+  if (r.ok) throw new Error(`expected refusal, got ${r.argv.join(' ')}`)
+  return r.reason
+}
+
+test('status argv carries the forced -c guard and no diff flags', () => {
+  const r = buildArgv({ sub: 'status', flags: ['-s'] })
+  expect(r.ok).toBe(true)
+  if (!r.ok) return
+  expect(r.argv.slice(0, 10)).toEqual(['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.untrackedCache=false', '-c', 'diff.external='])
+  expect(r.argv.slice(10)).toEqual(['status', '-s'])
+})
+
+test('diff and show add --no-ext-diff and --no-textconv after the subcommand', () => {
+  for (const sub of ['diff', 'show']) {
+    const r = buildArgv({ sub, revs: ['HEAD'] })
+    expect(r.ok).toBe(true)
+    if (!r.ok) continue
+    const at = r.argv.indexOf(sub)
+    expect(r.argv.slice(at + 1, at + 3)).toEqual(['--no-ext-diff', '--no-textconv'])
+  }
+})
+
+test('revisions follow --end-of-options and paths follow --', () => {
+  const r = buildArgv({ sub: 'diff', revs: ['HEAD~1', 'HEAD'], paths: ['src/a.ts'] })
+  expect(r.ok && r.argv.slice(-5)).toEqual(['--end-of-options', 'HEAD~1', 'HEAD', '--', 'src/a.ts'])
+})
+
+test('refuses the named dangerous flags in every form (e, G3)', () => {
+  const cases: [string[], string][] = [
+    [['-c', 'core.pager=sh'], 'refused flag: -c'],
+    [['-C', '/etc'], 'refused flag: -C'],
+    [['--config-env=core.x=FOO'], 'refused flag: --config-env'],
+    [['--git-dir=/x'], 'refused flag: --git-dir'],
+    [['--work-tree=/x'], 'refused flag: --work-tree'],
+    [['--output=x'], 'refused flag: --output'],
+    [['--ext-diff'], 'refused flag: --ext-diff'],
+    [['--textconv'], 'refused flag: --textconv'],
+  ]
+  for (const [flags, want] of cases) expect(reasonOf({ sub: 'diff', flags })).toBe(want)
+})
+
+test('git diff --output=x is refused by the schema (test e)', () => {
+  expect(reasonOf({ sub: 'diff', flags: ['--output=x'], revs: ['HEAD'] })).toBe('refused flag: --output')
+})
+
+test('refuses subcommands that are not read-only', () => {
+  for (const sub of ['commit', 'config', 'push', 'checkout', 'submodule', 'clean']) {
+    expect(reasonOf({ sub })).toBe(`not a read-only subcommand: ${sub}`)
+  }
+})
+
+test('refuses flags outside the allowlist and valued flags with no =', () => {
+  expect(reasonOf({ sub: 'status', flags: ['--exec=touch x'] })).toMatch(/^flag not allowed/)
+  expect(reasonOf({ sub: 'log', flags: ['-n'] })).toMatch(/^flag not allowed/)
+  expect(reasonOf({ sub: 'status', flags: ['-cfoo=bar'] })).toMatch(/^flag not allowed/)
+})
+
+test('refuses revisions that look like options or carry shell metacharacters', () => {
+  expect(reasonOf({ sub: 'log', revs: ['--all'] })).toBe('bad revision: --all')
+  expect(reasonOf({ sub: 'log', revs: ['HEAD;rm'] })).toBe('bad revision: HEAD;rm')
+})
+
+test('refuses paths that start with a dash', () => {
+  expect(reasonOf({ sub: 'status', paths: ['-x'] })).toBe('bad path: -x')
+})
+
+test('show rev:path checks the path against the secret deny list', () => {
+  expect(reasonOf({ sub: 'show', revs: ['HEAD:.env'] })).toBe('refused: secret path')
+  expect(reasonOf({ sub: 'show', revs: ['HEAD:keys/id_rsa'] })).toBe('refused: secret path')
+  expect(buildArgv({ sub: 'show', revs: ['HEAD:src/a.ts'] }).ok).toBe(true)
+})
+
+test('branch and ls-files reject positional arguments that would write or leak', () => {
+  expect(reasonOf({ sub: 'branch', revs: ['evil'] })).toBe('branch takes no revisions')
+  expect(reasonOf({ sub: 'branch', paths: ['x'] })).toBe('branch takes no paths')
+  expect(reasonOf({ sub: 'rev-parse', paths: ['x'] })).toBe('rev-parse takes no paths')
+})
+
+test('configRefusals flags execution keys and includes, and passes clean config', () => {
+  expect(configRefusals('[core]\n\tfsmonitor = true\n')).toEqual(['core.fsmonitor'])
+  expect(configRefusals('[core]\n\tsshCommand = ssh -o x\n\thooksPath = /tmp\n')).toEqual(['core.sshcommand', 'core.hookspath'])
+  expect(configRefusals('[diff "bin"]\n\ttextconv = strings\n\tcommand = x\n')).toEqual(['diff.bin.textconv', 'diff.bin.command'])
+  expect(configRefusals('[filter "lfs"]\n\tclean = git-lfs clean\n')).toEqual(['filter.lfs'])
+  expect(configRefusals('[include]\n\tpath = ../x\n')).toEqual(['[include]'])
+  expect(configRefusals('[includeIf "gitdir:/x/"]\n\tpath = ../y\n')).toEqual(['[includeif]'])
+  expect(configRefusals('[core]\n\tbare = false\n[user]\n\tname = t\n[diff]\n\texternal = ok\n')).toEqual([])
+})
+
+test('a clean repo: status and diff run and show the working change', async () => {
+  const dir = makeRepo()
+  writeFileSync(join(dir, 'a.txt'), 'two\n')
+  writeFileSync(join(dir, 'new.txt'), 'x\n')
+  const st = await gitRead(dir, { sub: 'status', flags: ['--porcelain'] })
+  expect(st.ok && st.stdout).toContain('?? new.txt')
+  const df = await gitRead(dir, { sub: 'diff', paths: ['a.txt'] })
+  expect(df.ok && df.stdout).toContain('+two')
+  const show = await gitRead(dir, { sub: 'show', flags: ['--no-patch'], revs: ['HEAD'] })
+  expect(show.ok && show.stdout).toContain('init')
+})
+
+test('show HEAD:.env is refused at run time, not only by buildArgv', async () => {
+  const dir = makeRepo()
+  const r = await gitRead(dir, { sub: 'show', revs: ['HEAD:.env'] })
+  expect(r.ok).toBe(false)
+})
+
+test('test (a): core.fsmonitor set in repo config is refused and its marker is not created', async () => {
+  const dir = makeRepo()
+  const marker = join(dir, 'fsmon-marker')
+  git(dir, 'config', 'core.fsmonitor', `touch ${marker}`)
+  const r = await gitRead(dir, { sub: 'status', flags: ['--porcelain'] })
+  expect(r.ok).toBe(false)
+  if (!r.ok) expect(r.reason).toContain('core.fsmonitor')
+  expect(existsSync(marker)).toBe(false)
+})
+
+test('test (b): diff.<driver>.textconv in repo config is refused and its marker is not created', async () => {
+  const dir = makeRepo()
+  const marker = join(dir, 'textconv-marker')
+  writeFileSync(join(dir, '.gitattributes'), 'a.txt diff=bin\n')
+  git(dir, 'config', 'diff.bin.textconv', `touch ${marker}`)
+  writeFileSync(join(dir, 'a.txt'), 'two\n')
+  const r = await gitRead(dir, { sub: 'diff', paths: ['a.txt'] })
+  expect(r.ok).toBe(false)
+  expect(existsSync(marker)).toBe(false)
+})
+
+test('a diff.external command in repo config is neutralised by the forced -c, marker absent', async () => {
+  const dir = makeRepo()
+  const marker = join(dir, 'ext-marker')
+  git(dir, 'config', 'diff.external', `touch ${marker}`)
+  writeFileSync(join(dir, 'a.txt'), 'two\n')
+  const r = await gitRead(dir, { sub: 'diff', paths: ['a.txt'] })
+  expect(r.ok && r.stdout).toContain('+two')
+  expect(existsSync(marker)).toBe(false)
+})
+
+test('scanRepo lists execution-sensitive paths: .gitattributes and non-sample hooks', () => {
+  const dir = makeRepo()
+  writeFileSync(join(dir, '.gitattributes'), '*.md text\n')
+  mkdirSync(join(dir, '.git', 'hooks'), { recursive: true })
+  writeFileSync(join(dir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 0\n')
+  writeFileSync(join(dir, '.git', 'hooks', 'pre-push.sample'), '#!/bin/sh\n')
+  const s = scanRepo(dir)
+  expect(s.refuse).toEqual([])
+  expect(s.sensitive).toEqual(expect.arrayContaining(['.git/config', '.gitattributes', '.git/hooks/pre-commit']))
+  expect(s.sensitive).not.toContain('.git/hooks/pre-push.sample')
+})
+
+test('gitRead refuses a repo whose config has an include, before running git', async () => {
+  const dir = makeRepo()
+  git(dir, 'config', 'include.path', '/etc/hosts')
+  const r = await gitRead(dir, { sub: 'status' })
+  expect(r.ok).toBe(false)
+  if (!r.ok) expect(r.reason).toContain('[include]')
+})

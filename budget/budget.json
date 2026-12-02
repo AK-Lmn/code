@@ -1,1 +1,12 @@
-{ "packageJsonMax": 3, "patches": 0, "nativeMarkers": 0, "workflows": 1, "runtimeDepsMax": 12, "sourceFilesMax": 150 }
+{
+  "packageJsonMax": 3,
+  "patches": 0,
+  "nativeMarkers": 0,
+  "workflows": 1,
+  "runtimeDepsMax": 12,
+  "lockfilePackagesMax": 700,
+  "sourceFilesMax": 150,
+  "prodLocMax": 10000,
+  "testFilesMax": 60,
+  "testLocRatioMax": 1.5
+}

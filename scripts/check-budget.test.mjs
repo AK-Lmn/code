@@ -1,0 +1,227 @@
+import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { checkRows, loadCaps, loc, lockfilePackages, parseArgs, report } from './check-budget.mjs'
+
+const SCRIPT = fileURLToPath(new URL('./check-budget.mjs', import.meta.url))
+const CAPS = {
+  packageJsonMax: 3,
+  patches: 0,
+  nativeMarkers: 0,
+  workflows: 1,
+  runtimeDepsMax: 12,
+  lockfilePackagesMax: 700,
+  sourceFilesMax: 150,
+  prodLocMax: 10000,
+  testFilesMax: 60,
+  testLocRatioMax: 1.5,
+}
+
+// Build a fake repo: a map of path -> text. Files list is the keys.
+const repo = (tree) => ({ files: Object.keys(tree), read: (f) => tree[f] })
+const rowsFor = (tree, caps = CAPS) => {
+  const { files, read } = repo(tree)
+  return checkRows(files, read, caps)
+}
+const byName = (rows, name) => rows.find((r) => r.name === name)
+
+describe('parseArgs', () => {
+  test('no --base gives null', () => {
+    expect(parseArgs([])).toEqual({ base: null })
+  })
+
+  test('reads the ref after --base', () => {
+    expect(parseArgs(['--base', 'origin/main'])).toEqual({ base: 'origin/main' })
+  })
+
+  test('rejects a missing or flag-like ref', () => {
+    expect(() => parseArgs(['--base'])).toThrow('--base needs a ref name')
+    expect(() => parseArgs(['--base', '--output=x'])).toThrow('--base needs a ref name')
+  })
+})
+
+describe('loadCaps', () => {
+  test('without --base, reads the working tree copy', () => {
+    const { caps, source } = loadCaps(null, { local: () => '{"patches":0}' })
+    expect(caps).toEqual({ patches: 0 })
+    expect(source).toBe('working tree')
+  })
+
+  test('with --base, reads caps from that ref and never touches the working tree', () => {
+    let local = 0
+    const shown = []
+    const show = (spec) => {
+      shown.push(spec)
+      return '{"patches":0}'
+    }
+    const { caps, source } = loadCaps('origin/main', { show, local: () => ((local += 1), '{}') })
+    expect(shown).toEqual(['origin/main:budget/budget.json'])
+    expect(caps).toEqual({ patches: 0 })
+    expect(source).toBe('git origin/main')
+    expect(local).toBe(0)
+  })
+
+  test('with --base, a ref that cannot be read is an error, not a fallback to the PR copy', () => {
+    let local = 0
+    const show = () => {
+      throw new Error('bad ref')
+    }
+    expect(() => loadCaps('nope', { show, local: () => ((local += 1), '{}') })).toThrow(
+      'refusing to use the PR copy',
+    )
+    expect(local).toBe(0)
+  })
+})
+
+describe('loc', () => {
+  test('counts code lines only', () => {
+    const text = ['const a = 1', '', '// note', '/* block', ' * still comment', '*/', '  return a', '   '].join('\n')
+    expect(loc(text)).toBe(2)
+  })
+})
+
+describe('lockfilePackages', () => {
+  test('counts pnpm package keys under packages: only', () => {
+    const text = [
+      "lockfileVersion: '9.0'",
+      'importers:',
+      '  .:',
+      '    dependencies:',
+      '      zod:',
+      "packages:",
+      "  '@scope/a@1.0.0':",
+      '    resolution: {integrity: x}',
+      '  zod@3.23.0:',
+      '    resolution: {integrity: y}',
+      'snapshots:',
+      '  zod@3.23.0: {}',
+    ].join('\n')
+    expect(lockfilePackages('pnpm-lock.yaml', text)).toBe(2)
+  })
+
+  test('counts bun.lock array entries and skips workspace objects', () => {
+    const text = [
+      '{',
+      '  "workspaces": {',
+      '    "": {',
+      '      "name": "x",',
+      '    },',
+      '  },',
+      '  "packages": {',
+      '    "react": ["react@18.2.0", "", {}, "sha"],',
+      '    "zod": ["zod@3.23.0", "", {}, "sha"],',
+      '  }',
+      '}',
+    ].join('\n')
+    expect(lockfilePackages('bun.lock', text)).toBe(2)
+  })
+})
+
+describe('checkRows', () => {
+  test('passes a small clean repo', () => {
+    const rows = rowsFor({
+      'package.json': '{"dependencies":{"zod":"^3"}}',
+      'packages/core/src/a.ts': 'export const a = 1\nexport const b = 2\n',
+      'packages/core/src/a.test.ts': 'import {a} from "./a"\ntest("a", () => a)\n',
+    })
+    expect(rows.some((r) => r.fail)).toBe(false)
+    expect(byName(rows, 'testLocRatio').value).toBe(1)
+    expect(byName(rows, 'runtimeDeps').value).toBe(1)
+    expect(byName(rows, 'sourceFiles').value).toBe(1)
+    expect(byName(rows, 'testFiles').value).toBe(1)
+  })
+
+  test('counts overrides, patchedDependencies, resolutions and packageExtensions as patch entries', () => {
+    const rows = rowsFor({
+      'package.json': '{"overrides":{"a":"1"},"patchedDependencies":{"b@1":"p"},"resolutions":{"c":"2"}}',
+      'packages/x/package.json': '{"packageExtensions":{"d":{}}}',
+    })
+    expect(byName(rows, 'patches')).toMatchObject({ value: 4, max: 0, fail: true })
+  })
+
+  test('counts patch files and diff files', () => {
+    const rows = rowsFor({ 'patches/a.patch': 'x', 'tools/b.diff': 'y' })
+    expect(byName(rows, 'patches').value).toBe(2)
+  })
+
+  test('counts native markers', () => {
+    const rows = rowsFor({ 'app/x.rs': 'fn', 'app/y.h': 'h', 'app/ok.ts': 'x' })
+    expect(byName(rows, 'nativeMarkers').value).toBe(2)
+  })
+
+  test('test LOC over production LOC is capped at the ratio', () => {
+    const rows = rowsFor({
+      'packages/core/src/a.ts': 'a\nb\n',
+      'packages/core/src/a.test.ts': 'a\nb\nc\nd\ne\n',
+    })
+    expect(byName(rows, 'testLocRatio')).toMatchObject({ value: 2.5, fail: true })
+  })
+
+  test('test files are excluded from production source and LOC', () => {
+    const rows = rowsFor({
+      'app/a.mjs': 'x\n',
+      'app/a.spec.tsx': 'y\nz\n',
+    })
+    expect(byName(rows, 'sourceFiles').value).toBe(1)
+    expect(byName(rows, 'prodLoc').value).toBe(1)
+    expect(byName(rows, 'testFiles').value).toBe(1)
+  })
+
+  test('lockfile package count is capped when a lockfile is present', () => {
+    const rows = rowsFor({ 'bun.lock': '{\n  "packages": {\n    "a": ["a@1", "", {}, ""],\n  }\n}' }, { ...CAPS, lockfilePackagesMax: 0 })
+    expect(byName(rows, 'lockfilePackages')).toMatchObject({ value: 1, fail: true })
+  })
+
+  test('a cap missing from the caps source fails the row', () => {
+    const { lockfilePackagesMax, ...partial } = CAPS
+    const rows = rowsFor({ 'a.txt': 'x' }, partial)
+    expect(byName(rows, 'lockfilePackages')).toMatchObject({ max: undefined, fail: true })
+  })
+})
+
+describe('report', () => {
+  test('prints the existing row format and returns breach status', () => {
+    const lines = []
+    const bad = report(
+      [
+        { name: 'patches', value: 0, max: 0, fail: false },
+        { name: 'workflows', value: 2, max: 1, fail: true },
+      ],
+      (l) => lines.push(l),
+    )
+    expect(lines).toEqual(['ok   patches: 0 / 0', 'FAIL workflows: 2 / 1'])
+    expect(bad).toBe(true)
+  })
+})
+
+describe('script end to end', () => {
+  test('--base in a directory without git fails with exit 1 and does not use the local budget', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'budget-nogit-'))
+    mkdirSync(join(dir, 'budget'))
+    writeFileSync(join(dir, 'budget', 'budget.json'), '{"packageJsonMax":999}')
+    const res = spawnSync(process.execPath, [SCRIPT, '--base', 'origin/main'], { cwd: dir, encoding: 'utf8' })
+    expect(res.status).toBe(1)
+    expect(res.stdout).toContain('refusing to use the PR copy')
+  })
+
+  test('--base reads caps from the committed ref, not the loosened working copy', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'budget-git-'))
+    const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' })
+    const env = ['-c', 'user.email=t@example.invalid', '-c', 'user.name=budget-test']
+    git('init', '-q')
+    mkdirSync(join(dir, 'budget'))
+    writeFileSync(join(dir, 'budget', 'budget.json'), JSON.stringify(CAPS))
+    git(...env, 'add', '.')
+    git(...env, 'commit', '-q', '-m', 'caps')
+    // The PR loosens its own copy. The check must ignore it when --base is given.
+    writeFileSync(join(dir, 'budget', 'budget.json'), JSON.stringify({ ...CAPS, workflows: 999 }))
+
+    const res = spawnSync(process.execPath, [SCRIPT, '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' })
+    expect(res.status).toBe(0)
+    expect(res.stdout).toContain('ok   workflows: 0 / 1')
+    expect(res.stdout).not.toContain('999')
+  })
+})
