@@ -493,7 +493,7 @@ export function App() {
   const [view, setView] = useState('details')
   const [tabs, setTabs] = useState(['details', 'preview'])
   const [wide, setWide] = useState(false)
-  const resize = useResizable({ defaultSize: 340, minSize: 280, maxSize: 760, autoSaveId: 'flisk-preview-4' })
+  const resize = useResizable({ defaultSize: 300, minSize: 260, maxSize: 760, autoSaveId: 'flisk-preview-5' })
   const confirm = useImperativeAlertDialog()
   agent.onUndo = () =>
     confirm.show({
@@ -518,7 +518,8 @@ export function App() {
 
   return (
     <div className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={() => setNewOpen(true)} />}>
-      <VStack className="fl-main" style={{ minWidth: 0, height: '100%' }}>
+      <HStack className="fl-main" style={{ minWidth: 0, height: '100%' }}>
+        <VStack style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Toolbar
           label="Task"
           dividers={['bottom']}
@@ -546,25 +547,22 @@ export function App() {
             </HStack>
           }
         />
-        <HStack style={{ flex: 1, minHeight: 0 }}>
-          <VStack style={{ flex: 1, minWidth: 0, height: '100%' }}>
-            <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<Composer agent={agent} value={value} setValue={setValue} />}>
-              {agent.activeId ? <Thread agent={agent} /> : <Landing onPick={setValue} />}
-            </ChatLayout>
-          </VStack>
-          {previewOpen && (
-            <>
-              <ResizeHandle direction="horizontal" resizable={resize.props} isReversed pillPlacement="start" label="Resize panel" />
-              <div className="fl-preview" style={{ width: wide ? '60%' : resize.size }}>
-                <Card variant="transparent" height="100%" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                  <PanelBar agent={agent} view={view} setView={setView} tabs={tabs} setTabs={setTabs} onClose={() => setPreviewOpen(false)} onExpand={() => setWide((w) => !w)} />
-                  <Preview agent={agent} view={view} />
-                </Card>
-              </div>
-            </>
-          )}
-        </HStack>
-      </VStack>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<Composer agent={agent} value={value} setValue={setValue} />}>
+            {agent.activeId ? <Thread agent={agent} /> : <Landing onPick={setValue} />}
+          </ChatLayout>
+        </VStack>
+        {previewOpen && (
+          <>
+            <ResizeHandle direction="horizontal" resizable={resize.props} isReversed hasDivider label="Resize panel" />
+            <div className="fl-preview" style={{ width: wide ? '60%' : resize.size }}>
+              <VStack style={{ height: '100%' }}>
+                <PanelBar agent={agent} view={view} setView={setView} tabs={tabs} setTabs={setTabs} onClose={() => setPreviewOpen(false)} onExpand={() => setWide((w) => !w)} />
+                <Preview agent={agent} view={view} />
+              </VStack>
+            </div>
+          </>
+        )}
+      </HStack>
       {confirm.element}
       <NewTaskDialog agent={agent} isOpen={newOpen} onOpenChange={setNewOpen} />
     </AppShell></div>
