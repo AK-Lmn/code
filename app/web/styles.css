@@ -1215,3 +1215,8 @@ html.native body:not(.demo) .sidebar {
 html.native {
   zoom: 1.3333;
 }
+
+/* 100vh is not divided by the zoom, so shrink the body to the zoomed window height */
+html.native body {
+  height: calc(100vh / 1.3333);
+}
