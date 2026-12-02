@@ -129,3 +129,20 @@ test('no approvals link route, and no main-origin response or file carries the a
     expect(await r.text()).not.toContain(s.approval.secret)
   }
 })
+
+test('astryx.html serves the React UI: external script and css only, style-src limited to listed hashes', async () => {
+  const page = await fetch(`${st.url}/astryx.html`)
+  expect(page.status).toBe(200)
+  const csp = page.headers.get('content-security-policy') ?? ''
+  expect(csp.startsWith(CSP)).toBe(true)
+  expect(csp).toMatch(/style-src 'self' ('sha256-[A-Za-z0-9+/=]+' ?)+$/)
+  expect(csp).not.toContain('unsafe-inline')
+  const html = await page.text()
+  expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/)
+  expect(html).not.toMatch(/\sstyle=/)
+  for (const path of ['astryx.js', 'astryx.css']) {
+    const r = await fetch(`${st.url}/${path}`)
+    expect(r.status).toBe(200)
+    expect(r.headers.get('content-security-policy')).toBe(CSP)
+  }
+})

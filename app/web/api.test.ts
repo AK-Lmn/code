@@ -119,7 +119,8 @@ describe('requests', () => {
 
 describe('static shell rules', () => {
   const dir = dirname(fileURLToPath(import.meta.url))
-  const sources = readdirSync(dir).filter((f) => f.endsWith('.js') && f !== 'model.js' && !f.endsWith('.test.js'))
+  // astryx.js is the generated React bundle: React itself contains these sinks. Our own React sources are scanned below instead.
+  const sources = readdirSync(dir).filter((f) => f.endsWith('.js') && f !== 'model.js' && f !== 'astryx.js' && !f.endsWith('.test.js'))
 
   // Every DOM sink that parses a string as markup. Any of them can bypass text-only rendering of model output.
   const MARKUP_SINK = /innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser|srcdoc/
@@ -130,6 +131,15 @@ describe('static shell rules', () => {
   test('no JavaScript in app/web writes model text through a markup sink', () => {
     for (const f of sources) {
       expect(readFileSync(join(dir, f), 'utf8')).not.toMatch(MARKUP_SINK)
+    }
+  })
+
+  test('the Astryx React sources never use a markup sink or dangerouslySetInnerHTML', () => {
+    const src = join(dir, '..', 'astryx')
+    for (const f of readdirSync(src).filter((n) => /\.(tsx?|jsx?)$/.test(n))) {
+      const text = readFileSync(join(src, f), 'utf8')
+      expect(text).not.toMatch(MARKUP_SINK)
+      expect(text).not.toMatch(/dangerouslySetInnerHTML/)
     }
   })
 

@@ -13,6 +13,9 @@ const TYPES: Record<string, string> = {
 // URL path -> file under app/web. '/' is deliberately absent: it stays behind the bearer token (ADR-121, hostile test 5).
 export const FILES: ReadonlyMap<string, string> = new Map([
   ['/index.html', 'index.html'],
+  ['/astryx.html', 'astryx.html'],
+  ['/astryx.js', 'astryx.js'],
+  ['/astryx.css', 'astryx.css'],
   ['/app.js', 'app.js'],
   ['/api.js', 'api.js'],
   ['/dom.js', 'dom.js'],
@@ -45,13 +48,24 @@ export const APPROVAL_FILES: ReadonlyMap<string, string> = new Map([
   ['/approvals.css', 'approvals.css'],
 ])
 
+// Astryx injects a few small <style> rules at run time (layer slide rules, scroll anchoring). They are allowed by
+// hash, so the page stays free of 'unsafe-inline'. Hashes are of the exact rule text; see docs/adr for how to refresh them.
+export const ASTRYX_STYLE_HASHES: readonly string[] = [
+  'sha256-7RCzpugkJ4JcWivB/25TI7s8Lxo575bXK3fGWOd+B9E=',
+  'sha256-S3X78TfYa2X+eJlpah8LnW4Dq9tZQGGwE5PSRFXzGGo=',
+]
+
 // Reads one whitelisted file. Returns 404 when the file is missing on disk.
 export async function serveFile(name: string, headers: Record<string, string>): Promise<Response> {
   const path = WEB_FILES[name]
   const file = path === undefined ? null : Bun.file(path)
   if (file === null || !(await file.exists())) return new Response('not found', { status: 404, headers })
   const type = TYPES[name.slice(name.lastIndexOf('.') + 1)] ?? 'application/octet-stream'
-  return new Response(file, { headers: { ...headers, 'content-type': type } })
+  const out: Record<string, string> = { ...headers, 'content-type': type }
+  if (name === 'astryx.html' && out['content-security-policy']) {
+    out['content-security-policy'] += `; style-src 'self' ${ASTRYX_STYLE_HASHES.map((h) => `'${h}'`).join(' ')}`
+  }
+  return new Response(file, { headers: out })
 }
 
 // Returns null when the path is not a static file, so the caller falls through to the guarded routes.

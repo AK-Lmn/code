@@ -2,6 +2,9 @@
 // (ADR-101 static UI, mac/build.sh --release). static.ts serves only names present here.
 
 import f0 from '../web/api.js' with { type: 'file' }
+import f27 from '../web/astryx.css' with { type: 'file' }
+import f28 from '../web/astryx.html' with { type: 'file' }
+import f29 from '../web/astryx.js' with { type: 'file' }
 import f1 from '../web/app.js' with { type: 'file' }
 import f2 from '../web/approval-card-view.js' with { type: 'file' }
 import f3 from '../web/approvals.css' with { type: 'file' }
@@ -30,6 +33,9 @@ import f24 from '../web/tasks-list.js' with { type: 'file' }
 
 export const WEB_FILES: Readonly<Record<string, string>> = {
   'api.js': f0,
+  'astryx.css': f27,
+  'astryx.html': f28,
+  'astryx.js': f29,
   'app.js': f1,
   'approval-card-view.js': f2,
   'approvals.css': f3,
