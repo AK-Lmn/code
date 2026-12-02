@@ -140,7 +140,7 @@ function TaskItem({ task, onSelect }) {
       label={task.title}
       href="#"
       isSelected={task.active}
-      icon={task.active ? <StatusDot variant="accent" label="Selected task" /> : <StatusDot variant="neutral" label="Task" />}
+      icon={task.active ? <StatusDot variant="accent" label="Selected task" /> : <StatusDot variant="neutral" label="Task" className="fl-dot-off" />}
       onClick={(e) => {
         e.preventDefault()
         onSelect(task.id)
@@ -298,7 +298,7 @@ function Thread({ agent }) {
       })}
       {agent.changes && !agent.changes.empty && (
         <ChatMessage sender="assistant">
-          <Card variant="muted" padding={0} width="100%">
+          <Card variant="muted" padding={0} width="100%" className="fl-changes">
             <Item
               density="compact"
               label={<HStack gap={2} vAlign="center"><Text type="label" weight="semibold">{agent.changes.title}</Text><Delta added={agent.changes.stat.split(' ')[0]} removed={agent.changes.stat.split(' ')[1]} /></HStack>}
@@ -644,7 +644,7 @@ export function App() {
   const [view, setView] = useState('details')
   const [tabs, setTabs] = useState(['details', 'preview'])
   const [wide, setWide] = useState(false)
-  const resize = useResizable({ defaultSize: 300, minSize: 260, maxSize: 760, autoSaveId: 'flisk-preview-5' })
+  const resize = useResizable({ defaultSize: 262, minSize: 240, maxSize: 760, autoSaveId: 'flisk-preview-6' })
   const confirm = useImperativeAlertDialog()
   agent.onUndo = () =>
     confirm.show({
