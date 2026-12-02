@@ -1200,3 +1200,13 @@ body.demo progress {
 .transcript {
   gap: 14px;
 }
+
+/* Native Mac window (html.native): real traffic lights sit over the sidebar, the window supplies the frame */
+html.native .app {
+  border: 0;
+  border-radius: 0;
+}
+
+html.native body:not(.demo) .sidebar {
+  padding-top: 46px;
+}

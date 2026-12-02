@@ -147,18 +147,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   // MARK: UI
   func buildWindow() {
-    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
-                      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 615),
+                      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.title = "Flisk Code"
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.isMovableByWindowBackground = true
     window.minSize = NSSize(width: 720, height: 480)
     window.backgroundColor = NSColor(red: 0x0b/255, green: 0x0b/255, blue: 0x12/255, alpha: 1)
     window.isReleasedWhenClosed = false
-    window.setFrameAutosaveName("FliskCodeMain")
-    web = WKWebView(frame: window.contentView!.bounds, configuration: WKWebViewConfiguration())
+    window.setFrameAutosaveName("FliskCodeMain2")
+    let cfg = WKWebViewConfiguration()
+    cfg.userContentController.addUserScript(WKUserScript(source: "document.documentElement.classList.add('native')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    web = WKWebView(frame: window.contentView!.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]
     web.navigationDelegate = self; web.uiDelegate = self
     window.contentView!.addSubview(web)
     window.center(); window.makeKeyAndOrderFront(nil)
+    for n in [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification, NSWindow.didEndLiveResizeNotification] {
+      NotificationCenter.default.addObserver(forName: n, object: window, queue: .main) { [weak self] _ in self?.placeTrafficLights() }
+    }
+    placeTrafficLights()
+  }
+
+  // Put the traffic lights where the web UI's top row expects them (dot centres x 35, 54, 73; y 30.5).
+  func placeTrafficLights() {
+    let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+    guard let first = window.standardWindowButton(.closeButton), let bar = first.superview?.superview else { return }
+    let h: CGFloat = 61
+    bar.frame = NSRect(x: 0, y: window.frame.height - h, width: bar.superview?.frame.width ?? window.frame.width, height: h)
+    for (i, k) in kinds.enumerated() {
+      guard let b = window.standardWindowButton(k) else { continue }
+      b.setFrameOrigin(NSPoint(x: 21.5 - 1 + CGFloat(i) * 19, y: h / 2 - b.frame.height / 2))
+    }
   }
 
   func isExternal(_ u: URL?) -> Bool {

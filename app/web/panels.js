@@ -547,12 +547,8 @@ function paintGitView(v) {
       { class: 'git-row' },
       icon('commit', 'icon git-icon'),
       el('span', { class: 'git-label' }, 'Commit'),
-      el('span', { class: 'git-trail muted' }, lastGit?.commits?.[0]?.subject || v.syncLabel || 'Level with upstream'),
+      el('span', { class: 'git-trail muted' }, lastGit?.commits?.[0]?.subject || v.syncLabel || '···'),
     ),
-    el('hr', { class: 'hairline' }),
-    el('p', { class: 'muted small' }, v.empty ? v.emptyText : v.summary),
-    v.commitDraft ? el('pre', { class: 'git-draft' }, v.commitDraft) : null,
-    v.sensitive.length ? el('p', { class: 'muted small' }, `Sensitive: ${v.sensitive.join(', ')}`) : null,
   ].filter(Boolean))
 }
 
