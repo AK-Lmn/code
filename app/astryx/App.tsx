@@ -140,7 +140,7 @@ function TaskItem({ task, onSelect }) {
       label={task.title}
       href="#"
       isSelected={task.active}
-      icon={task.active ? <StatusDot variant="accent" label="Selected task" /> : <StatusDot variant="neutral" label="Task" />}
+      icon={task.active ? <StatusDot variant="accent" label="Selected task" /> : <StatusDot variant="neutral" label="Task" className="fl-dot-off" />}
       onClick={(e) => {
         e.preventDefault()
         onSelect(task.id)
@@ -225,6 +225,18 @@ const SidebarGlyph = (props) => (
   </svg>
 )
 
+const BranchGlyph = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" {...props}>
+    <circle cx="6.5" cy="18" r="2" /><circle cx="17.5" cy="6" r="2" /><path d="M6.5 4v12M17.5 8c0 5-11 3-11 8" />
+  </svg>
+)
+
+const CommitGlyph = (props) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" {...props}>
+    <circle cx="12" cy="12" r="3" /><path d="M3 12h6M15 12h6" />
+  </svg>
+)
+
 const BrainGlyph = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" {...props}>
     <path d="M12 4.5v15M9.5 4.5A3 3 0 0 0 6.6 7.3 3.2 3.2 0 0 0 5 10.2a3 3 0 0 0 1 2.3 3.2 3.2 0 0 0 .8 4.3 3 3 0 0 0 5.2 1.7M14.5 4.5a3 3 0 0 1 2.9 2.8 3.2 3.2 0 0 1 1.6 2.9 3 3 0 0 1-1 2.3 3.2 3.2 0 0 1-.8 4.3 3 3 0 0 1-5.2 1.7" />
@@ -298,11 +310,11 @@ function Thread({ agent }) {
       })}
       {agent.changes && !agent.changes.empty && (
         <ChatMessage sender="assistant">
-          <Card variant="muted" padding={0} width="100%">
+          <Card variant="muted" padding={0} width="100%" className="fl-changes">
             <Item
               density="compact"
               label={<HStack gap={2} vAlign="center"><Text type="label" weight="semibold">{agent.changes.title}</Text><Delta added={agent.changes.stat.split(' ')[0]} removed={agent.changes.stat.split(' ')[1]} /></HStack>}
-              endContent={<Button label="Undo" variant="ghost" size="sm" icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={() => agent.onUndo()} />}
+              endContent={<Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={() => agent.onUndo()} />}
             />
             <Divider />
             {agent.changes.files.map((f) => (
@@ -458,7 +470,7 @@ function EnvironmentPopover({ agent }) {
   const rows = [
     { icon: ComputerDesktopIcon, label: 'This computer', end: <Badge label="Local" /> },
     { icon: FolderIcon, label: project || 'No project' },
-    { icon: CodeBracketIcon, label: agent.branch || 'No branch' },
+    { icon: BranchGlyph, label: agent.branch || 'No branch' },
     { icon: CpuChipIcon, label: agent.modelLabel || 'Model set by the launcher' },
     { icon: HandRaisedIcon, label: `Mode: ${agent.mode}` },
   ]
@@ -585,8 +597,8 @@ function Details({ agent }) {
       <VStack gap={1} className="fl-card">
         <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
         <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label="Changes" onClick={() => setOpen((v) => !v)} endContent={changes ? <HStack gap={2}><Delta added={`+${changes.added}`} removed={`−${changes.removed}`} /></HStack> : undefined} />
-        <Item density="compact" startContent={<Icon icon={CodeBracketIcon} size="sm" />} label={git?.error ? git.error : git?.branchLabel || 'no branch'} endContent={<Icon icon={ChevronDownIcon} size="sm" color="secondary" />} />
-        <Item density="compact" startContent={<Icon icon={ArrowPathIcon} size="sm" />} label="Commit" endContent={<Icon icon={EllipsisHorizontalIcon} size="sm" color="secondary" />} />
+        <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? git.error : git?.branchLabel || 'no branch'} endContent={<Icon icon={ChevronDownIcon} size="sm" color="secondary" />} />
+        <Item density="compact" startContent={<Icon icon={CommitGlyph} size="sm" />} label="Commit" endContent={<Icon icon={EllipsisHorizontalIcon} size="sm" color="secondary" />} />
         {open && git && !git.error && git.rows.map((r) => (
           <Item key={r.key} density="compact" startContent={<FileMark path={r.path} />} label={r.path} endContent={<Text type="supporting" color="secondary">{r.statusLabel}</Text>} />
         ))}
@@ -644,7 +656,7 @@ export function App() {
   const [view, setView] = useState('details')
   const [tabs, setTabs] = useState(['details', 'preview'])
   const [wide, setWide] = useState(false)
-  const resize = useResizable({ defaultSize: 300, minSize: 260, maxSize: 760, autoSaveId: 'flisk-preview-5' })
+  const resize = useResizable({ defaultSize: 262, minSize: 240, maxSize: 760, autoSaveId: 'flisk-preview-6' })
   const confirm = useImperativeAlertDialog()
   agent.onUndo = () =>
     confirm.show({
@@ -682,7 +694,7 @@ export function App() {
                 items={[{ label: 'Rename', isDisabled: true }, { label: 'Archive', isDisabled: true }]}
               />
               {(agent.demo ? 'gomoku-ai' : agent.status.project) && <Badge label={agent.demo ? 'gomoku-ai' : agent.status.project} icon={<Icon icon={FolderIcon} size="sm" />} />}
-              {agent.branch && <Badge label={agent.branch} icon={<Icon icon={CodeBracketIcon} size="sm" />} />}
+              {agent.branch && <Badge label={agent.branch} icon={<Icon icon={BranchGlyph} size="sm" />} />}
               <MoreMenu size="sm" label="More" items={[{ label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
             </HStack>
           }
