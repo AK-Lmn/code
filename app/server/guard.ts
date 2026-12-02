@@ -8,6 +8,14 @@ export interface GuardOpts {
   session?: (req: Request) => boolean
 }
 
+// Headers on every 403 so a denied response is never framed, cached or loaded under a looser policy.
+const DENY_HEADERS = {
+  'x-frame-options': 'DENY',
+  'content-security-policy': "default-src 'self'; script-src 'self'; img-src 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'",
+  'cache-control': 'no-store',
+}
+const deny = (body: string) => new Response(body, { status: 403, headers: DENY_HEADERS })
+
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const SAFE_FETCH_SITE = new Set(['same-origin', 'none'])
 
@@ -22,25 +30,25 @@ const origins = (port: number) => [`http://127.0.0.1:${port}`, `http://localhost
 
 export function guard(req: Request, o: GuardOpts): Response | null {
   const host = req.headers.get('host') ?? ''
-  if (!hosts(o.port).includes(host)) return new Response('bad host', { status: 403 })
+  if (!hosts(o.port).includes(host)) return deny('bad host')
   const origin = req.headers.get('origin')
   if (MUTATING.has(req.method)) {
-    if (origin === null) return new Response('origin required', { status: 403 })
+    if (origin === null) return deny('origin required')
     const site = req.headers.get('sec-fetch-site')
-    if (site !== null && !SAFE_FETCH_SITE.has(site)) return new Response('cross-site', { status: 403 })
+    if (site !== null && !SAFE_FETCH_SITE.has(site)) return deny('cross-site')
   }
-  if (origin !== null && !origins(o.port).includes(origin)) return new Response('bad origin', { status: 403 })
+  if (origin !== null && !origins(o.port).includes(origin)) return deny('bad origin')
   const auth = req.headers.get('authorization') ?? ''
   const bearerOk = auth.startsWith('Bearer ') && eq(auth.slice(7), o.token)
-  if (!bearerOk && o.session?.(req) !== true) return new Response('no token', { status: 403 })
+  if (!bearerOk && o.session?.(req) !== true) return deny('no token')
   return null
 }
 
 // Host and Origin only, no token. Used for static UI files, which hold no secrets and which a browser
 // navigation or <script> tag cannot send a bearer token for. API routes still go through guard().
 export function publicGuard(req: Request, port: number): Response | null {
-  if (!hosts(port).includes(req.headers.get('host') ?? '')) return new Response('bad host', { status: 403 })
+  if (!hosts(port).includes(req.headers.get('host') ?? '')) return deny('bad host')
   const origin = req.headers.get('origin')
-  if (origin !== null && !origins(port).includes(origin)) return new Response('bad origin', { status: 403 })
+  if (origin !== null && !origins(port).includes(origin)) return deny('bad origin')
   return null
 }

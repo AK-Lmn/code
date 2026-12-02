@@ -68,9 +68,27 @@ describe('bad JSON', () => {
     expect(await call(impl, '/api/tasks')).toEqual({ ok: true, status: 200, body: null })
   })
 
-  test('a 200 with a non-JSON body makes listTasks reject rather than return a list', async () => {
+  test('a 200 with a non-JSON body makes listTasks reject with ApiError, not a TypeError', async () => {
     const { impl } = rawFetch(200, '<<<')
-    await expect(listTasks(impl)).rejects.toBeDefined()
+    const err = await listTasks(impl).catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err).not.toBeInstanceOf(TypeError)
+    expect(err.status).toBe(200)
+  })
+
+  test('a 200 with a non-JSON body makes listApprovals reject with ApiError', async () => {
+    const { impl } = rawFetch(200, 'oops')
+    const err = await listApprovals(impl, 't').catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err.status).toBe(200)
+  })
+
+  test('listTasks maps project name and updatedAt from the task payload when present', async () => {
+    const { impl } = rawFetch(200, JSON.stringify({ tasks: [{ id: 'a', goal: { text: 'x' }, project: { name: 'flisk' }, updatedAt: 42 }, { id: 'b', project: 'ops' }] }))
+    const tasks = await listTasks(impl)
+    expect(tasks[0]).toMatchObject({ id: 'a', project: 'flisk', updatedAt: 42 })
+    expect(tasks[1]).toMatchObject({ id: 'b', project: 'ops', updatedAt: 0 })
+    expect(tasks[1]).not.toHaveProperty('project', undefined)
   })
 })
 

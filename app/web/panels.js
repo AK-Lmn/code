@@ -52,6 +52,17 @@ export function relativeTime(ts, now = Date.now()) {
   return `${Math.floor(hr / 24)}d`
 }
 
+// Epoch ms for the sidebar label. The task's own "time" field wins when present (epoch ms or a date string),
+// otherwise updatedAt is used.
+export function taskStamp(t) {
+  const raw = t?.time
+  if (raw === undefined || raw === null || raw === '') return Number(t?.updatedAt) || 0
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0
+  const text = String(raw).trim()
+  const n = Number(text)
+  return text !== '' && Number.isFinite(n) ? n : Date.parse(text) || 0
+}
+
 function fileChip(path) {
   const ext = (path.split('.').pop() ?? '').toLowerCase()
   const kind = FILE_KIND[ext] ?? 'FILE'
@@ -119,7 +130,7 @@ function taskRow(t) {
       el(
         'span',
         { class: 'task-trail' },
-        el('span', { class: 'task-time' }, relativeTime(t.updatedAt)),
+        el('span', { class: 'task-time' }, relativeTime(t.time)),
         icon('archive', 'icon task-archive'),
       ),
     ),
@@ -173,10 +184,11 @@ function paintTopbar() {
 export function renderTasks(tasks, activeId) {
   // Ids reach the page as strings (data-id), so compare as strings: 5 and '5' are the same task.
   const key = activeId == null ? null : String(activeId)
+  const stampOf = new Map(tasks.map((t) => [String(t.id), taskStamp(t)]))
   const rows = sidebarTasks(
     tasks.map((t) => ({ ...t, id: String(t.id) })),
     key,
-  )
+  ).map((row) => ({ ...row, time: stampOf.get(row.id) ?? 0 }))
   const projectOf = new Map(tasks.map((t) => [String(t.id), projectName(t)]))
   const groups = new Map()
   for (const row of rows) {
@@ -230,16 +242,20 @@ export function renderTranscript(messages, hasTask) {
   if (rows.length === 0) box.append(el('p', { class: 'muted' }, 'No messages yet.'))
 }
 
-// Goal card and checklist progress. The section heading lives in the page shell, so the state sits at the top.
+// Goal card (#goal-panel) and Progress card (#progress-panel). The checklist lives in the Progress card.
+// Without a #progress-panel, the checklist stays under the goal in #goal-panel, with its own heading.
 export function renderGoal(goal) {
   const card = goalCard(goal ?? null)
   const box = $('goal-panel')
+  const progressBox = $('progress-panel') ?? box
+  const split = progressBox !== box
   if (!card) {
     box.replaceChildren(el('p', { class: 'muted' }, 'No goal for this task.'))
+    if (split) progressBox.replaceChildren(el('p', { class: 'muted' }, 'No checklist for this task.'))
     return
   }
   const meta = `${card.progress.done}/${card.progress.total} · ${card.budget.used} ${card.budget.unit}`
-  box.replaceChildren(
+  const goalNodes = [
     el('div', { class: 'goal-head' }, el('span', { class: `goal-state tone-${card.tone}` }, card.stateLabel)),
     el(
       'div',
@@ -252,8 +268,10 @@ export function renderGoal(goal) {
         el('p', { class: 'goal-meta muted small' }, meta),
       ),
     ),
-    el('hr', { class: 'hairline' }),
-    el('p', { class: 'sub-heading' }, 'Progress'),
+    el('p', { class: 'muted small' }, `Budget: ${card.budget.used} of ${card.budget.ceiling} ${card.budget.unit}`),
+    card.lastVerify ? el('p', { class: 'small' }, `${card.lastVerify.label}: ${card.lastVerify.detail}`) : null,
+  ]
+  const progressNodes = [
     el('progress', { value: card.progress.done, max: Math.max(card.progress.total, 1), 'aria-label': 'Checklist progress' }),
     el('p', { class: 'muted small' }, `${card.progress.done} of ${card.progress.total} checklist items`),
     el(
@@ -268,9 +286,13 @@ export function renderGoal(goal) {
         ),
       ),
     ),
-    el('p', { class: 'muted small' }, `Budget: ${card.budget.used} of ${card.budget.ceiling} ${card.budget.unit}`),
-    card.lastVerify ? el('p', { class: 'small' }, `${card.lastVerify.label}: ${card.lastVerify.detail}`) : null,
-  )
+  ]
+  if (split) {
+    box.replaceChildren(...goalNodes)
+    progressBox.replaceChildren(...progressNodes)
+  } else {
+    box.replaceChildren(...goalNodes, el('hr', { class: 'hairline' }), el('p', { class: 'sub-heading' }, 'Progress'), ...progressNodes)
+  }
 }
 
 // Git data has no endpoint yet, so callers pass null and the panel shows a placeholder.

@@ -22,25 +22,39 @@ const GOAL_TERMINAL = ['done', 'stopped-budget', 'stopped-user']
 // Cuts text to max characters, ending with an ellipsis when it had to cut.
 export function truncate(text, max = PREVIEW_MAX) {
   const s = String(text ?? '')
-  return s.length <= max ? s : `${s.slice(0, Math.max(0, max - 1))}…`
+  if (max <= 0) return ''
+  return s.length <= max ? s : `${s.slice(0, max - 1)}…`
 }
 
 export function plural(n, word) {
   return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
+// Compact age of a timestamp in ms: now, 2m, 1h, 3d. Empty when there is no usable timestamp.
+export function relativeTime(updatedAtMs, nowMs = Date.now()) {
+  const at = Number(updatedAtMs)
+  if (!Number.isFinite(at) || at <= 0) return ''
+  const mins = Math.max(0, Math.floor(((Number(nowMs) - at) || 0) / 60_000))
+  if (mins < 1) return 'now'
+  if (mins < 60) return `${mins}m`
+  const hours = Math.floor(mins / 60)
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
+
 // Tasks are { id, title?, state?, updatedAt?, goal? }. Newest first; the active task is flagged.
-export function sidebarTasks(tasks = [], activeId = null) {
+export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
   return tasks
     .map((t) => {
       const state = TASK_STATES.includes(t.state) ? t.state : 'idle'
+      const updatedAt = Number(t.updatedAt) || 0
       return {
         id: String(t.id),
         title: truncate(t.title || t.goal?.text || 'Untitled task', 60),
         state,
         stateLabel: TASK_LABEL[state],
         active: t.id === activeId,
-        updatedAt: Number(t.updatedAt) || 0,
+        updatedAt,
+        time: relativeTime(updatedAt, now),
       }
     })
     .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -71,12 +85,13 @@ export function transcriptRows(messages = []) {
 
 // Short, human-readable summary of a tool call's arguments. Known keys win over raw JSON.
 export function argsSummary(args = {}) {
-  if (typeof args.path === 'string') return args.path
-  if (typeof args.url === 'string') return args.url
-  if (Array.isArray(args.argv)) return args.argv.map(String).join(' ')
+  const a = args ?? {}
+  if (typeof a.path === 'string') return a.path
+  if (typeof a.url === 'string') return a.url
+  if (Array.isArray(a.argv)) return a.argv.map(String).join(' ')
   let json
   try {
-    json = JSON.stringify(args)
+    json = JSON.stringify(a)
   } catch {
     json = '[unserializable arguments]'
   }
@@ -87,32 +102,40 @@ export function argsSummary(args = {}) {
 export function approvalCards(pending = [], now = Date.now()) {
   return pending.map((p) => {
     const tool = String(p.call?.name ?? 'unknown')
+    // An approval without a usable deadline has nothing left to approve, so it reads as expired.
+    const expiresAt = Number(p.expiresAt)
+    const known = Number.isFinite(expiresAt)
     return {
       id: String(p.id),
       tool,
       title: `Approve ${tool}?`,
       summary: argsSummary(p.call?.args ?? {}),
-      remainingMs: Math.max(0, Number(p.expiresAt) - now),
-      expired: Number(p.expiresAt) <= now,
+      remainingMs: known ? Math.max(0, expiresAt - now) : 0,
+      expired: !known || expiresAt <= now,
     }
   })
 }
 
+// Missing or non-numeric counts read as 0.
+const count = (v) => Math.max(0, Number(v) || 0)
+
 // ChangeSummary is { task, files: [{ path, added, removed }], added, removed } from undo.ts.
 export function changeSummaryCard(summary) {
   if (!summary) return null
-  const files = (summary.files ?? []).map((f) => ({
-    path: String(f.path),
-    added: f.added,
-    removed: f.removed,
-    stat: `+${f.added} -${f.removed}`,
-  }))
+  const files = (summary.files ?? []).map((f) => {
+    const added = count(f.added)
+    const removed = count(f.removed)
+    return { path: String(f.path), added, removed, stat: `+${added} -${removed}` }
+  })
+  const total = (key) => files.reduce((n, f) => n + f[key], 0)
+  const added = summary.added == null ? total('added') : count(summary.added)
+  const removed = summary.removed == null ? total('removed') : count(summary.removed)
   return {
     task: String(summary.task),
     files,
-    added: summary.added,
-    removed: summary.removed,
-    stat: `+${summary.added} -${summary.removed}`,
+    added,
+    removed,
+    stat: `+${added} -${removed}`,
     title: plural(files.length, 'file') + ' changed',
     empty: files.length === 0,
   }
@@ -139,13 +162,13 @@ export function gitPanel(git = {}) {
     title: changes.length === 0 ? 'Working tree clean' : plural(changes.length, 'change'),
     changes,
     commits: (git.commits ?? []).map((c) => ({
-      hash: String(c.hash).slice(0, 7),
+      hash: String(c.hash ?? '').slice(0, 7),
       subject: truncate(c.subject, 100),
     })),
   }
 }
 
-const percent = (part, whole) => (whole <= 0 ? 100 : Math.min(100, Math.round((part / whole) * 100)))
+const percent = (part, whole) => (whole <= 0 ? 100 : Math.min(100, Math.max(0, Math.round((part / whole) * 100) || 0)))
 
 // Goal from goal.ts. Verify is offered only while running with every item ticked (requestVerify rules).
 export function goalCard(goal) {

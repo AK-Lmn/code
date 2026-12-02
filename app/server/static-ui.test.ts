@@ -22,7 +22,11 @@ test('index.html, js and css load without a token, with the security headers and
 })
 
 test('static files refuse a foreign Origin; unlisted paths and "/" stay behind the token', async () => {
-  expect((await fetch(`${s.url}/app.js`, { headers: { origin: 'http://evil.example' } })).status).toBe(403)
+  const denied = await fetch(`${s.url}/app.js`, { headers: { origin: 'http://evil.example' } })
+  expect(denied.status).toBe(403)
+  expect(denied.headers.get('content-security-policy')).toBe(CSP)
+  expect(denied.headers.get('x-frame-options')).toBe('DENY')
+  expect(denied.headers.get('cache-control')).toBe('no-store')
   expect((await fetch(`${s.url}/static.ts`)).status).toBe(403)
   expect((await fetch(`${s.url}/`)).status).toBe(403)
 })

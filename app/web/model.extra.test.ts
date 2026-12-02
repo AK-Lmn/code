@@ -1,5 +1,26 @@
 import { describe, expect, test } from 'bun:test'
-import { approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, transcriptRows, truncate, undoCard } from './model.js'
+import { approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, relativeTime, sidebarTasks, transcriptRows, truncate, undoCard } from './model.js'
+
+describe('bug fixes from the restyle pass', () => {
+  test('truncate to zero gives empty text; relativeTime reads now, minutes, hours, days', () => {
+    expect(truncate('abc', 0)).toBe('')
+    const now = 10 * 86_400_000
+    expect([now, now - 2 * 60_000, now - 3_600_000, now - 3 * 86_400_000].map((t) => relativeTime(t, now))).toEqual(['now', '2m', '1h', '3d'])
+    expect(relativeTime(undefined, now)).toBe('')
+  })
+
+  test('sidebarTasks carries a time label; approvals without a deadline are expired; null args do not throw', () => {
+    expect(sidebarTasks([{ id: 'a', updatedAt: 1_000 }], null, 1_000 + 120_000)[0].time).toBe('2m')
+    expect(approvalCards([{ id: 'p' }], 1)[0]).toMatchObject({ remainingMs: 0, expired: true })
+    expect(argsSummary(null)).toBe('{}')
+  })
+
+  test('missing hash, missing change counts, and negative goal progress are clamped or defaulted', () => {
+    expect(gitPanel({ commits: [{ subject: 's' }] }).commits[0].hash).toBe('')
+    expect(changeSummaryCard({ task: 't', files: [{ path: 'a', added: 2 }], added: undefined })).toMatchObject({ stat: '+2 -0', removed: 0 })
+    expect(goalCard({ text: 't', state: 'idle', budget: { budget: { ceiling: 4, used: -2 } } })?.budget.percent).toBe(0)
+  })
+})
 
 describe('truncate and plural edges', () => {
   test('null and undefined become empty text, exact length is kept', () => {

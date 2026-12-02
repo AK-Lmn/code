@@ -21,14 +21,17 @@ export function taskState(goalState) {
 }
 
 // Task summary from GET /api/tasks is { id, mode, goal, messages }. Returns the sidebar input shape.
+// Takes the project name and updatedAt when the payload carries them (project may be a string or { name }).
 export function toTask(summary) {
   const goal = summary?.goal ?? null
+  const project = typeof summary?.project === 'string' ? summary.project : summary?.project?.name
   return {
     id: String(summary?.id ?? ''),
     title: goal?.text ?? '',
     state: taskState(goal?.state),
     goal,
-    updatedAt: 0,
+    updatedAt: Number(summary?.updatedAt) || 0,
+    ...(typeof project === 'string' && project ? { project } : {}),
   }
 }
 
@@ -55,8 +58,12 @@ export async function call(fetchImpl, url, init = {}) {
   return { ok: res.ok, status: res.status, body }
 }
 
+// Throws ApiError on HTTP errors and on a 2xx whose body did not parse as JSON (call sets body to null).
 function must(result) {
   if (!result.ok) throw new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status)
+  if (result.body === null || typeof result.body !== 'object') {
+    throw new ApiError('invalid JSON response', result.status)
+  }
   return result.body
 }
 
