@@ -3,6 +3,85 @@
    1000x617 CSS px (2x retina reference, CSS px = reference px / 2). With the root font clamp this viewport
    gives rem = 12px. No inline styles (strict CSP: style-src 'self'). */
 
+/* ZCode Zai Dark colour values as variables (Apache-2.0, see NOTICE.md). Not yet applied; the pixel passes keep their reference-matched colours. */
+:root {
+  --zai-background: #161616;
+  --zai-sidebar: #161616;
+  --zai-header: #202020;
+  --zai-panel: #202020;
+  --zai-card: #2b2b2b;
+  --zai-input: #2b2b2b;
+  --zai-popover: #2b2b2b;
+  --zai-popover-header: #202020;
+  --zai-surface: rgba(255, 255, 255, 0.05);
+  --zai-surface-hover: rgba(255, 255, 255, 0.1);
+  --zai-user-message-bubble: rgba(255, 255, 255, 0.08);
+  --zai-border: rgba(255, 255, 255, 0.1);
+  --zai-border-hover: rgba(255, 255, 255, 0.15);
+  --zai-hover: rgba(255, 255, 255, 0.05);
+  --zai-selected: rgba(255, 255, 255, 0.1);
+  --zai-accent: #001d3d;
+  --zai-brand: #ffffff;
+  --zai-primary: #ffffff;
+  --zai-primary-foreground: #000000;
+  --zai-secondary: #363636;
+  --zai-foreground: oklch(97% 0 0);
+  --zai-foreground-subtle: color-mix(in oklab, oklch(87% 0 0) 60%, transparent);
+  --zai-foreground-subtlest: color-mix(in oklab, oklch(87% 0 0) 30%, transparent);
+  --zai-foreground-inverse: #000000;
+  --zai-remote-foreground-muted: #b3b3b3;
+  --zai-success: #46bf72;
+  --zai-success-foreground: #000000;
+  --zai-success-surface: rgba(70, 191, 114, 0.16);
+  --zai-success-surface-foreground: #87d9a4;
+  --zai-destructive: #ff5c5c;
+  --zai-destructive-foreground: #ffffff;
+  --zai-destructive-surface: color-mix(in srgb, #ff5c5c 16%, transparent);
+  --zai-destructive-surface-foreground: #ff8585;
+  --zai-warning: #ff8a30;
+  --zai-warning-foreground: #000000;
+  --zai-warning-surface: color-mix(in srgb, #ff8a30 16%, transparent);
+  --zai-warning-surface-foreground: #ffa159;
+  --zai-progress-surface: rgba(70, 130, 240, 0.16);
+  --zai-progress-surface-foreground: oklch(80.9% 0.105 251.813);
+  --zai-interaction-ask-surface: #001d3d;
+  --zai-interaction-ask-foreground: #80beff;
+  --zai-interaction-confirmation-surface: rgba(70, 191, 114, 0.16);
+  --zai-interaction-confirmation-foreground: #87d9a4;
+  --zai-find-highlight: #542500;
+  --zai-find-highlight-active: #ff8a30;
+  --zai-tooltip-foreground: #f8f8f8;
+  --zai-tooltip-tag-foreground: #adadad;
+  --zai-workflow-rule: rgba(255, 255, 255, 0.065);
+  --zai-workflow-trace: rgba(255, 255, 255, 0.35);
+  --zai-workflow-trace-strong: rgba(255, 255, 255, 0.6);
+  --zai-trajectory-user: #60a5fa;
+  --zai-trajectory-assistant: #2dd4bf;
+  --zai-trajectory-reasoning: #a78bfa;
+  --zai-trajectory-tool-call: #f59e0b;
+  --zai-trajectory-tool-result: #38bdf8;
+  --zai-terminal-bg: #161616;
+  --zai-terminal-fg: oklch(97% 0 0);
+  --zai-terminal-cursor: #f8f8f8;
+  --zai-terminal-selection: rgba(64, 153, 255, 0.28);
+  --zai-terminal-black: #363636;
+  --zai-terminal-red: #ff5c5c;
+  --zai-terminal-green: #46bf72;
+  --zai-terminal-yellow: #ff8a30;
+  --zai-terminal-blue: #4099ff;
+  --zai-terminal-magenta: #7b5ce5;
+  --zai-terminal-cyan: #42c8c8;
+  --zai-terminal-white: #adadad;
+  --zai-terminal-bright-black: #747474;
+  --zai-terminal-bright-red: #ff9999;
+  --zai-terminal-bright-green: #87d9a4;
+  --zai-terminal-bright-yellow: #ffb26b;
+  --zai-terminal-bright-blue: #80beff;
+  --zai-terminal-bright-magenta: #a888f2;
+  --zai-terminal-bright-cyan: #8ee5e5;
+  --zai-terminal-bright-white: #f8f8f8;
+}
+
 body {
   padding: 4.5px 12.5px 8.5px 6.5px;
   background: #111111;
