@@ -1,0 +1,221 @@
+import { describe, expect, test } from 'bun:test'
+import { createGoal, start } from '../../packages/core/src/goal'
+import type { PendingApproval } from '../../packages/core/src/session'
+import { type AgentSession, createAgentRoutes } from './routes-agent'
+
+// In-process fakes only: no network, no filesystem, no executor.
+function fakeSession(id: string): AgentSession & { pendingList: PendingApproval[] } {
+  const messages: { role: 'user' | 'assistant' | 'tool'; content: string }[] = []
+  const pendingList: PendingApproval[] = []
+  return {
+    id,
+    messages,
+    pendingList,
+    append: (m) => { messages.push(m) },
+    pending: () => pendingList,
+  }
+}
+
+function setup(overrides: Partial<Parameters<typeof createAgentRoutes>[0]> = {}) {
+  const sessions = new Map<string, ReturnType<typeof fakeSession>>()
+  const undoCalls: string[] = []
+  let undoResult: 'undone' | 'refused' = 'undone'
+  let ids = 0
+  const handle = createAgentRoutes({
+    openSession: (taskId, _mode) => {
+      const s = fakeSession(taskId)
+      sessions.set(taskId, s)
+      return s
+    },
+    goal: { createGoal, start },
+    undo: {
+      listChanges: (dir, task) => ({ task, files: [{ path: `${dir}/a.txt`, added: 1, removed: 0 }], added: 1, removed: 0 }),
+      undoTask: (_dir, task) => {
+        undoCalls.push(task)
+        return undoResult === 'undone'
+          ? { status: 'undone', summary: { task, files: [], added: 0, removed: 0 } }
+          : { status: 'refused', reason: 'changed since write', summary: { task, files: [], added: 0, removed: 0 } }
+      },
+    },
+    approvals: { status: (id) => (id === 'known' ? 'pending' : 'unknown') },
+    journalDir: '/journal',
+    newId: () => `task-${++ids}`,
+    ...overrides,
+  })
+  const call = (path: string, method = 'GET', body?: unknown) =>
+    handle(new Request(`http://127.0.0.1:7777${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+    }))
+  return { handle, call, sessions, undoCalls, setUndo: (r: 'undone' | 'refused') => { undoResult = r } }
+}
+
+const goalBody = { text: 'Fix the parser', budget: { unit: 'steps', ceiling: 10 } }
+
+describe('routing', () => {
+  test('paths it does not own return null so the caller can fall through', async () => {
+    const { handle } = setup()
+    expect(await handle(new Request('http://127.0.0.1:7777/api/status'))).toBeNull()
+    expect(await handle(new Request('http://127.0.0.1:7777/'))).toBeNull()
+  })
+
+  test('wrong methods on owned paths return 405', async () => {
+    const { call } = setup()
+    expect((await call('/api/tasks', 'PUT', {})).status).toBe(405)
+    expect((await call('/api/approvals', 'PUT')).status).toBe(405)
+    expect((await call('/api/undo', 'DELETE')).status).toBe(405)
+  })
+})
+
+describe('/api/tasks', () => {
+  test('POST creates an idle task with a plan-mode session by default', async () => {
+    const { call, sessions } = setup()
+    const res = await call('/api/tasks', 'POST', { goal: goalBody })
+    expect(res.status).toBe(201)
+    const body = (await res.json()) as { id: string; mode: string; goal: { state: string; text: string } }
+    expect(body).toMatchObject({ id: 'task-1', mode: 'plan', goal: { state: 'idle', text: 'Fix the parser' } })
+    expect(sessions.has('task-1')).toBe(true)
+  })
+
+  test('POST accepts ask mode and rejects unknown modes', async () => {
+    const { call } = setup()
+    expect((await (await call('/api/tasks', 'POST', { goal: goalBody, mode: 'ask' })).json() as { mode: string }).mode).toBe('ask')
+    const bad = await call('/api/tasks', 'POST', { goal: goalBody, mode: 'autonomous' })
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toMatchObject({ code: 'invalid-input' })
+  })
+
+  test('POST maps goal validation errors to 400 with the goal error code', async () => {
+    const { call } = setup()
+    const res = await call('/api/tasks', 'POST', { goal: { text: '   ', budget: { unit: 'steps', ceiling: 1 } } })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ code: 'invalid-input' })
+  })
+
+  test('POST rejects malformed JSON and a missing goal', async () => {
+    const { call } = setup()
+    expect((await call('/api/tasks', 'POST', '{not json')).status).toBe(400)
+    expect((await call('/api/tasks', 'POST', {})).status).toBe(400)
+    expect((await call('/api/tasks', 'POST', [])).status).toBe(400)
+  })
+
+  test('GET lists tasks with their message counts', async () => {
+    const { call } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks', 'POST', { goal: { ...goalBody, text: 'Second' } })
+    const body = (await (await call('/api/tasks')).json()) as { tasks: { id: string; messages: number }[] }
+    expect(body.tasks.map((t) => t.id)).toEqual(['task-1', 'task-2'])
+    expect(body.tasks[0].messages).toBe(0)
+  })
+
+  test('a session that fails to open returns a generic 500, not the internal message', async () => {
+    const { call } = setup({
+      openSession: () => { throw new Error('secret path /home/user/.ssh') },
+    })
+    const res = await call('/api/tasks', 'POST', { goal: goalBody })
+    expect(res.status).toBe(500)
+    expect(await res.text()).not.toContain('.ssh')
+  })
+})
+
+describe('/api/tasks/:id/messages', () => {
+  test('POST appends a user message and starts an idle goal on the first message only', async () => {
+    const { call, sessions } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const first = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(first.status).toBe(201)
+    expect(await first.json()).toMatchObject({ goal: { state: 'running' }, messages: 1 })
+    const second = await call('/api/tasks/task-1/messages', 'POST', { content: 'again' })
+    expect(second.status).toBe(201)
+    expect(sessions.get('task-1')!.messages).toEqual([
+      { role: 'user', content: 'hello' },
+      { role: 'user', content: 'again' },
+    ])
+  })
+
+  test('POST rejects empty or non-string content', async () => {
+    const { call } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    expect((await call('/api/tasks/task-1/messages', 'POST', { content: '  ' })).status).toBe(400)
+    expect((await call('/api/tasks/task-1/messages', 'POST', { content: 7 })).status).toBe(400)
+  })
+
+  test('GET returns the message list', async () => {
+    const { call } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'hi' })
+    const body = (await (await call('/api/tasks/task-1/messages')).json()) as { messages: unknown[] }
+    expect(body.messages).toEqual([{ role: 'user', content: 'hi' }])
+  })
+
+  test('unknown task ids return 404 for both methods', async () => {
+    const { call } = setup()
+    expect((await call('/api/tasks/nope/messages')).status).toBe(404)
+    expect((await call('/api/tasks/nope/messages', 'POST', { content: 'x' })).status).toBe(404)
+  })
+})
+
+describe('/api/approvals', () => {
+  test('GET lists pending approvals of a task with status from the approval port', async () => {
+    const { call, sessions } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    sessions.get('task-1')!.pendingList.push({
+      id: 'known',
+      call: { id: 'c1', name: 'write_file', args: {} },
+      expiresAt: 123,
+    })
+    const body = (await (await call('/api/approvals?task=task-1')).json()) as { approvals: unknown[] }
+    expect(body.approvals).toEqual([{ id: 'known', tool: 'write_file', expiresAt: 123, status: 'pending' }])
+  })
+
+  test('POST is refused: decisions happen on the approval origin, not here', async () => {
+    const { call } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/approvals?task=task-1', 'POST', { approvalId: 'known', decision: 'approved' })
+    expect(res.status).toBe(405)
+  })
+
+  test('GET without a known task returns 404', async () => {
+    const { call } = setup()
+    expect((await call('/api/approvals')).status).toBe(404)
+    expect((await call('/api/approvals?task=missing')).status).toBe(404)
+  })
+})
+
+describe('/api/undo', () => {
+  test('POST undoes a known task and returns 200 when undone', async () => {
+    const { call, undoCalls } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/undo', 'POST', { task: 'task-1' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ status: 'undone' })
+    expect(undoCalls).toEqual(['task-1'])
+  })
+
+  test('POST returns 409 with the refusal when undo is refused', async () => {
+    const { call, setUndo } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    setUndo('refused')
+    const res = await call('/api/undo', 'POST', { task: 'task-1' })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ status: 'refused', reason: 'changed since write' })
+  })
+
+  test('POST refuses unknown tasks and bad bodies without touching the journal', async () => {
+    const { call, undoCalls } = setup()
+    expect((await call('/api/undo', 'POST', { task: 'ghost' })).status).toBe(404)
+    expect((await call('/api/undo', 'POST', {})).status).toBe(400)
+    expect(undoCalls).toEqual([])
+  })
+
+  test('GET summarises changes for a known task using the injected journal dir', async () => {
+    const { call } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const body = (await (await call('/api/undo?task=task-1')).json()) as { task: string; files: { path: string }[] }
+    expect(body.task).toBe('task-1')
+    expect(body.files[0].path).toBe('/journal/a.txt')
+    expect((await call('/api/undo')).status).toBe(400)
+    expect((await call('/api/undo?task=ghost')).status).toBe(404)
+  })
+})
