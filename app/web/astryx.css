@@ -4307,3 +4307,11 @@ nav[aria-label="Side navigation"] * { min-width: 0; }
 button[aria-label*="bottom" i] { display: none; }
 .fl-main > div:first-child { padding: 0 !important; height: 37px; }
 .fl-main > div:first-child [role="toolbar"] { padding: 0 12px !important; }
+.fl-main > div:first-child [role="toolbar"] { position: relative; top: -8px; }
+.fl-preview > div { padding: 0 !important; }
+.fl-details { padding: 0 !important; gap: 0; }
+.fl-card { padding: 6px 13px 4px; }
+.fl-card:first-child { padding-top: 10px; }
+.fl-card { margin: 0 13px; padding: 6px 0 4px; }
+.fl-card:first-child { padding-top: 12px; }
+.fl-row, .fl-check, .fl-card h2 { font-size: 10.3px; }

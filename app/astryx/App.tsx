@@ -22,6 +22,7 @@ import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable'
 import { Section } from '@astryxdesign/core/Section'
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
 import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack'
+import { Spinner } from '@astryxdesign/core/Spinner'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Text, Heading } from '@astryxdesign/core/Text'
@@ -292,6 +293,7 @@ function Composer({ agent, value, setValue }) {
       status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
       sendActions={
         <>
+          {(agent.demo || agent.running) && <Spinner size="sm" label="Working" />}
           <DropdownMenu
             button={{ label: agent.modelLabel || 'Model', variant: 'ghost', size: 'sm', children: agent.modelLabel || 'Model' }}
             items={[{ label: agent.modelLabel || 'Model set by the launcher', isDisabled: true }]}
