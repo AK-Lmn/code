@@ -47,3 +47,10 @@ Section 6 also records the residual. An approved command can read `~/.ssh`, `~/.
 - **Pure-JS pseudo-terminal.** Deferred. Needs its own ADR if the owner wants interactive commands back.
 - **Autonomous `run_command` with no card.** Rejected for MVP. It would make the injection suite's zero-silent-write goal unreachable for shell children.
 - **Defer `run_command` to M3 with the sandbox.** Rejected. The agent could not run tests before M3, which the plan's cut line 5 notes as the cost, and M2 needs it.
+
+## Zachman WHY note
+
+- **Business driver:** the agent must run the project's own tests to verify its edits (M2 exit: end-to-end on 2 repos). Without it the product cannot close the edit-verify loop.
+- **Risk avoided:** shell-string injection (no `sh -c`), interactive PTY surface and native module dependency (`node-pty`), and secret leakage through the provider environment variables.
+- **Why now:** M2 is the first milestone with writes, so execution has to be carded and argv-bound from the start.
+- **Cost accepted:** no interactive programs in MVP, and a same-user residual that ADR-119 tracks until the M3 sandbox decision.

@@ -38,3 +38,31 @@ test('keystore writes 0600, loads, rejects loose perms and bad format', () => {
   expect(redact('token fi-abcdef12345 here', 'fi-abcdef12345')).not.toContain('abcdef')
   expect(readFileSync(p, 'utf8')).toBe('fi-abcdef12345')
 })
+test('sends redirect:error and a timeout signal; aborts a hung request', async () => {
+  let init: any
+  const seen =(async (_u: any, i: any) => { init = i; return new Response('{"choices":[{"message":{}}]}', { status: 200 }) }) as unknown as typeof fetch
+  await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], fetch: seen })
+  expect(init.redirect).toBe('error')
+  expect(init.signal).toBeInstanceOf(AbortSignal)
+  const hung = (async (_u: any, i: any) => new Promise((_, rej) => i.signal.addEventListener('abort', () => rej(new Error('aborted'))))) as unknown as typeof fetch
+  await expect(chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], timeoutMs: 5, fetch: hung })).rejects.toThrow()
+})
+test('max_tokens has a floor of 1', async () => {
+  const seen: any = {}
+  await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], maxTokens: 0, fetch: fake(200, { choices: [{ message: {} }] }, seen) })
+  expect(seen.body.max_tokens).toBe(1)
+  await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], maxTokens: -5, fetch: fake(200, { choices: [{ message: {} }] }, seen) })
+  expect(seen.body.max_tokens).toBe(1)
+})
+test('rejects tool calls when finish_reason is length, keeps text-only truncation', async () => {
+  const tc = [{ id: '1', function: { name: 'a', arguments: '{"x":1' } }]
+  await expect(chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], fetch: fake(200, { choices: [{ finish_reason: 'length', message: { tool_calls: tc } }] }) })).rejects.toThrow('truncated')
+  const r = await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], fetch: fake(200, { choices: [{ finish_reason: 'length', message: { content: 'partial' } }] }) })
+  expect(r.text).toBe('partial')
+  expect(r.toolCalls).toEqual([])
+})
+test('rejects non-object tool args', async () => {
+  for (const a of ['[1,2]', '"str"', '3', 'null']) {
+    await expect(chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [], fetch: fake(200, { choices: [{ message: { tool_calls: [{ id: '1', function: { name: 'a', arguments: a } }] } }] }) })).rejects.toThrow('not an object')
+  }
+})

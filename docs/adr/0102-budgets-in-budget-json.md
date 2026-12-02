@@ -39,3 +39,25 @@ Caps are provisional. M0 exit (gate G4) calibrates them against measured values,
 - **A separate workflow with `pull_request_target`.** Rejected by plan rule 18. This is a privilege risk, and the plan bans it.
 - **No budget, rely on review.** Rejected. Lean goals in section 0 need a number that CI can test.
 - **Fixed caps with no M0 calibration.** Rejected. R0.19 found that caps set before measurement are arbitrary. Provisional caps are calibrated at M0 exit.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Implemented**
+- Caps file: `budget/budget.json` holds caps for package.json count, patches (0), native markers (0), workflows, runtime deps, lockfile packages, source files, prod LOC, test files and the test-to-prod LOC ratio.
+- Checker: `scripts/check-budget.mjs`. With `--base <ref>` it reads caps only from `<ref>:budget/budget.json` and refuses the PR copy (rule 2). Tests: `scripts/check-budget.test.mjs`.
+- Current run without `--base`: all 10 metrics ok (sourceFiles 19/150, prodLoc 1165/10000, testFiles 22/60, testLocRatio 1.98/2).
+- CI step: `.github/workflows/ci.yml` runs `node scripts/check-budget.mjs`.
+
+**Partial / gaps**
+- CI does not pass `--base`, so caps come from the PR's working tree. Rule 2 is not enforced in CI.
+- CI has one `ci` job, not the `lint` job the plan names (plan section 9).
+- Metrics missing from the checker and caps: core LOC glob, web bundle gzip size, generated files (zero), duplicate versions, install scripts, closure size (only lockfile package count), idle RSS.
+
+**Not yet implemented**
+- Rule 3: no CODEOWNERS file under `.github/`.
+- Rule 4: no `budget-increase` label gate (no event-log or separate status check).
+- Rule 5: caps are not calibrated at M0 exit (G4 not done).
+
+**Blocking items:** owner names the CODEOWNERS members and who may apply `budget-increase` (plan section 13, item 7); CI must pass `--base origin/main`; M0 calibration.

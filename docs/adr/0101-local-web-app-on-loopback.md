@@ -42,3 +42,24 @@ For M0 through M4, the product is a local web app served from Node over loopback
 - **Markdown rule label.** Section 7 labels the Markdown rules (react-markdown, no rehype-raw, image override) as "ADR-101", but ADR-101 in the table is this loopback decision. The Markdown rules have no ADR of their own in section 17. Owner to decide whether they move to a new ADR or stay in section 7. This draft does not decide it.
 - **Approval origin on Windows.** Windows is deferred (section 3). Loopback origin behavior on Windows is not tested and is not covered by this decision.
 - **Desktop wrapper after M4.** Not decided. Would need a new ADR and an owner decision.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Implemented**
+- Loopback-only bind: `app/server/index.ts` (`hostname: '127.0.0.1'`) and `app/server/approval.ts` (`startApprovalServer`, `hostname: '127.0.0.1'`).
+- Host and Origin checks: `app/server/guard.ts`, and `checkHost` / `checkOrigin` in `app/server/approval.ts`.
+- No Electron, Tauri, native module or PTY in the tree.
+- Tests: `app/server/guard.test.ts`, `app/server/hostile.test.ts` (passes), `app/server/approval.test.ts`.
+
+**Partial**
+- No CLI entry point: there is no `bin/` folder, so `bin/flisk-code.ts` does not exist. Nothing starts the chat and approval servers together or opens the browser.
+- No React (Vite) UI in the tree.
+- Runtime is Bun, not Node LTS (see ADR-111).
+
+**Not yet implemented**
+- Node SEA packaging (M4, see ADR-110).
+- Hostile-origin suite (G2) is not fully green: `app/server/routes.test.ts` (3 tests) and `app/server/sentinel.test.ts` (1 test) fail because they send PUT/POST without an `Origin` header, which `guard.ts` rejects by design. The tests need updating; the guard was not changed.
+
+**Blocking item:** the CLI and UI (M0/M1) and the Node LTS runtime decision (ADR-111).

@@ -42,3 +42,10 @@ Section 10 of code-plan-v0.4.md defines the rules G1 to G6 and the tests (a) to 
 - **Allow a git config allowlist from the repo.** Rejected: any repo-supplied setting is untrusted input in this threat model (R0.7, R1.4).
 - **Let the model pass arbitrary git arguments with a deny list.** Rejected in favour of a closed zod schema per subcommand (G3). A deny list misses flags that git adds later.
 - **Use libgit2 or a JavaScript git library.** Not evaluated in the plan. Rejected here because it would change the M1 scope and the test matrix; it could be revisited in a later ADR.
+
+## Zachman WHY note
+
+- **Business driver:** the read-only Git panel (M1) and later Git writes (M3) must not let a checked-out repository run its own code just because the user opened it.
+- **Risk avoided:** repo-controlled git config (fsmonitor, hooks, textconv, filter drivers) executing during plan-mode reads or commits, which would break the Plan-mode guarantee.
+- **Why now:** the M1 exit gate depends on it, and the same wrapper is needed before any git write in M3.
+- **Trade-off:** user git settings (aliases, credential helpers) are hidden from the agent, so some output can differ from the user's terminal.

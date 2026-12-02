@@ -35,3 +35,10 @@ Plan v0.4 (section 6, "Secret handling") answers this with three parts: a path d
 - **Block all reads of files that look like secrets by content.** Rejected for the same reasons as above. The path rule is cheap, predictable and testable.
 - **No deny list; rely on the user's own `.gitignore`.** Rejected. `.gitignore` does not stop the agent reading `~/.ssh` or `~/.config/gh`, which are outside the repo.
 - **Claim the control is complete and block the feature on that.** Rejected. The plan states the residual so the owner accepts it knowingly (R0.12 resolution).
+
+## Zachman WHY note
+
+- **Business driver:** users trust the agent with their repositories and home directories; a secret read into model context is a data-flow disclosure the product cannot take back.
+- **Risk avoided:** credentials in `.env`, cloud and GitHub CLI config, `.npmrc`, SSH keys and the app's own paste-key reaching the provider, the transcript or the decision log.
+- **Why now:** M1 (read-only agent) is the first milestone that reads files, so the deny list and redaction must exist at M1 exit.
+- **Honest claim:** the control is best-effort, not complete. The owner signs off on the residual, and no UI or README says otherwise.

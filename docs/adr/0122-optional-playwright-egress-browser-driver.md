@@ -43,3 +43,10 @@ Open questions (not resolved in the plan):
 - **Playwright as the only test driver for all web tests.** Rejected. It widens the second runner to the whole UI test suite and slows every run. Anti-goal in section 0 names "a second test runner" directly.
 - **A manual browser check at each release.** Rejected as the only control. It is not repeatable in CI and would not run on pull requests.
 - **Puppeteer or a raw headless Chrome script.** Not evaluated in the plan. It is also a second driver, so it would need its own ADR under rule 14. It is no cheaper than the chosen Playwright option.
+
+## Zachman WHY note
+
+- **Business driver:** prove the zero-click exfiltration claim (no image requests from model output) in a real browser, not only in markup, so the trust claim is backed by evidence.
+- **Risk avoided:** a CSP or `img` override regression that jsdom tests cannot see.
+- **Why not by default:** a second test runner breaks the one-runner budget (rule 14) and adds a browser download to CI. The default is cheaper and matches plan section 2.
+- **Why still open:** the M1 exit needs this decided. The owner chooses between the markup-level proof and the browser proof, and that choice is the owner's call.

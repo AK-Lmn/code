@@ -36,3 +36,15 @@ The constraint that matters is code leakage: a distributed binary must not embed
 - Owner item 2: is the source repo public or private, and what is the release repo?
 - Owner item 8: does the release use a second workflow, and what is the signing identity?
 - Is the M0 exit requirement (item 2 recorded before M0 exit) or the M4 block the controlling date? The plan lists both; this ADR assumes the earlier date.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Status: not yet implemented (M4), and the owner decision is not recorded.**
+- No release workflow: `.github/workflows/` holds only `ci.yml`.
+- No allow-list check on the packaged tree: no `bin/`, no SEA config and no release script exist. The M4 check has not been started.
+- No record of owner item 2 (source repo public or private, and the release repo) in the tree. The M0 exit requires it.
+- The default in this ADR (same repo, no vendored private code) is consistent with the tree, which has no vendored or copied code from another repo.
+
+**Blocking items:** owner items 2 and 8 (plan section 13); the allow-list step in M4; the cap change needed for a second release workflow (ADR-102).

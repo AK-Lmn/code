@@ -5,8 +5,20 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  ci:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+      # ADR-102: caps come from origin/main, so a PR cannot loosen its own budget.
+      - run: node scripts/check-budget.mjs --base origin/main
+  test:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -15,4 +27,3 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun test
-      - run: node scripts/check-budget.mjs

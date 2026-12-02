@@ -40,3 +40,21 @@ Plan mode ships in M1 (Read-only agent, 4 weeks). M1's exit requires that "no W 
 - Gate deny only, with the full schema sent. Rejected: the model would see W tools it cannot use, which invites repeated denied calls and wastes context. It also weakens the claim that Plan is read-only by construction.
 - Separate Plan binary or process with no W code. Rejected for MVP: it duplicates the tool layer. It can be revisited if the code boundary of ADR-103 proves insufficient.
 - Let the user toggle Plan mode per tool. Rejected: section 6 fixes the MVP mode matrix at Plan and Ask, and the mode is not per-tool.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Implemented**
+- Schema omission: `packages/core/src/modes.ts` (`schemasFor('plan')` keeps class R only: `read_file`, `list_dir`, `search`, `git_read`). `packages/core/src/loop.ts` sends `schemasFor(o.mode)` on every model request.
+- Gate deny for emitted W calls: `loop.ts` calls `decideCall` on each call. A W call in Plan is not executed and returns `denied: "<tool>" is not allowed in plan mode` as the tool result. The loop continues (rule 4).
+- Tests (pass): `packages/core/src/loop.test.ts` ("plan sends only read schemas", "plan denies a forced write call without executing it"), `packages/core/src/modes.test.ts` ("plan never exposes or auto-runs a write or shell tool"), `packages/core/src/tools/registry.test.ts` ("plan schema lists only R tools and no W name is serialized"), `packages/core/src/matrix.test.ts`.
+
+**Partial**
+- Rule 3 (each Plan denial is written to the decision log, ADR-118): `appendDecision` exists in `packages/core/src/journal.ts`, but nothing outside that file calls it. `loop.ts` does not log denials.
+- Q1 separate Plan corpus of at least 10 forced-W cases: not in its own file. Coverage is through the matrix oracle.
+
+**Not yet implemented**
+- Q2 and Q3 are owner or working-assumption items; the code follows the working assumptions (no repeat limit, denial text names the mode).
+
+**Blocking item:** wire `appendDecision` into the loop's deny path. Acceptance also needs the owner to answer Q1 and Q2.

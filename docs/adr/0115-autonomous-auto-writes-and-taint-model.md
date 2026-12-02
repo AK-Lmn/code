@@ -38,3 +38,10 @@ ADR-115 decides two things: whether Autonomous may auto-approve writes at all, a
 - Taint cleared automatically after N turns. Rejected: the model could wait out the window; only a user action clears taint (T2).
 - Per-tool or per-path allowlists for auto writes. Deferred: useful later, but it needs the taint model first, and the plan keeps the MVP mode matrix to Plan and Ask.
 - Remove Autonomous entirely and never revisit. Not chosen: the matrix keeps it as an option, gated by this ADR and the injection suite.
+
+## Zachman WHY note
+
+- **Business driver:** Autonomous mode is a headline capability, but it must not turn a single injected file or web page into a silent change to the user's project.
+- **Risk avoided:** prompt injection that reads untrusted content and then writes without a card (zero silent writes is the injection suite's goal).
+- **Why now:** the taint model must be defined before M2 and M3 exit gates can be stated; the recommendation (no auto writes in MVP) keeps the product safe while the model is proven in dogfood.
+- **Owner decision:** whether Autonomous ships at all in v1. This ADR records the recommendation; it does not decide.

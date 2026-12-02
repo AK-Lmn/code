@@ -41,3 +41,24 @@ Platform constraints: no keychain and no native modules (section 11). Runtime is
 - **Device flow or PKCE sign-in.** Deferred to M5 (ADR-108, ADR-109). Not needed for a single-user paste-key MVP.
 - **Read the key from an environment variable each run.** Rejected. It leaks into child processes unless stripped, and the user would have to set it in every shell.
 - **Store the key in browser storage or a cookie.** Rejected. The UI must never receive the key.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Implemented**
+- 0600 store: `packages/core/src/keystore.ts`. `saveKey` writes `<path>.tmp` at mode 0600, then renames it. Format check `^[\w.-]{8,200}$`. `loadKey` refuses files with group or other permission bits. `redact` masks the exact key.
+- Default path `~/.flisk-code/key` in `app/server/index.ts`.
+- `PUT /api/key` returns `{ok:true}` and never echoes the key. `GET /api/status` returns only `hasKey`.
+- The key goes only in the `Authorization: Bearer` header, built in `packages/core/src/provider.ts`. `redirect: 'error'` is set, and upstream error bodies are not included in the error message.
+- Redaction shapes: `SECRET_SHAPES` in `packages/core/src/paths.ts` (covers `fi-`, `ghp_`, `github_pat_`, `AKIA`, PEM blocks).
+- Deny list: `isSecretPath` and the app-data rejection in `packages/core/src/paths.ts`.
+- Tests (pass): `packages/core/src/provider.test.ts` ("keystore writes 0600, loads, rejects loose perms and bad format"), `packages/core/src/paths.test.ts` (redaction and app-data tests).
+
+**Not yet implemented / failing**
+- G3 is not green. `app/server/sentinel.test.ts` and `app/server/routes.test.ts` fail today: the PUT and POST calls send no `Origin` header, so `guard.ts` returns 403 before the sentinel assertions run. The sentinel test is therefore not proving that the key stays out of responses.
+- Validation on paste (`GET /v1/models` must return 200): not in code. `saveKey` checks the format only.
+- Key rotation, revocation, and deletion on sign-out: not specified or implemented.
+- Warning when the key file is missing or has the wrong permissions: `loadKey` throws, which `index.ts` turns into a generic 400. No user-facing warning.
+
+**Blocking items:** fix the test setup so G3 runs (the guard was not changed); add the `/v1/models` validation; owner acceptance of the same-user residual (plan section 13, item 4).

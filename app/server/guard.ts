@@ -1,18 +1,30 @@
-// Loopback request guard: exact Host, exact Origin (if present), per-launch token.
+// Loopback request guard (ADR-121 D1-D2): exact Host, exact Origin, Fetch-Metadata on mutations, per-launch token.
 import { timingSafeEqual } from 'node:crypto'
 
 export interface GuardOpts { port: number; token: string }
+
+const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const SAFE_FETCH_SITE = new Set(['same-origin', 'none'])
 
 function eq(a: string, b: string) {
   const x = Buffer.from(a), y = Buffer.from(b)
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
+// Exact, case-sensitive matches: no trailing dot, no uppercase, no other name or port.
+const hosts = (port: number) => [`127.0.0.1:${port}`, `localhost:${port}`]
+const origins = (port: number) => [`http://127.0.0.1:${port}`, `http://localhost:${port}`]
+
 export function guard(req: Request, o: GuardOpts): Response | null {
   const host = req.headers.get('host') ?? ''
-  if (host !== `127.0.0.1:${o.port}`) return new Response('bad host', { status: 403 })
+  if (!hosts(o.port).includes(host)) return new Response('bad host', { status: 403 })
   const origin = req.headers.get('origin')
-  if (origin !== null && origin !== `http://127.0.0.1:${o.port}`) return new Response('bad origin', { status: 403 })
+  if (MUTATING.has(req.method)) {
+    if (origin === null) return new Response('origin required', { status: 403 })
+    const site = req.headers.get('sec-fetch-site')
+    if (site !== null && !SAFE_FETCH_SITE.has(site)) return new Response('cross-site', { status: 403 })
+  }
+  if (origin !== null && !origins(o.port).includes(origin)) return new Response('bad origin', { status: 403 })
   const auth = req.headers.get('authorization') ?? ''
   if (!auth.startsWith('Bearer ') || !eq(auth.slice(7), o.token)) return new Response('no token', { status: 403 })
   return null
