@@ -18,7 +18,7 @@ Caps are provisional. M0 exit (gate G4) calibrates them against measured values,
 3. Files that define or enforce the budget (`budget/`, `scripts/check-budget.mjs`, `pnpm-lock.yaml`, `package.json`, `.github/workflows/`, `patches/`) are covered by CODEOWNERS. Maintainer approval is required.
 4. Raising any cap requires the `budget-increase` label. Only a maintainer can apply it. The check verifies who applied the label from the event log, or through a separate required status. Authors cannot apply it.
 5. After M0 exit, each cap is set to the measured value plus a stated headroom. Caps do not rise without the label.
-6. Patch count is a hard zero (rule 7). Native code markers are a hard zero (rule 8). Generated files are a hard zero (rule 15).
+6. Patch count is a hard zero (rule 7). Native code markers are capped at 2: mac/FliskCode.swift and mac/icon/render-icon.swift, approved by the owner for the macOS app (rule 8 otherwise holds). Generated files are a hard zero (rule 15).
 
 ## Consequences
 

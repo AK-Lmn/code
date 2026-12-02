@@ -1,10 +1,8 @@
 // Static UI files from app/web. Served after publicGuard (exact Host and Origin, no token): the files hold no
 // secrets, and a page load or <script> tag cannot send a bearer header. The API stays behind guard().
 // Only the names in FILES are reachable; nothing is resolved from the request path.
-import { join } from 'node:path'
 import { publicGuard } from './guard'
-
-const WEB = join(import.meta.dir, '..', 'web')
+import { WEB_FILES } from './web-files'
 
 const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -48,8 +46,9 @@ export const APPROVAL_FILES: ReadonlyMap<string, string> = new Map([
 
 // Reads one whitelisted file. Returns 404 when the file is missing on disk.
 export async function serveFile(name: string, headers: Record<string, string>): Promise<Response> {
-  const file = Bun.file(join(WEB, name))
-  if (!(await file.exists())) return new Response('not found', { status: 404, headers })
+  const path = WEB_FILES[name]
+  const file = path === undefined ? null : Bun.file(path)
+  if (file === null || !(await file.exists())) return new Response('not found', { status: 404, headers })
   const type = TYPES[name.slice(name.lastIndexOf('.') + 1)] ?? 'application/octet-stream'
   return new Response(file, { headers: { ...headers, 'content-type': type } })
 }

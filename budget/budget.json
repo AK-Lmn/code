@@ -1,7 +1,7 @@
 {
   "packageJsonMax": 3,
   "patches": 0,
-  "nativeMarkers": 0,
+  "nativeMarkers": 2,
   "workflows": 1,
   "runtimeDepsMax": 12,
   "lockfilePackagesMax": 700,
