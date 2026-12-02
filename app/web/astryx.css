@@ -4356,3 +4356,10 @@ nav[aria-label="Side navigation"] [aria-expanded] { color: #8a8a8a; font-size: 1
 .fl-main .astryx-chat-message-list { margin-bottom: -18px; }
 .fl-main .astryx-chat-message-list { margin-bottom: -40px; }
 nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-child) { display: none; }
+.fl-kbd { color: #8a8a8a; font-size: 10px; letter-spacing: 0.04em; }
+.fl-panelbar { height: 37px !important; min-height: 37px !important; padding: 0 8px !important; }
+.fl-preview .fl-panelbar [role="tab"], .fl-preview .fl-panelbar nav a, .fl-preview .fl-panelbar nav button { font-size: 11px; }
+.fl-preview .fl-panelbar [aria-selected="true"], .fl-preview .fl-panelbar [aria-current] { border: 1px solid #3a3a3a; border-radius: 8px; background: #232323; }
+.fl-panelbar [role="toolbar"] { flex-wrap: nowrap !important; padding: 0 6px !important; height: 37px !important; }
+.fl-panelbar [role="toolbar"] > div:first-child { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.fl-panelbar [role="toolbar"] > div:nth-child(2) { flex: none; width: auto; }

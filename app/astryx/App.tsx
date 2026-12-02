@@ -57,9 +57,18 @@ import {
   SparklesIcon as WandIcon,
   ViewfinderCircleIcon,
   PlusIcon as Plus2,
+  PlusIcon as PlusIcon2,
   AtSymbolIcon,
   BookOpenIcon,
   ClipboardDocumentIcon,
+  TrashIcon,
+  ArrowsPointingOutIcon,
+  GlobeAltIcon,
+  ChatBubbleLeftEllipsisIcon,
+  RectangleStackIcon,
+  XMarkIcon,
+  ComputerDesktopIcon,
+  PlusCircleIcon,
   Cog6ToothIcon,
   DocumentTextIcon,
   FolderPlusIcon,
@@ -333,36 +342,86 @@ function Composer({ agent, value, setValue }) {
   )
 }
 
-function Preview({ agent, view }) {
+const TAB_META = {
+  details: { label: 'Details', icon: ListBulletIcon },
+  preview: { label: 'Document', icon: DocumentTextIcon },
+}
+
+function PanelBar({ agent, view, setView, tabs, setTabs, onClose, onExpand }) {
   const toast = useToast()
   const { copy } = useClipboard({ announce: 'Copied' })
   const doc = agent.doc
+  const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: `soon-${what}` })
+  const open = (id) => {
+    setTabs((t) => (t.includes(id) ? t : [...t, id]))
+    setView(id)
+  }
+  const close = (id) => {
+    const next = tabs.filter((t) => t !== id)
+    setTabs(next)
+    if (view === id) setView(next[0] ?? 'details')
+  }
+  const ch = agent.changes
+  return (
+    <Toolbar
+      label="Panel"
+      className="fl-panelbar"
+      dividers={['bottom']}
+      startContent={
+        <HStack gap={1} vAlign="center">
+          <TabList size="sm" value={view} onChange={setView} aria-label="Panel tabs">
+            {tabs.map((id) => <Tab key={id} value={id} label={TAB_META[id].label} icon={<Icon icon={TAB_META[id].icon} size="sm" />} />)}
+          </TabList>
+          <DropdownMenu
+            button={{ label: 'Open tabs', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={ChevronDownIcon} size="sm" /> }}
+            items={tabs.map((id) => ({
+              label: TAB_META[id].label,
+              icon: TAB_META[id].icon,
+              onClick: () => setView(id),
+              endContent: tabs.length > 1 ? <Icon icon={XMarkIcon} size="sm" color="secondary" /> : undefined,
+            }))}
+          />
+          <DropdownMenu
+            button={{ label: 'New tab', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={PlusIcon2} size="sm" /> }}
+            items={[
+              { label: 'Changes', icon: CodeBracketSquareIcon, description: undefined, endContent: <HStack gap={2} vAlign="center">{ch && <><span className="pos">+{ch.added}</span><span className="neg">−{ch.removed}</span></>}<span className="fl-kbd">⇧⌘D</span></HStack>, onClick: () => open('details') },
+              { label: 'Browser', icon: GlobeAltIcon, endContent: <span className="fl-kbd">⇧⌘B</span>, onClick: () => soon('Browser') },
+              { label: 'Files', icon: FolderIcon, endContent: <span className="fl-kbd">⇧⌘F</span>, onClick: () => open('preview') },
+              { label: 'Terminal', icon: TermIcon, endContent: <span className="fl-kbd">⌘J</span>, onClick: () => soon('Terminal') },
+              { label: 'iOS Simulator', icon: ComputerDesktopIcon, onClick: () => soon('iOS Simulator') },
+              { type: 'divider' },
+              { label: 'New side chat', icon: ChatBubbleLeftEllipsisIcon, onClick: () => soon('Side chat') },
+              { label: 'Background tasks', icon: RectangleStackIcon, onClick: () => soon('Background tasks') },
+            ]}
+          />
+        </HStack>
+      }
+      endContent={
+        <HStack gap={1} vAlign="center">
+          {view === 'preview' && <Button label="Copy" variant="ghost" size="sm" isIconOnly isDisabled={!doc} icon={<Icon icon={ClipboardDocumentIcon} size="sm" />} onClick={() => doc && copy(doc.markdown).then((ok) => toast({ body: ok ? 'Copied' : 'Could not copy', uniqueID: 'copy' }))} />}
+          {view === 'preview' && <Button label="Share" variant="ghost" size="sm" isIconOnly isDisabled={!doc} icon={<Icon icon={ShareIcon} size="sm" />} onClick={() => soon('Sharing')} />}
+          <Button label="Close tab" variant="ghost" size="sm" isIconOnly icon={<Icon icon={TrashIcon} size="sm" />} onClick={() => close(view)} isDisabled={tabs.length < 2} />
+          <Button label="Expand panel" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ArrowsPointingOutIcon} size="sm" />} onClick={onExpand} />
+          <Button label="Hide panel" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={onClose} />
+        </HStack>
+      }
+    />
+  )
+}
+
+function Preview({ agent, view }) {
+  const doc = agent.doc
   if (view === 'details') return <Details agent={agent} />
   return (
-    <>
-      <Toolbar
-        label="Preview actions"
-        dividers={['bottom']}
-        startContent={
-          <HStack gap={3} vAlign="center">
-            <Icon icon={DocumentTextIcon} size="sm" color="secondary" />
-            <VStack gap={0}>
-              <Text type="label" weight="semibold">{doc?.title ?? 'Preview'}</Text>
-              <Text type="supporting" color="secondary">{doc?.sub ?? 'Nothing to preview yet'}</Text>
-            </VStack>
-          </HStack>
-        }
-        endContent={
-          <>
-            <Button label="Copy" variant="ghost" size="sm" isIconOnly isDisabled={!doc} icon={<Icon icon={ClipboardDocumentIcon} size="sm" />} onClick={() => doc && copy(doc.markdown).then((ok) => toast({ body: ok ? 'Copied' : 'Could not copy', uniqueID: 'copy' }))} />
-            <Button label="Share" variant="ghost" size="sm" isIconOnly isDisabled={!doc} icon={<Icon icon={ShareIcon} size="sm" />} onClick={() => toast({ body: 'Sharing is not available yet', uniqueID: 'share' })} />
-          </>
-        }
-      />
-      <Section variant="transparent" style={{ flex: 1, overflowY: 'auto' }}>
-        {doc ? <Markdown>{doc.markdown}</Markdown> : <Text color="secondary">Nothing to preview yet. The latest reply shows up here.</Text>}
-      </Section>
-    </>
+    <Section variant="transparent" style={{ flex: 1, overflowY: 'auto' }}>
+      {doc ? (
+        <>
+          <Text type="label" weight="semibold">{doc.title}</Text>
+          <Text type="supporting" color="secondary">{doc.sub}</Text>
+          <Markdown>{doc.markdown}</Markdown>
+        </>
+      ) : <Text color="secondary">Nothing to preview yet. The latest reply shows up here.</Text>}
+    </Section>
   )
 }
 
@@ -426,12 +485,15 @@ function NewTaskDialog({ agent, isOpen, onOpenChange }) {
 
 export function App() {
   const agent = useAgent()
+  const toast = useToast()
   const [value, setValue] = useState('')
   const [newOpen, setNewOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(true)
   const railRef = useRef(null)
   const [view, setView] = useState('details')
-  const resize = useResizable({ defaultSize: 242, minSize: 220, maxSize: 700, autoSaveId: 'flisk-preview-3' })
+  const [tabs, setTabs] = useState(['details', 'preview'])
+  const [wide, setWide] = useState(false)
+  const resize = useResizable({ defaultSize: 340, minSize: 280, maxSize: 760, autoSaveId: 'flisk-preview-4' })
   const confirm = useImperativeAlertDialog()
   agent.onUndo = () =>
     confirm.show({
@@ -463,6 +525,10 @@ export function App() {
           startContent={
             <HStack gap={2} vAlign="center" className="fl-topleft">
               <Text as="h1" type="label" weight="semibold" className="fl-title">{agent.active ? agent.active.title || 'Untitled task' : 'No task selected'}</Text>
+              <DropdownMenu
+                button={{ label: 'Task actions', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={ChevronDownIcon} size="sm" /> }}
+                items={[{ label: 'Rename', isDisabled: true }, { label: 'Archive', isDisabled: true }]}
+              />
               {(agent.demo ? 'gomoku-ai' : agent.status.project) && <Badge label={agent.demo ? 'gomoku-ai' : agent.status.project} icon={<Icon icon={FolderIcon} size="sm" />} />}
               {agent.branch && <Badge label={agent.branch} icon={<Icon icon={CodeBracketIcon} size="sm" />} />}
               <MoreMenu size="sm" label="More" items={[{ label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
@@ -474,10 +540,9 @@ export function App() {
                 button={{ label: 'Open in', variant: 'ghost', size: 'sm', icon: <span className="fl-finder" aria-hidden="true" />, isIconOnly: true }}
                 items={[{ label: 'Finder', isDisabled: true }, { label: 'Terminal', isDisabled: true }]}
               />
-              <Button label="Details" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} onClick={() => { setView('details'); setPreviewOpen(true) }} />
-              <Button label="Document preview" variant="ghost" size="sm" isIconOnly icon={<Icon icon={DocumentTextIcon} size="sm" />} onClick={() => { setView('preview'); setPreviewOpen(true) }} />
-              <Button label="Terminal" variant="ghost" size="sm" isIconOnly isDisabled icon={<Icon icon={CommandLineIcon} size="sm" />} />
-              <Button label={previewOpen ? 'Hide panel' : 'Show panel'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={ViewColumnsIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
+              <Button label="Share" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ShareIcon} size="sm" />} onClick={() => toast({ body: 'Sharing is not available yet', uniqueID: 'share-task' })} />
+              <Button label="Task outline" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} onClick={() => { setView('details'); setPreviewOpen(true) }} />
+              <Button label={previewOpen ? 'Hide panel' : 'Show panel'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
             </HStack>
           }
         />
@@ -490,8 +555,9 @@ export function App() {
           {previewOpen && (
             <>
               <ResizeHandle direction="horizontal" resizable={resize.props} isReversed pillPlacement="start" label="Resize panel" />
-              <div className="fl-preview" style={{ width: resize.size }}>
+              <div className="fl-preview" style={{ width: wide ? '60%' : resize.size }}>
                 <Card variant="transparent" height="100%" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                  <PanelBar agent={agent} view={view} setView={setView} tabs={tabs} setTabs={setTabs} onClose={() => setPreviewOpen(false)} onExpand={() => setWide((w) => !w)} />
                   <Preview agent={agent} view={view} />
                 </Card>
               </div>
