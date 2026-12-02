@@ -944,3 +944,17 @@ progress {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Narrow windows: the badge keeps its text on one line and the composer controls wrap instead of squeezing it. */
+.backend-badge {
+  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.composer-controls,
+.composer-row {
+  flex-wrap: wrap;
+}
