@@ -10,6 +10,7 @@ import {
   undoCard,
 } from './model.js'
 import { $, el, setStatus } from './dom.js'
+import { groupSteps } from './step-groups.js'
 
 export function renderTasks(tasks, activeId) {
   const rows = sidebarTasks(tasks, activeId)
@@ -36,14 +37,15 @@ export function renderTranscript(messages, hasTask) {
     box.replaceChildren(el('p', { class: 'muted' }, 'Start a task to see its transcript.'))
     return
   }
-  const rows = transcriptRows(messages)
+  const rows = groupSteps(transcriptRows(messages))
   box.replaceChildren(
     ...rows.map((row) => {
-      if (row.kind === 'steps') {
+      if (row.kind === 'group') {
         return el(
           'div',
-          { class: 'steps' },
-          el('div', {}, row.label),
+          { class: `steps step-group ${row.category}` },
+          el('div', { class: 'step-group-label' }, row.label),
+          row.detail ? el('div', { class: 'muted small' }, row.detail) : null,
           el('ol', {}, row.items.map((item) => el('li', {}, item.preview))),
         )
       }

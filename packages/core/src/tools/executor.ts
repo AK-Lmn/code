@@ -19,6 +19,8 @@ export interface ExecutorOptions {
   readonly state: () => ExecutorState
   readonly taskId?: string
   readonly tools?: readonly ToolDef[]
+  // Optional output hook (backlog 7), applied to every outcome.output. Absent: behaviour is unchanged.
+  readonly truncate?: (output: string) => string
 }
 
 const fail = (error: string): ToolOutcome => ({ output: JSON.stringify({ ok: false, error }) })
@@ -27,7 +29,7 @@ function argsOf(raw: unknown): ToolArgs {
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as ToolArgs) : {}
 }
 
-export function createExecutor(opts: ExecutorOptions): Executor {
+function dispatch(opts: ExecutorOptions): Executor {
   const tools = opts.tools ?? TOOLS
   const taskId = opts.taskId ?? 'task'
 
@@ -49,5 +51,15 @@ export function createExecutor(opts: ExecutorOptions): Executor {
       const msg = e instanceof ToolError || e instanceof PathError ? e.message : 'tool failed'
       return webTool ? { output: JSON.stringify({ ok: false, error: msg }), outsideRoot: true } : fail(msg)
     }
+  }
+}
+
+export function createExecutor(opts: ExecutorOptions): Executor {
+  const run = dispatch(opts)
+  const hook = opts.truncate
+  if (hook === undefined) return run
+  return async (call: ToolCall): Promise<ToolOutcome> => {
+    const out = await run(call)
+    return { ...out, output: hook(out.output) }
   }
 }

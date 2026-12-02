@@ -2,6 +2,7 @@
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
 import { createTask, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
 import { $, describeError, setStatus } from './dom.js'
+import { isEffort } from './effort.js'
 import {
   renderApprovals,
   renderChanges,
@@ -96,7 +97,9 @@ function wire() {
       return
     }
     try {
-      await sendMessage(fetchImpl, state.activeId, content)
+      const effortValue = $('effort')?.value
+      const effort = isEffort(effortValue) ? effortValue : undefined
+      await sendMessage(fetchImpl, state.activeId, content, effort)
       box.value = ''
       setStatus('composer-status', '')
       await refreshAll()
