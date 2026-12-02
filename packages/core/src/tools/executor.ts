@@ -20,6 +20,8 @@ export interface ExecutorOptions {
   readonly state: () => ExecutorState
   readonly taskId?: string
   readonly tools?: readonly ToolDef[]
+  // Optional output hook (backlog 7), applied to every outcome.output. Absent: behaviour is unchanged.
+  readonly truncate?: (output: string) => string
 }
 
 const fail = (error: string): ToolOutcome => ({ output: JSON.stringify({ ok: false, error }) })
@@ -32,11 +34,11 @@ function argsOf(raw: unknown): ToolArgs {
 // are both masked whichever adapter produced them. Token shapes hold no quotes or backslashes, so the JSON stays valid.
 const scrub = (o: ToolOutcome): ToolOutcome => ({ ...o, output: redact(o.output) })
 
-export function createExecutor(opts: ExecutorOptions): Executor {
+function dispatch(opts: ExecutorOptions): Executor {
   const tools = opts.tools ?? TOOLS
   const taskId = opts.taskId ?? 'task'
 
-  const dispatch = async (call: ToolCall): Promise<ToolOutcome> => {
+  const run = async (call: ToolCall): Promise<ToolOutcome> => {
     const s = opts.state()
     const decision = decideCall(call.name, s.mode, s.taint, tools)
     if (decision === 'deny') return fail(`denied by gate: ${call.name} in ${s.mode} mode`)
@@ -56,5 +58,15 @@ export function createExecutor(opts: ExecutorOptions): Executor {
     }
   }
 
-  return async (call: ToolCall): Promise<ToolOutcome> => scrub(await dispatch(call))
+  return async (call: ToolCall): Promise<ToolOutcome> => scrub(await run(call))
+}
+
+export function createExecutor(opts: ExecutorOptions): Executor {
+  const run = dispatch(opts)
+  const hook = opts.truncate
+  if (hook === undefined) return run
+  return async (call: ToolCall): Promise<ToolOutcome> => {
+    const out = await run(call)
+    return { ...out, output: hook(out.output) }
+  }
 }

@@ -314,7 +314,7 @@ body {
   gap: 0.25rem;
 }
 
-.task-time {
+.task-age {
   color: var(--muted);
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
@@ -331,7 +331,7 @@ body {
   opacity: 1;
 }
 
-.task-item:hover .task-time {
+.task-item:hover .task-age {
   display: none;
 }
 

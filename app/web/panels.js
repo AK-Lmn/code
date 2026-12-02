@@ -13,6 +13,16 @@ import {
   undoCard,
 } from './model.js'
 import { $, el, icon, setStatus } from './dom.js'
+import { groupSteps } from './step-groups.js'
+import { buildTaskList } from './tasks-list.js'
+
+// updatedAt arrives as epoch milliseconds (0 when unknown). Returns ISO 8601 for tasks-list.js, or '' when unknown.
+export function isoOrEmpty(ms) {
+  const n = Number(ms)
+  if (!(n > 0)) return ''
+  const d = new Date(n)
+  return Number.isFinite(d.getTime()) ? d.toISOString() : ''
+}
 
 // Verbs the agent uses at the start of a tool-activity line, with the icon each one shows.
 const VERB_ICON = {
@@ -113,6 +123,7 @@ function projectName(task) {
 function taskRow(t) {
   const classes = ['task-item', `state-${t.state}`]
   if (t.active) classes.push('active')
+  if (t.pinned) classes.push('pinned')
   return el(
     'li',
     { class: 'task-row' },
@@ -127,10 +138,11 @@ function taskRow(t) {
       },
       el('span', { class: 'task-lead', 'aria-hidden': 'true' }, t.active ? el('span', { class: 'task-dot' }) : null, icon('pin', 'icon task-pin')),
       el('span', { class: 'task-title' }, t.title),
+      t.pinned ? el('span', { class: 'task-pinned-label sr-only' }, 'Pinned') : null,
       el(
         'span',
         { class: 'task-trail' },
-        el('span', { class: 'task-time' }, relativeTime(t.time)),
+        relativeTime(t.time) !== '' ? el('span', { class: 'task-age muted small' }, relativeTime(t.time)) : null,
         icon('archive', 'icon task-archive'),
       ),
     ),
@@ -181,14 +193,29 @@ function paintTopbar() {
   chips.replaceChildren(el('div', { class: 'topbar-chip-group' }, left), right)
 }
 
-export function renderTasks(tasks, activeId) {
+// flags is { [id]: {pinned, archived} } from the tasks-meta sidecar. Pinned rows sort first, archived rows stay hidden.
+export function renderTasks(tasks, activeId, flags = {}) {
   // Ids reach the page as strings (data-id), so compare as strings: 5 and '5' are the same task.
   const key = activeId == null ? null : String(activeId)
   const stampOf = new Map(tasks.map((t) => [String(t.id), taskStamp(t)]))
-  const rows = sidebarTasks(
-    tasks.map((t) => ({ ...t, id: String(t.id) })),
-    key,
-  ).map((row) => ({ ...row, time: stampOf.get(row.id) ?? 0 }))
+  const viewOf = new Map(
+    sidebarTasks(
+      tasks.map((t) => ({ ...t, id: String(t.id) })),
+      key,
+    ).map((row) => [row.id, { ...row, time: stampOf.get(row.id) ?? 0 }]),
+  )
+  const ordered = buildTaskList(
+    tasks.map((t) => ({
+      id: String(t.id),
+      goal: viewOf.get(String(t.id))?.title ?? '',
+      updatedAt: isoOrEmpty(t.updatedAt),
+    })),
+    flags,
+    { now: Date.now() },
+  )
+  const rows = ordered
+    .filter((r) => viewOf.has(r.id))
+    .map((r) => ({ ...viewOf.get(r.id), pinned: r.pinned }))
   const projectOf = new Map(tasks.map((t) => [String(t.id), projectName(t)]))
   const groups = new Map()
   for (const row of rows) {
@@ -214,6 +241,29 @@ export function renderTasks(tasks, activeId) {
   paintTopbar()
 }
 
+// One collapsible block per run of tool steps. groupSteps splits the run by category; a sub-label only shows
+// when there is more than one category, so a single-category run keeps the plain list.
+function stepsBlock(row) {
+  const groups = groupSteps([row])
+  return el(
+    'details',
+    { class: 'steps', open: true },
+    el('summary', { class: 'steps-summary' }, row.label, icon('chevron', 'icon chevron')),
+    el(
+      'div',
+      { class: 'steps-body' },
+      groups.map((g) =>
+        el(
+          'div',
+          { class: `step-group ${g.category}` },
+          groups.length > 1 ? el('div', { class: 'step-group-label muted small' }, g.label) : null,
+          g.items.map((item) => activityLine(item.text)),
+        ),
+      ),
+    ),
+  )
+}
+
 export function renderTranscript(messages, hasTask) {
   const box = $('transcript')
   if (!hasTask) {
@@ -223,14 +273,7 @@ export function renderTranscript(messages, hasTask) {
   const rows = transcriptRows(messages)
   box.replaceChildren(
     ...rows.map((row) => {
-      if (row.kind === 'steps') {
-        return el(
-          'details',
-          { class: 'steps', open: true },
-          el('summary', { class: 'steps-summary' }, row.label, icon('chevron', 'icon chevron')),
-          el('div', { class: 'steps-body' }, row.items.map((item) => activityLine(item.text))),
-        )
-      }
+      if (row.kind === 'steps') return stepsBlock(row)
       return el(
         'div',
         { class: row.role === 'user' ? 'message user' : 'message' },
@@ -311,9 +354,12 @@ let lastGit = null
 let changeTotals = { added: 0, removed: 0 }
 
 // Git data has no endpoint yet, so callers pass null and the panel shows a placeholder.
+// Takes raw git data (branch, changes, commits) or the buildGitPanelView output from git-panel-mount.js.
+// The view model is the one with a rows array; both paint in the restyled rows.
 export function renderGit(git) {
   const box = $('git-panel')
   lastGit = git ?? null
+  if (git && Array.isArray(git.rows)) return paintGitView(git)
   topbar.branch = git ? gitPanel(git).branch : null
   paintTopbar()
   if (!git) {
@@ -355,6 +401,55 @@ export function renderGit(git) {
       { class: 'git-list' },
       p.changes.map((c) => el('li', { class: 'git-change' }, fileChip(c.path), el('span', { class: 'muted small' }, c.label))),
     ),
+  )
+}
+
+// Paints the buildGitPanelView output with the same restyled rows. The view has no commit list, so the
+// commit row shows the sync state instead.
+function paintGitView(v) {
+  const box = $('git-panel')
+  topbar.branch = v.error ? null : v.branchLabel || null
+  paintTopbar()
+  if (v.error) {
+    box.replaceChildren(el('p', { class: 'small' }, v.title), el('p', { class: 'muted small' }, v.error))
+    return
+  }
+  box.replaceChildren(
+    el(
+      'div',
+      { class: 'git-row' },
+      icon('pencil', 'icon git-icon'),
+      el('span', { class: 'git-label' }, 'Changes'),
+      el(
+        'span',
+        { class: 'git-trail' },
+        el('span', { class: 'stat-add' }, `+${changeTotals.added}`),
+        el('span', { class: 'stat-del' }, `-${changeTotals.removed}`),
+      ),
+    ),
+    el(
+      'div',
+      { class: 'git-row' },
+      icon('branch', 'icon git-icon'),
+      el('span', { class: 'git-label' }, v.branchLabel),
+      icon('chevron', 'icon git-chevron'),
+    ),
+    el(
+      'div',
+      { class: 'git-row' },
+      icon('commit', 'icon git-icon'),
+      el('span', { class: 'git-label' }, 'Sync'),
+      el('span', { class: 'git-trail muted' }, v.syncLabel || 'Level with upstream'),
+    ),
+    el('hr', { class: 'hairline' }),
+    el('p', { class: 'muted small' }, v.empty ? v.emptyText : v.summary),
+    el(
+      'ul',
+      { class: 'git-list' },
+      v.rows.map((r) => el('li', { class: 'git-change', title: r.key }, fileChip(r.path), el('span', { class: 'muted small' }, `${r.statusLabel} ${r.stats}`))),
+    ),
+    v.commitDraft ? el('pre', { class: 'git-draft' }, v.commitDraft) : null,
+    v.sensitive.length ? el('p', { class: 'muted small' }, `Sensitive: ${v.sensitive.join(', ')}`) : null,
   )
 }
 

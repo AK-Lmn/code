@@ -172,11 +172,11 @@ describe('sidebar rows', () => {
     expect(active.getAttribute('aria-current')).toBe('true')
     expect(active.getAttribute('aria-label')).toBe('Fix login, Running')
     expect(qa(active, 'span.task-dot')).toHaveLength(1)
-    expect(q(active, '.task-time').textContent).toBe('5m')
+    expect(q(active, '.task-age').textContent).toBe('5m')
 
     const idle = q(panel('task-list'), '.task-item.state-idle')
     expect(idle.getAttribute('aria-current')).toBeNull()
-    expect(q(idle, '.task-time').textContent).toBe('2d')
+    expect(q(idle, '.task-age').textContent).toBe('2d')
     expect(panel('sidebar-status').textContent).toBe('')
   })
 

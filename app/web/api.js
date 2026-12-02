@@ -81,9 +81,12 @@ export function listMessages(fetchImpl, taskId) {
   return call(fetchImpl, url).then((r) => must(r).messages ?? [])
 }
 
-export function sendMessage(fetchImpl, taskId, content) {
+// effort is optional ('low' | 'medium' | 'high'). When given it is sent as a body field; the server
+// does not read it yet, so it is ignored there for now.
+export function sendMessage(fetchImpl, taskId, content, effort) {
   const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
-  return call(fetchImpl, url, { method: 'POST', body: JSON.stringify({ content }) }).then(must)
+  const body = effort === undefined ? { content } : { content, effort }
+  return call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then(must)
 }
 
 // Lists pending approvals for a task. Decisions are made on the approval origin, never here.

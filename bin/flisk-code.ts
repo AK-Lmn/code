@@ -1,7 +1,13 @@
 // flisk-code launcher: starts the chat server on 127.0.0.1 with a per-launch port.
 // The bearer token from start() is never printed or logged. The browser opens only with --open.
+// Subcommands: start (the default), doctor, version. See bin/subcommands.ts.
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { start } from '../app/server/index'
 import { parseArgs, USAGE } from './args'
+import { EXIT, SUBCOMMAND_USAGE, dispatch, readVersion } from './subcommands'
+import { exitCodeFor, formatReport, parseDoctorArgs, realDoctorDeps, runDoctor } from './doctor'
+import { bootRestore, bootSummary, defaultAppDataDir } from '../packages/core/src/session-boot'
 
 function openBrowser(url: string): void {
   const cmd = process.platform === 'darwin' ? ['open', url] : process.platform === 'linux' ? ['xdg-open', url] : null
@@ -16,18 +22,20 @@ function openBrowser(url: string): void {
   }
 }
 
-function main(argv: string[]): void {
+function launch(argv: string[]): void {
   const parsed = parseArgs(argv)
   if (!parsed.ok) {
     console.error(parsed.error)
     console.error(USAGE)
-    process.exit(2)
+    process.exit(EXIT.usage)
   }
   if (parsed.args.help) {
     console.log(USAGE)
     return
   }
   const { port, open } = parsed.args
+  // Restore saved sessions before the server starts. Logs counts only; corrupt files are quarantined.
+  console.log(bootSummary(bootRestore(defaultAppDataDir())))
   // start() returns { server, token, url }. Only url is used here; token stays in memory.
   const s = start(port)
   const url = s.url
@@ -40,6 +48,43 @@ function main(argv: string[]): void {
   }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
+}
+
+function main(argv: string[]): void {
+  const cmd = dispatch(argv)
+  switch (cmd.kind) {
+    case 'usage':
+      console.error(cmd.error)
+      console.error(SUBCOMMAND_USAGE)
+      process.exit(EXIT.usage)
+      return
+    case 'version': {
+      const root = resolve(import.meta.dir, '..')
+      const v = readVersion((p) => readFileSync(p, 'utf8'), join(root, 'package.json'))
+      if (!v.ok) {
+        console.error(v.error)
+        process.exit(EXIT.fail)
+      }
+      console.log(`flisk-code ${v.version}`)
+      return
+    }
+    case 'doctor': {
+      const p = parseDoctorArgs(cmd.argv)
+      if (!p.ok) {
+        console.error(p.error)
+        console.error(SUBCOMMAND_USAGE)
+        process.exit(EXIT.usage)
+      }
+      void runDoctor(realDoctorDeps(p.port)).then((checks) => {
+        console.log(formatReport(checks))
+        process.exit(exitCodeFor(checks))
+      })
+      return
+    }
+    case 'start':
+      launch(cmd.argv)
+      return
+  }
 }
 
 if (import.meta.main) main(Bun.argv.slice(2))
