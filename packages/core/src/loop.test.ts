@@ -282,3 +282,15 @@ test('runAgent sends the trimmed view to chat but returns the full history', asy
   expect(seen[2].messages[1].content).toBe(OMITTED_NOTE)
   expect(r.messages.filter((m) => m.role === 'tool').length).toBe(2)
 })
+test('fitToBudget cuts an oversized last tool result and keeps its tool_call_id', () => {
+  const huge = 'x'.repeat(4000)
+  const msgs = [
+    { role: 'user', content: 'go' },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] } as Msg,
+    { role: 'tool', content: huge, tool_call_id: 'c1' },
+  ] as Msg[]
+  const out = fitToBudget(msgs, 300)
+  expect(out.reduce((n, m) => n + Math.ceil(m.content.length / 4), 0)).toBeLessThanOrEqual(300)
+  expect(out[2].tool_call_id).toBe('c1')
+  expect(out[2].content.length).toBeLessThan(huge.length)
+})

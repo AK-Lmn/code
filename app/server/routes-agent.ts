@@ -13,6 +13,8 @@ export interface AgentSession {
   readonly id: string
   readonly messages: readonly Message[]
   append(msg: Message): void
+  /** Drops transcript entries after `length`; a failed turn is rolled back this way. */
+  truncate?(length: number): void
   pending(): readonly PendingApproval[]
 }
 
@@ -38,6 +40,8 @@ export interface AgentRouteDeps {
   /** Runs the agent loop for one user message. Awaited by the POST handler; absent means no loop (tests). */
   runTurn?: (taskId: string) => Promise<void>
   newId?: () => string
+  /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
+  log?: (line: string) => void
 }
 
 interface TaskRecord {
@@ -82,6 +86,10 @@ function parseMode(v: unknown): Mode {
   throw new InputError('mode must be plan or ask')
 }
 
+function describeError(err: unknown): string {
+  return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+}
+
 function summary(t: TaskRecord) {
   return { id: t.id, mode: t.mode, goal: t.goal, messages: t.session.messages.length }
 }
@@ -109,14 +117,17 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   async function appendMessage(task: TaskRecord, req: Request): Promise<Response> {
     const body = await readJson(req)
     if (typeof body.content !== 'string' || body.content.trim() === '') throw new InputError('content must be a non-empty string')
+    const transcriptBefore = task.session.messages.length
+    const goalBefore = task.goal
     task.session.append({ role: 'user', content: body.content })
-    const before = task.goal
     if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
     try {
       if (deps.runTurn) await deps.runTurn(task.id)
-    } catch {
-      // Roll the goal back to its state before this message so a client retry can start it again.
-      task.goal = before
+    } catch (err) {
+      // Roll the transcript and the goal back, so a retry is not a duplicate bubble and the goal can start again.
+      task.session.truncate?.(transcriptBefore)
+      task.goal = goalBefore
+      deps.log?.(`turn failed for task ${task.id}: ${describeError(err)}`)
       return json({ error: 'agent turn failed, retry the message', code: 'turn-failed' }, 502)
     }
     return json(summary(task), 201)
@@ -186,6 +197,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     } catch (err) {
       const code = clientCode(err)
       if (code !== null) return json({ error: (err as Error).message, code }, 400)
+      deps.log?.(`request failed: ${describeError(err)}`)
       return json({ error: 'internal error' }, 500)
     }
   }

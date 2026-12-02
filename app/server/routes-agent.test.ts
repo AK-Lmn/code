@@ -14,6 +14,7 @@ function fakeSession(id: string): AgentSession & { pendingList: PendingApproval[
     messages,
     pendingList,
     append: (m) => { messages.push(m) },
+    truncate: (n) => { messages.splice(n) },
     pending: () => pendingList,
   }
 }
@@ -154,6 +155,19 @@ describe('/api/tasks/:id/messages', () => {
     const retry = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
     expect(retry.status).toBe(201)
     expect(await retry.json()).toMatchObject({ goal: { state: 'running' } })
+  })
+
+  test('a failed turn is rolled out of the transcript and logged, so a retry shows one bubble', async () => {
+    const lines: string[] = []
+    let fail = true
+    const { call } = setup({ runTurn: async () => { if (fail) throw new Error('provider unreachable') }, log: (l) => lines.push(l) })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(await (await call('/api/tasks/task-1/messages')).json()).toMatchObject({ messages: [] })
+    expect(lines).toEqual(['turn failed for task task-1: Error: provider unreachable'])
+    fail = false
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect((await (await call('/api/tasks/task-1/messages')).json()).messages).toHaveLength(1)
   })
 
   test('POST rejects empty or non-string content', async () => {

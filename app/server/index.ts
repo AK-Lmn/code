@@ -57,6 +57,10 @@ export function start(port = 0, deps: Deps = {}) {
     approvals: approval,
     pollMs: deps.approvalPollMs,
   })
+  // Key read for redaction only; a missing or unreadable key file redacts nothing extra.
+  const safeKey = (): string | null => {
+    try { return loadKey(keyPath) } catch { return null }
+  }
   const agent = createAgentRoutes({
     openSession: runtime.openSession,
     goal: { createGoal, start: startGoal },
@@ -64,6 +68,7 @@ export function start(port = 0, deps: Deps = {}) {
     approvals: { status: approval.status },
     journalDir: dataDir,
     runTurn: runtime.runTurn,
+    log: (line) => console.error(redact(line, safeKey())),
   })
 
   const server = Bun.serve({

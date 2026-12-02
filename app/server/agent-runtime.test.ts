@@ -130,3 +130,25 @@ describe('TaskAgent masks the stored paste key in tool output', () => {
     }
   })
 })
+
+describe('TaskAgent failed turns', () => {
+  test('a rejected chat leaves no user message in model history and the next turn is clean', async () => {
+    let fail = true
+    const seen: string[][] = []
+    const chat: ChatFn = async (req) => {
+      seen.push(req.messages.map((m) => m.content))
+      if (fail) throw new Error('network down')
+      return says('ok')
+    }
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir: taintData, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }, 'task-fail', 'plan')
+    agent.append({ role: 'user', content: 'first try' })
+    await expect(agent.run()).rejects.toThrow('network down')
+    agent.truncate(0)
+    expect(agent.messages).toEqual([])
+
+    fail = false
+    agent.append({ role: 'user', content: 'retry' })
+    await agent.run()
+    expect(seen[1]).toEqual(['retry'])
+  })
+})

@@ -1,6 +1,6 @@
 // Static UI wiring for the agent shell: state, refresh cycle and event handlers.
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
-import { createTask, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
+import { call, createTask, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
 import { $, describeError, el, icon, setStatus } from './dom.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_GIT, DEMO_MESSAGES, demoTasks } from './demo.js'
 import { isEffort } from './effort.js'
@@ -225,6 +225,17 @@ function wire() {
   })
 }
 
+// Shows the model the launcher was started with (GET /api/status). The select is read-only: the model comes from the launcher.
+async function showServerModel() {
+  try {
+    const r = await call(fetchImpl, '/api/status')
+    const option = $('model')?.options[0]
+    if (r?.ok && option && typeof r.body?.model === 'string') option.value = option.textContent = r.body.model
+  } catch {
+    // Keep the default label when the status call fails.
+  }
+}
+
 wire()
 bindModeControl($('mode'))
 wireKeyboard(document)
@@ -234,6 +245,7 @@ if (DEMO) {
   refreshAll()
 } else {
   createKeyScreen(fetchImpl).refresh()
+  showServerModel()
   refreshAll()
   setInterval(refreshAll, REFRESH_MS)
 }

@@ -70,8 +70,6 @@ export function fitToBudget(messages: Msg[], budget: number): Msg[] {
     if (total(kept()) <= budget) break
     dropped.add(i)
   }
-  if (dropped.size === 0) return [...messages]
-
   const out: Msg[] = [...headMsgs]
   let noted = false
   units.forEach((u, i) => {
@@ -79,7 +77,19 @@ export function fitToBudget(messages: Msg[], budget: number): Msg[] {
     if (!noted) out.push({ role: 'user', content: OMITTED_NOTE })
     noted = true
   })
-  return out
+  return total(out) <= budget ? out : shrinkLastToolOutputs(out, new Set(units[last].msgs), budget)
+}
+
+// The last unit alone is over budget (one huge tool result). Cut its tool output to fit the room left after
+// everything else. The assistant tool_call and the tool_call_id stay, so the wire format is still valid.
+function shrinkLastToolOutputs(out: Msg[], tail: Set<Msg>, budget: number): Msg[] {
+  const isTailTool = (m: Msg) => tail.has(m) && m.role === 'tool'
+  const tools = out.filter(isTailTool)
+  const otherTokens = out.reduce((n, m) => n + (isTailTool(m) ? 0 : estimateTokens(m)), 0)
+  const room = Math.max(0, budget - otherTokens)
+  // Token estimate of a cut message is ceil(len/4), so each share is kept 4 chars under its exact allowance.
+  const perTool = Math.max(0, Math.floor((room * 4) / Math.max(1, tools.length)) - 4)
+  return out.map((m) => (isTailTool(m) && m.content.length > perTool ? { ...m, content: m.content.slice(0, perTool) } : m))
 }
 
 export interface AgentResult {
