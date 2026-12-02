@@ -123,3 +123,11 @@ nav[aria-label="Side navigation"] a:not(.fl-task) { min-height: 0; padding-block
 .fl-main [role="log"] > * { padding-left: 0; }
 .fl-tool, .fl-changes { margin-left: 12px; }
 .fl-title { margin-left: -10px; }
+.fl-tasks-head button { border: 1px solid #3a3a3a !important; border-radius: 7px !important; width: 26px; height: 26px; }
+.fl-tasks-head { padding-right: 6px; }
+nav[aria-label="Side navigation"] a:not(.fl-task) { font-size: 11px; }
+nav[aria-label="Side navigation"] [aria-expanded] { color: #8a8a8a; font-size: 10.5px; }
+.fl-details, .fl-details * { font-size: 10px; }
+.fl-details h2 { font-size: 9.6px; }
+.fl-tasks-head button { width: 20px; height: 20px; margin-right: -6px; }
+.fl-task { padding-left: 17px !important; }
