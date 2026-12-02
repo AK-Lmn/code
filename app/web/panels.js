@@ -1,4 +1,7 @@
 // Panel renderers. Each takes a view model from model.js and replaces the children of one container.
+// Markup follows the ZCode-style layout: sidebar project groups, a top bar with chips, tool-activity
+// lines, a files-changed card, and a git / goal / progress card. Icons are <svg><use> references to the
+// sprite in the page shell. Every string goes in as a text node, never as HTML.
 import {
   approvalCards,
   changeSummaryCard,
@@ -9,25 +12,189 @@ import {
   truncate,
   undoCard,
 } from './model.js'
-import { $, el, setStatus } from './dom.js'
+import { $, el, icon, setStatus } from './dom.js'
+
+// Verbs the agent uses at the start of a tool-activity line, with the icon each one shows.
+const VERB_ICON = {
+  Explored: 'folder',
+  Listed: 'folder',
+  Read: 'folder',
+  Searched: 'search',
+  Ran: 'terminal',
+  Fetched: 'branch',
+  Wrote: 'pencil',
+  Created: 'pencil',
+  Updated: 'pencil',
+  Edited: 'pencil',
+  Renamed: 'pencil',
+  Moved: 'pencil',
+  Deleted: 'pencil',
+  Removed: 'pencil',
+}
+
+const FILE_KIND = { js: 'JS', mjs: 'JS', cjs: 'JS', jsx: 'JS', ts: 'TS', tsx: 'TS', json: 'JSON', md: 'MD', css: 'CSS', html: 'HTML', yml: 'YML', yaml: 'YML' }
+
+// Splits prose or activity text into plain text, inline code, +N / -N counts, "Failed" and file paths.
+// The capture group is the whole token, so split() puts tokens at odd indexes.
+const TOKEN =
+  /(`[^`\n]+`|(?<!\S)[+-]\d+(?=[,;:)]?(?:\s|$))|(?<!\S)Failed(?=[,;:)]?(?:\s|$))|(?<!\S)(?:[\w.@~-]+\/)+[\w.@~-]+(?=[,;:)]?(?:\s|$))|(?<!\S)[\w-]+\.(?:jsx?|tsx?|mjs|cjs|json|md|css|html|ya?ml|toml|lock)(?=[,;:)]?(?:\s|$)))/
+
+// Relative age of a task such as "2m", "9m", "1h", "3d". Empty when the time is unknown.
+export function relativeTime(ts, now = Date.now()) {
+  const t = Number(ts) || 0
+  if (t <= 0) return ''
+  const sec = Math.max(0, Math.floor((now - t) / 1000))
+  if (sec < 60) return 'now'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min}m`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr}h`
+  return `${Math.floor(hr / 24)}d`
+}
+
+function fileChip(path) {
+  const ext = (path.split('.').pop() ?? '').toLowerCase()
+  const kind = FILE_KIND[ext] ?? 'FILE'
+  return el(
+    'span',
+    { class: 'file-chip' },
+    el('span', { class: `file-type kind-${kind.toLowerCase()}`, 'aria-hidden': 'true' }, kind),
+    el('span', { class: 'file-name' }, path),
+  )
+}
+
+function tokenNode(part, mode) {
+  if (part.startsWith('`')) return el('code', { class: 'inline-code' }, part.slice(1, -1))
+  if (mode === 'prose') return part
+  if (/^\+\d/.test(part)) return el('span', { class: 'stat-add' }, part)
+  if (/^-\d/.test(part)) return el('span', { class: 'stat-del' }, part)
+  if (part === 'Failed') return el('span', { class: 'failed' }, part)
+  return fileChip(part)
+}
+
+// Returns child nodes for text. mode 'prose' keeps only inline code; 'activity' adds counts and file chips.
+function richNodes(text, mode = 'prose') {
+  return String(text ?? '')
+    .split(TOKEN)
+    .map((part, i) => (i % 2 === 1 ? tokenNode(part, mode) : part))
+    .filter((node) => node !== '')
+}
+
+function activityLine(text) {
+  const match = /^\s*([A-Za-z]+)\s+([\s\S]*)$/.exec(text)
+  const verb = match && VERB_ICON[match[1]] ? match[1] : null
+  const detail = verb ? match[2] : text
+  const body = verb === 'Ran' ? el('code', { class: 'inline-code command' }, detail) : richNodes(detail, 'activity')
+  return el(
+    'div',
+    { class: 'activity-line' },
+    icon(verb ? VERB_ICON[verb] : 'dots', 'icon activity-icon'),
+    verb ? el('strong', { class: 'activity-verb' }, verb) : null,
+    el('span', { class: 'activity-detail' }, body),
+  )
+}
+
+// Project name for the sidebar group. Tasks carry no project yet, so they fall into one "Tasks" group.
+function projectName(task) {
+  return typeof task?.project === 'string' && task.project.trim() !== '' ? task.project.trim() : 'Tasks'
+}
+
+function taskRow(t) {
+  const classes = ['task-item', `state-${t.state}`]
+  if (t.active) classes.push('active')
+  return el(
+    'li',
+    { class: 'task-row' },
+    el(
+      'button',
+      {
+        type: 'button',
+        class: classes.join(' '),
+        'data-id': t.id,
+        'aria-current': t.active ? 'true' : false,
+        'aria-label': `${t.title}, ${t.stateLabel}`,
+      },
+      el('span', { class: 'task-lead', 'aria-hidden': 'true' }, t.active ? el('span', { class: 'task-dot' }) : null, icon('pin', 'icon task-pin')),
+      el('span', { class: 'task-title' }, t.title),
+      el(
+        'span',
+        { class: 'task-trail' },
+        el('span', { class: 'task-time' }, relativeTime(t.updatedAt)),
+        icon('archive', 'icon task-archive'),
+      ),
+    ),
+  )
+}
+
+// Top bar state. renderTasks sets the project and active flag, renderGit sets the branch; both repaint.
+const topbar = { hasTask: false, project: null, branch: null }
+
+function iconButton(name, label, extraClass = '') {
+  return el(
+    'button',
+    { type: 'button', class: `icon-button ${extraClass}`.trim(), title: label, 'aria-label': label, disabled: true },
+    icon(name),
+  )
+}
+
+// The top bar is built next to the title, which app.js still owns. Created once, then repainted.
+function paintTopbar() {
+  const title = $('active-title')
+  if (!title) return
+  let nav = $('topbar-nav')
+  if (!nav) {
+    nav = el('div', { id: 'topbar-nav', class: 'topbar-nav' })
+    title.before(nav)
+  }
+  nav.replaceChildren(iconButton('sidebar', 'Toggle sidebar'), iconButton('back', 'Back'), iconButton('forward', 'Forward'))
+
+  let chips = $('topbar-chips')
+  if (!chips) {
+    chips = el('div', { id: 'topbar-chips', class: 'topbar-chips' })
+    title.after(chips)
+  }
+  const left = []
+  if (topbar.hasTask) {
+    left.push(el('span', { class: 'chip folder-chip' }, icon('folder'), topbar.project ?? 'Tasks'))
+    if (topbar.branch) left.push(el('span', { class: 'chip branch-chip' }, icon('branch'), topbar.branch, icon('chevron')))
+    left.push(iconButton('dots', 'More', 'chip-round'))
+  }
+  const right = el(
+    'div',
+    { class: 'topbar-actions' },
+    el('button', { type: 'button', class: 'icon-button open-in', title: 'Open in', disabled: true }, icon('pencil'), icon('chevron')),
+    iconButton('commit', 'Changes'),
+    iconButton('terminal', 'Terminal'),
+    iconButton('sidebar', 'Side panel', 'active'),
+  )
+  chips.replaceChildren(el('div', { class: 'topbar-chip-group' }, left), right)
+}
 
 export function renderTasks(tasks, activeId) {
   const rows = sidebarTasks(tasks, activeId)
+  const projectOf = new Map(tasks.map((t) => [String(t.id), projectName(t)]))
+  const groups = new Map()
+  for (const row of rows) {
+    const name = projectOf.get(row.id) ?? 'Tasks'
+    if (!groups.has(name)) groups.set(name, [])
+    groups.get(name).push(row)
+  }
   $('task-list').replaceChildren(
-    ...rows.map((t) =>
+    ...[...groups].map(([name, groupRows]) =>
       el(
         'li',
-        {},
-        el(
-          'button',
-          { type: 'button', class: t.active ? 'task-item active' : 'task-item', 'data-id': t.id, 'aria-current': t.active ? 'true' : false },
-          el('span', { class: 'task-title' }, t.title),
-          el('span', { class: `badge ${t.state}` }, t.stateLabel),
-        ),
+        { class: 'project-group' },
+        el('div', { class: 'project-row' }, icon('folder', 'icon project-icon'), el('span', { class: 'project-name' }, name)),
+        el('ul', { class: 'project-tasks' }, groupRows.map(taskRow)),
       ),
     ),
   )
   setStatus('sidebar-status', rows.length === 0 ? 'No tasks yet.' : '')
+
+  const active = tasks.find((t) => String(t.id) === String(activeId))
+  topbar.hasTask = Boolean(active)
+  topbar.project = active ? projectOf.get(String(active.id)) : null
+  paintTopbar()
 }
 
 export function renderTranscript(messages, hasTask) {
@@ -41,23 +208,24 @@ export function renderTranscript(messages, hasTask) {
     ...rows.map((row) => {
       if (row.kind === 'steps') {
         return el(
-          'div',
-          { class: 'steps' },
-          el('div', {}, row.label),
-          el('ol', {}, row.items.map((item) => el('li', {}, item.preview))),
+          'details',
+          { class: 'steps', open: true },
+          el('summary', { class: 'steps-summary' }, row.label, icon('chevron', 'icon chevron')),
+          el('div', { class: 'steps-body' }, row.items.map((item) => activityLine(item.text))),
         )
       }
       return el(
         'div',
         { class: row.role === 'user' ? 'message user' : 'message' },
         el('div', { class: 'message-label' }, row.label),
-        el('p', { class: 'message-text' }, row.text),
+        el('div', { class: 'message-text' }, richNodes(row.text, 'prose')),
       )
     }),
   )
   if (rows.length === 0) box.append(el('p', { class: 'muted' }, 'No messages yet.'))
 }
 
+// Goal card and checklist progress. The section heading lives in the page shell, so the state sits at the top.
 export function renderGoal(goal) {
   const card = goalCard(goal ?? null)
   const box = $('goal-panel')
@@ -65,15 +233,35 @@ export function renderGoal(goal) {
     box.replaceChildren(el('p', { class: 'muted' }, 'No goal for this task.'))
     return
   }
+  const meta = `${card.progress.done}/${card.progress.total} · ${card.budget.used} ${card.budget.unit}`
   box.replaceChildren(
-    el('p', { class: 'message-text' }, card.text),
-    el('span', { class: `badge ${card.tone}` }, card.stateLabel),
+    el('div', { class: 'goal-head' }, el('span', { class: `goal-state tone-${card.tone}` }, card.stateLabel)),
+    el(
+      'div',
+      { class: 'goal-card' },
+      icon('target', 'icon goal-icon'),
+      el(
+        'div',
+        { class: 'goal-body' },
+        el('p', { class: 'goal-title' }, card.text),
+        el('p', { class: 'goal-meta muted small' }, meta),
+      ),
+    ),
+    el('hr', { class: 'hairline' }),
+    el('p', { class: 'sub-heading' }, 'Progress'),
     el('progress', { value: card.progress.done, max: Math.max(card.progress.total, 1), 'aria-label': 'Checklist progress' }),
     el('p', { class: 'muted small' }, `${card.progress.done} of ${card.progress.total} checklist items`),
     el(
       'ul',
       { class: 'checklist' },
-      card.checklist.map((i) => el('li', { class: i.done ? 'done' : '' }, i.label)),
+      card.checklist.map((i) =>
+        el(
+          'li',
+          { class: i.done ? 'done' : 'todo' },
+          el('span', { class: 'check-mark', 'aria-hidden': 'true' }, i.done ? icon('check', 'icon check-icon') : null),
+          el('span', { class: 'check-label' }, i.label),
+        ),
+      ),
     ),
     el('p', { class: 'muted small' }, `Budget: ${card.budget.used} of ${card.budget.ceiling} ${card.budget.unit}`),
     card.lastVerify ? el('p', { class: 'small' }, `${card.lastVerify.label}: ${card.lastVerify.detail}`) : null,
@@ -83,16 +271,42 @@ export function renderGoal(goal) {
 // Git data has no endpoint yet, so callers pass null and the panel shows a placeholder.
 export function renderGit(git) {
   const box = $('git-panel')
+  topbar.branch = git ? gitPanel(git).branch : null
+  paintTopbar()
   if (!git) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'Git status is not available yet.'))
     return
   }
   const p = gitPanel(git)
+  const latest = p.commits[0]?.subject ?? '...'
   box.replaceChildren(
-    el('p', {}, `Branch: ${p.branch}`),
-    el('p', { class: 'small' }, p.title),
-    el('ul', { class: 'git-list' }, p.changes.map((c) => el('li', {}, el('span', { class: 'label' }, `${c.label} `), c.path))),
-    el('ul', { class: 'git-list' }, p.commits.map((c) => el('li', {}, `${c.hash} ${c.subject}`))),
+    el(
+      'div',
+      { class: 'git-row' },
+      icon('pencil', 'icon git-icon'),
+      el('span', { class: 'git-label' }, 'Changes'),
+      el('span', { class: 'git-trail muted' }, p.clean ? 'Clean' : `${p.changes.length} ${p.changes.length === 1 ? 'file' : 'files'}`),
+    ),
+    el(
+      'div',
+      { class: 'git-row' },
+      icon('branch', 'icon git-icon'),
+      el('span', { class: 'git-label' }, p.branch),
+      icon('chevron', 'icon git-chevron'),
+    ),
+    el(
+      'div',
+      { class: 'git-row' },
+      icon('commit', 'icon git-icon'),
+      el('span', { class: 'git-label' }, 'Commit'),
+      el('span', { class: 'git-trail muted' }, latest),
+    ),
+    el('hr', { class: 'hairline' }),
+    el(
+      'ul',
+      { class: 'git-list' },
+      p.changes.map((c) => el('li', { class: 'git-change' }, fileChip(c.path), el('span', { class: 'muted small' }, c.label))),
+    ),
   )
 }
 
@@ -117,17 +331,38 @@ export function renderApprovals(pending) {
   )
 }
 
+// Files-changed card. The Undo button stays the page's #undo-button (app.js wires it), so it is moved
+// into the card rather than replaced; it is always re-attached so the id keeps resolving.
 export function renderChanges(summary) {
   const card = changeSummaryCard(summary)
-  $('undo-button').hidden = !card || card.empty
+  const undo = $('undo-button')
+  undo.hidden = !card || card.empty
+  if (!undo.querySelector('svg')) undo.prepend(icon('undo', 'icon undo-icon'))
   const box = $('change-summary')
   if (!card) {
-    box.replaceChildren(el('p', { class: 'muted small' }, 'No changes recorded.'))
+    box.replaceChildren(el('p', { class: 'muted small' }, 'No changes recorded.'), undo)
     return
   }
   box.replaceChildren(
-    el('p', {}, `${card.title} (${card.stat})`),
-    el('ul', { class: 'file-list' }, card.files.map((f) => el('li', {}, `${f.path} ${f.stat}`))),
+    el(
+      'div',
+      { class: 'changes-card' },
+      el(
+        'div',
+        { class: 'changes-head' },
+        el('span', { class: 'changes-title' }, card.title),
+        el('span', { class: 'stat-add' }, `+${card.added}`),
+        el('span', { class: 'stat-del' }, `-${card.removed}`),
+        undo,
+      ),
+      el(
+        'ul',
+        { class: 'file-list changes-list' },
+        card.files.map((f) =>
+          el('li', { class: 'change-row' }, fileChip(f.path), el('span', { class: 'stat-add' }, `+${f.added}`), el('span', { class: 'stat-del' }, `-${f.removed}`)),
+        ),
+      ),
+    ),
   )
 }
 

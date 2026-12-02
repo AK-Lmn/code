@@ -13,7 +13,18 @@ import {
 } from './panels.js'
 
 const REFRESH_MS = 3000
-const fetchImpl = (...args) => fetch(...args)
+// Exchange the one-time launch token (URL fragment) for the HttpOnly session cookie, then drop it from the URL.
+const launchToken = location.hash.slice(1)
+if (launchToken !== '') {
+  history.replaceState(null, '', location.pathname)
+  await fetch('/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: launchToken }),
+    credentials: 'same-origin',
+  }).catch(() => null)
+}
+const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
 const state = { tasks: [], activeId: null, git: null, busy: false }
 
