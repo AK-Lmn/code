@@ -10,7 +10,7 @@ export interface LaunchArgs {
 
 export type ParseResult = { ok: true; args: LaunchArgs } | { ok: false; error: string }
 
-export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-open] [--base-url <url>] [--model <id>] [--help]
+export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-open] [--base-url <url>] [--model <id>] [--key-file <path>] [--help]
 
   dir               project folder the agent may read and write (default: current directory)
   --port <n>        bind 127.0.0.1 on port n; 0 (default) picks a free port per launch
@@ -18,6 +18,7 @@ export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-
   --no-open         print the launch link only; do not open a browser
   --base-url <url>  inference endpoint, https (or http on localhost); env FLISK_INFERENCE_URL
   --model <id>      model id to request from the inference endpoint
+  --key-file <path> inference key file, mode 0600; ~ is expanded; env FLISK_KEY_FILE
   --help            print this message
 
 The launch link is one-time. It is printed to this terminal only.`
@@ -68,14 +69,16 @@ export interface LaunchOptions {
   baseUrl: string | null
   /** Model id, or null for the server default. */
   model: string | null
+  /** Key file path as typed (--key-file, else FLISK_KEY_FILE), or null for the default. */
+  keyFile: string | null
 }
 
 export type LaunchParseResult = { ok: true; args: LaunchOptions } | { ok: false; error: string }
 
 export interface LaunchEnv {
   defaultOpen: boolean
-  /** Only FLISK_INFERENCE_URL is read. */
-  env?: { FLISK_INFERENCE_URL?: string | undefined }
+  /** Only FLISK_INFERENCE_URL and FLISK_KEY_FILE are read. */
+  env?: { FLISK_INFERENCE_URL?: string | undefined; FLISK_KEY_FILE?: string | undefined }
 }
 
 const MODEL_RE = /^[A-Za-z0-9._:/-]{1,100}$/
@@ -107,14 +110,14 @@ export function checkBaseUrl(raw: string): { ok: true; value: string } | { ok: f
  * project directory. Doctor keeps the stricter parseArgs above. Pure: the platform default and the env come in.
  */
 export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): LaunchParseResult {
-  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null }
+  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null, keyFile: null }
   let baseUrlFlag: string | null = null
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     const eq = arg.startsWith('--') ? arg.indexOf('=') : -1
     const name = eq === -1 ? arg : arg.slice(0, eq)
     const inline = eq === -1 ? undefined : arg.slice(eq + 1)
-    const isValueFlag = name === '--port' || name === '--base-url' || name === '--model'
+    const isValueFlag = name === '--port' || name === '--base-url' || name === '--model' || name === '--key-file'
     if (!isValueFlag && !arg.startsWith('-')) {
       if (arg === '') return { ok: false, error: 'project directory is empty' }
       if (out.dir !== null) return { ok: false, error: `unexpected argument: ${arg}` }
@@ -142,11 +145,14 @@ export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): Lau
       out.port = r.args.port
     } else if (name === '--base-url') {
       baseUrlFlag = value
+    } else if (name === '--key-file') {
+      out.keyFile = value
     } else {
       if (!MODEL_RE.test(value)) return { ok: false, error: `invalid model: ${value}` }
       out.model = value
     }
   }
+  if (out.keyFile === null && launch.env?.FLISK_KEY_FILE) out.keyFile = launch.env.FLISK_KEY_FILE
   const raw = baseUrlFlag ?? launch.env?.FLISK_INFERENCE_URL ?? null
   if (raw !== null) {
     const r = checkBaseUrl(raw)
@@ -154,4 +160,9 @@ export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): Lau
     out.baseUrl = r.value
   }
   return { ok: true, args: out }
+}
+
+/** Expands a leading ~ to the home directory. Pure: home comes in. */
+export function expandHome(p: string, home: string): string {
+  return p === '~' ? home : p.startsWith('~/') ? `${home}${p.slice(1)}` : p
 }

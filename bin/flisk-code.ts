@@ -5,7 +5,8 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { start } from '../app/server/index'
-import { USAGE, parseLaunchArgs } from './args'
+import { homedir } from 'node:os'
+import { USAGE, expandHome, parseLaunchArgs } from './args'
 import { EXIT, SUBCOMMAND_USAGE, dispatch, readVersion } from './subcommands'
 import { exitCodeFor, formatReport, parseDoctorArgs, realDoctorDeps, runDoctor } from './doctor'
 import { bootRestore, bootSummary, defaultAppDataDir } from '../packages/core/src/session-boot'
@@ -26,7 +27,7 @@ function openBrowser(url: string): void {
 function launch(argv: string[]): void {
   const parsed = parseLaunchArgs(argv, {
     defaultOpen: process.platform === 'darwin' || process.platform === 'linux',
-    env: { FLISK_INFERENCE_URL: process.env.FLISK_INFERENCE_URL },
+    env: { FLISK_INFERENCE_URL: process.env.FLISK_INFERENCE_URL, FLISK_KEY_FILE: process.env.FLISK_KEY_FILE },
   })
   if (!parsed.ok) {
     console.error(parsed.error)
@@ -52,6 +53,7 @@ function launch(argv: string[]): void {
     projectRoot,
     baseUrl: opts.baseUrl ?? undefined,
     model: opts.model ?? undefined,
+    keyPath: opts.keyFile === null ? undefined : resolve(expandHome(opts.keyFile, homedir())),
   })
   const url = s.url
   const link = `${url}/index.html#${s.session.launchToken ?? ''}`

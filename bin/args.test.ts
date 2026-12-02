@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { checkBaseUrl, parseArgs, parseLaunchArgs, USAGE } from './args'
+import { checkBaseUrl, expandHome, parseArgs, parseLaunchArgs, USAGE } from './args'
 import { dispatch } from './subcommands'
 
 const ok = (argv: string[]) => {
@@ -86,7 +86,7 @@ const launchFail = (argv: string[], env: Record<string, string | undefined> = {}
 
 describe('parseLaunchArgs defaults', () => {
   test('no args: current directory, platform default for open, no overrides', () => {
-    expect(launchOk([])).toEqual({ port: 0, open: true, help: false, dir: null, baseUrl: null, model: null })
+    expect(launchOk([])).toEqual({ port: 0, open: true, help: false, dir: null, baseUrl: null, model: null, keyFile: null })
     expect(launchOk([], false).open).toBe(false)
   })
   test('--no-open disables the default, --open re-enables it, last one wins', () => {
@@ -196,5 +196,18 @@ describe('path-first launch argv', () => {
     expect(d.kind).toBe('start')
     const r = parseLaunchArgs(d.kind === 'start' ? d.argv : [], { defaultOpen: true })
     expect(r.ok && r.args.dir).toBe('./proj')
+  })
+})
+
+describe('--key-file and FLISK_KEY_FILE', () => {
+  test('flag wins over env; env alone works; a value is required', () => {
+    expect(launchOk(['--key-file', '~/k'], true, { FLISK_KEY_FILE: '/e' }).keyFile).toBe('~/k')
+    expect(launchOk([], true, { FLISK_KEY_FILE: '/e' }).keyFile).toBe('/e')
+    expect(launchFail(['--key-file'])).toBe('--key-file needs a value')
+    expect(USAGE).toContain('--key-file')
+  })
+  test('expandHome expands a leading ~ only', () => {
+    expect(expandHome('~/.flisk-code/k', '/h')).toBe('/h/.flisk-code/k')
+    expect(expandHome('/a/~/k', '/h')).toBe('/a/~/k')
   })
 })
