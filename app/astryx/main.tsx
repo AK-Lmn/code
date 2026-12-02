@@ -7,7 +7,7 @@ import { DEMO, exchangeLaunchToken } from './agent'
 
 await exchangeLaunchToken()
 createRoot(document.getElementById('root')!).render(
-  <Theme theme={neutralTheme} mode={DEMO ? 'light' : 'system'}>
+  <Theme theme={neutralTheme} mode="dark">
     <App />
   </Theme>,
 )

@@ -1,1 +1,47 @@
+/* ZCode look for the Astryx components: the dark palette and sizes of the reference page (index.html?demo=1),
+   applied as token overrides plus a few layout rules. Unlayered, so it wins over the astryx layers.
+   No inline styles (strict CSP). */
+html { font-size: clamp(10.5px, 0.7vw, 14px); background: #0e0e0e; }
 html, body, #root { height: 100%; margin: 0; }
+body { background: #0e0e0e; }
+
+[data-astryx-theme] {
+  --font-family-body: -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-family-heading: var(--font-family-body);
+  --color-background-body: #161616;
+  --color-background-card: #1e1e1e;
+  --color-background-surface: #232323;
+  --color-background-muted: #232323;
+  --color-background-popover: #2b2b2b;
+  --color-border: rgba(255, 255, 255, 0.1);
+  --color-border-emphasized: #333333;
+  --color-overlay-hover: rgba(255, 255, 255, 0.05);
+  --color-overlay-pressed: rgba(255, 255, 255, 0.1);
+  --color-text-primary: #e6e6e6;
+  --color-text-secondary: #8a8a8a;
+  --color-text-accent: #e6e6e6;
+  --color-accent: #3b9cff;
+  --radius-container: 0.75rem;
+  --radius-element: 0.5rem;
+  --radius-chat: 1.1rem;
+}
+
+/* Window frame and sidebar */
+.astryx-app-shell { background: #161616; }
+nav[aria-label="Side navigation"], [data-astryx-sidenav] { background: #181818; }
+
+/* Floating right panel */
+.fl-preview {
+  flex-shrink: 0;
+  height: calc(100% - 1.2rem);
+  margin: 0.6rem 0.6rem 0.6rem 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.9rem;
+  background: #1e1e1e;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.fl-main { background: #161616; }
+.fl-user-bubble { align-self: flex-end; }
+.fl-file-link { font-weight: 600; text-decoration: underline; }

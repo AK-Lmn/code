@@ -12,7 +12,8 @@ const TYPES: Record<string, string> = {
 
 // URL path -> file under app/web. '/' is deliberately absent: it stays behind the bearer token (ADR-121, hostile test 5).
 export const FILES: ReadonlyMap<string, string> = new Map([
-  ['/index.html', 'index.html'],
+  ['/index.html', 'astryx.html'],
+  ['/classic.html', 'index.html'],
   ['/astryx.html', 'astryx.html'],
   ['/astryx.js', 'astryx.js'],
   ['/astryx.css', 'astryx.css'],

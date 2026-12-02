@@ -3,6 +3,7 @@
 // ChatLayout/ChatMessage/ChatComposer (ai-chat and ai-chat-landing templates) and a resizable preview panel.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppShell } from '@astryxdesign/core/AppShell'
+import { Avatar } from '@astryxdesign/core/Avatar'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
@@ -41,6 +42,8 @@ import {
   FolderPlusIcon,
   PaperClipIcon,
   PlusCircleIcon,
+  PlusIcon,
+  MicrophoneIcon,
   ShareIcon,
   SparklesIcon,
   UserCircleIcon,
@@ -111,7 +114,7 @@ function Rail({ agent, onNewTask }) {
   return (
     <SideNav
       collapsible
-      resizable={{ defaultWidth: 300, minWidth: 220, maxWidth: 420, autoSaveId: 'flisk-rail' }}
+      resizable={{ defaultWidth: 210, minWidth: 170, maxWidth: 380, autoSaveId: 'flisk-rail-2' }}
       header={<SideNavHeading heading="AI Assistant" icon={<NavIcon icon={<Icon icon={SparklesIcon} size="sm" />} />} headingHref="#" />}
       footer={
         <SideNavSection title="Account" isHeaderHidden>
@@ -187,7 +190,7 @@ function Thread({ agent }) {
           )
         }
         return (
-          <ChatMessage key={row.key} sender="assistant" avatar={<Icon icon={SparklesIcon} size="md" color="accent" />}>
+          <ChatMessage key={row.key} sender="assistant" avatar={<Avatar name="Assistant" size="sm" />}>
             <ChatMessageBubble variant="ghost">
               <Markdown density="compact">{row.text}</Markdown>
             </ChatMessageBubble>
@@ -202,13 +205,13 @@ function Thread({ agent }) {
                 <StackItem size="fill">
                   <Text type="label" weight="semibold">{agent.changes.title}</Text>
                 </StackItem>
-                <Text type="supporting" color="secondary">{agent.changes.stat}</Text>
+                <Text type="supporting" color="success">{agent.changes.stat.split(' ')[0]}</Text><Text type="supporting" color="error">{agent.changes.stat.split(' ')[1]}</Text>
                 <Button label="Undo" variant="ghost" size="sm" icon={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={() => agent.onUndo()} />
               </HStack>
               {agent.changes.files.map((f) => (
                 <HStack key={f.path} gap={2}>
                   <StackItem size="fill"><Text type="supporting">{f.path}</Text></StackItem>
-                  <Text type="supporting" color="secondary">{f.stat}</Text>
+                  <Text type="supporting" color="success">+{f.added}</Text><Text type="supporting" color="error">-{f.removed}</Text>
                 </HStack>
               ))}
             </VStack>
@@ -239,10 +242,12 @@ function Composer({ agent, value, setValue }) {
       status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
       headerActions={
         <>
+          <Button label="Add attachment" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PlusIcon} size="sm" />} onClick={() => soon('Attachments')} />
           <Button label="Mention" variant="ghost" size="sm" isIconOnly icon={<Icon icon={AtSymbolIcon} size="sm" />} onClick={() => soon('Mentions')} />
           <Button label="Attach file" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PaperClipIcon} size="sm" />} onClick={() => soon('Attachments')} />
         </>
       }
+      sendActions={<Button label="Voice input" variant="ghost" size="sm" isIconOnly icon={<Icon icon={MicrophoneIcon} size="sm" />} onClick={() => soon('Voice input')} />}
       footerActions={
         <>
           <DropdownMenu
@@ -392,7 +397,7 @@ export function App() {
   const [value, setValue] = useState('')
   const [newOpen, setNewOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(true)
-  const resize = useResizable({ defaultSize: 420, minSize: 320, maxSize: 760, autoSaveId: 'flisk-preview' })
+  const resize = useResizable({ defaultSize: 250, minSize: 220, maxSize: 700, autoSaveId: 'flisk-preview-2' })
   const confirm = useImperativeAlertDialog()
   agent.onUndo = () =>
     confirm.show({
@@ -418,7 +423,7 @@ export function App() {
   return (
     <AppShell contentPadding={0} sideNav={<Rail agent={agent} onNewTask={() => setNewOpen(true)} />}>
       <HStack height="100%" style={{ minHeight: 0 }}>
-        <VStack style={{ flex: 1, minWidth: 0, height: '100%' }}>
+        <VStack className="fl-main" style={{ flex: 1, minWidth: 0, height: '100%' }}>
           <Toolbar
             label="Task"
             dividers={['bottom']}
@@ -431,6 +436,7 @@ export function App() {
             }
             endContent={
               <HStack gap={2} vAlign="center">
+                {(agent.demo ? 'gomoku-ai' : agent.status.project) && <Badge label={agent.demo ? 'gomoku-ai' : agent.status.project} />}
                 {agent.branch && <Badge label={agent.branch} />}
                 {!previewOpen && <Button label="Show preview" variant="ghost" size="sm" onClick={() => setPreviewOpen(true)} />}
               </HStack>
@@ -443,9 +449,11 @@ export function App() {
         {previewOpen && (
           <>
             <ResizeHandle direction="horizontal" resizable={resize.props} isReversed pillPlacement="start" hasDivider label="Resize preview" />
-            <Card variant="transparent" height="100%" style={{ width: resize.size, flexShrink: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-              <Preview agent={agent} onClose={() => setPreviewOpen(false)} />
-            </Card>
+            <div className="fl-preview" style={{ width: resize.size }}>
+              <Card variant="transparent" height="100%" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                <Preview agent={agent} onClose={() => setPreviewOpen(false)} />
+              </Card>
+            </div>
           </>
         )}
       </HStack>
