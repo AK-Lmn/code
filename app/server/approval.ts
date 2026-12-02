@@ -1,0 +1,139 @@
+// Approval route on the second loopback origin (ADR-105, plan sections 6 and 7).
+// This module is the only minter of approvals. The loop and tool modules must not import it.
+// The approval server ignores cookies: its only credential is the per-launch secret in X-Approval-Nonce.
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+
+export const APPROVAL_TTL_MS = 10 * 60 * 1000
+export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
+
+export interface ApprovalOpts { port: number; secret: string; now?: () => number }
+interface Entry { payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'> }
+
+const HEADERS = {
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+}
+const json = (v: unknown, status = 200, extra: Record<string, string> = {}) =>
+  Response.json(v, { status, headers: { ...HEADERS, ...extra } as HeadersInit })
+
+function eq(a: string, b: string): boolean {
+  const x = Buffer.from(a), y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+/** Canonical JSON: object keys sorted at every depth, so equal payloads always hash equally. */
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`
+  if (v !== null && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(',')}}`
+  }
+  return JSON.stringify(v) ?? 'null'
+}
+
+export const payloadHash = (payload: unknown) =>
+  createHash('sha256').update(canonicalJson(payload)).digest('hex')
+
+/** Exact Host check. Applies to every route, including unknown paths. */
+export function checkHost(req: Request, port: number): Response | null {
+  return req.headers.get('host') === `127.0.0.1:${port}` ? null : new Response('bad host', { status: 403 })
+}
+
+/** Exact Origin check plus Fetch-Metadata. Applies to every mutating request. */
+export function checkOrigin(req: Request, port: number): Response | null {
+  if (req.headers.get('origin') !== `http://127.0.0.1:${port}`) return new Response('bad origin', { status: 403 })
+  const site = req.headers.get('sec-fetch-site')
+  if (site !== null && site !== 'same-origin' && site !== 'none') return new Response('bad fetch site', { status: 403 })
+  return null
+}
+
+/** One-time URL token -> HttpOnly SameSite=Strict session cookie. The token is invalid after one successful exchange. */
+export function cookieExchange(port: number, cookieName = 'fc_session') {
+  let launchToken: string | null = randomBytes(32).toString('hex')
+  let session: string | null = null
+  return {
+    /** Put this in the launch URL fragment only. Never in a query string, log or response body. */
+    get launchToken() { return launchToken },
+    /** POST /session with JSON {token}. Host and Origin are checked first. */
+    async exchange(req: Request): Promise<Response> {
+      const denied = checkHost(req, port) ?? checkOrigin(req, port)
+      if (denied) return denied
+      const body = (await req.json().catch(() => ({}))) as { token?: unknown }
+      if (launchToken === null || typeof body.token !== 'string' || !eq(body.token, launchToken)) {
+        return new Response('no token', { status: 403 })
+      }
+      launchToken = null
+      session = randomBytes(32).toString('hex')
+      return json({ ok: true }, 200, { 'set-cookie': `${cookieName}=${session}; HttpOnly; SameSite=Strict; Path=/` })
+    },
+    /** True when the request carries the session cookie issued by a successful exchange. */
+    verify(req: Request): boolean {
+      if (session === null) return false
+      const cookies = req.headers.get('cookie') ?? ''
+      const found = cookies.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${cookieName}=`))
+      return found !== undefined && eq(found.slice(cookieName.length + 1), session)
+    },
+  }
+}
+
+/** Starts the approval server on 127.0.0.1:port. Returns the minter and status reader. */
+export function startApprovalServer(opts: ApprovalOpts) {
+  const now = opts.now ?? Date.now
+  const records = new Map<string, Entry>()
+
+  // The only place approval ids are minted: 128 bits, bound to the canonical payload hash.
+  function mint(payload: unknown): { approvalId: string; payloadSha256: string } {
+    const approvalId = randomBytes(16).toString('hex')
+    const payloadSha256 = payloadHash(payload)
+    records.set(approvalId, { payloadSha256, expiresAt: now() + APPROVAL_TTL_MS, state: 'pending' })
+    return { approvalId, payloadSha256 }
+  }
+
+  function status(id: string): Status {
+    const r = records.get(id)
+    if (!r) return 'unknown'
+    if (r.state === 'pending' && now() >= r.expiresAt) r.state = 'expired'
+    return r.state
+  }
+
+  async function decide(req: Request, want: 'approved' | 'denied'): Promise<Response> {
+    const denied = checkOrigin(req, opts.port)
+    if (denied) return denied
+    if (!(req.headers.get('content-type') ?? '').startsWith('application/json')) {
+      return json({ error: 'json required' }, 415)
+    }
+    const header = req.headers.get('x-approval-nonce') ?? ''
+    if (!eq(header, opts.secret)) return json({ error: 'bad nonce' }, 403)
+    let body: { approvalId?: unknown; payloadSha256?: unknown; nonce?: unknown }
+    try { body = await req.json() } catch { return json({ error: 'bad json' }, 400) }
+    if (typeof body.nonce !== 'string' || !eq(body.nonce, opts.secret)) return json({ error: 'bad nonce' }, 403)
+    if (typeof body.approvalId !== 'string' || typeof body.payloadSha256 !== 'string') {
+      return json({ error: 'approvalId and payloadSha256 required' }, 400)
+    }
+    const st = status(body.approvalId)
+    if (st === 'unknown') return json({ error: 'not found' }, 404)
+    if (st === 'expired') return json({ error: 'expired' }, 410)
+    const r = records.get(body.approvalId)!
+    if (r.state !== 'pending') return json({ error: 'already decided' }, 409)
+    if (!eq(body.payloadSha256, r.payloadSha256)) return json({ error: 'stale payload' }, 409)
+    r.state = want
+    return json({ ok: true, decision: want })
+  }
+
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: opts.port,
+    async fetch(req) {
+      const denied = checkHost(req, opts.port)
+      if (denied) return denied
+      const { pathname } = new URL(req.url)
+      if (pathname === '/approve' || pathname === '/deny') {
+        if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
+        return decide(req, pathname === '/approve' ? 'approved' : 'denied')
+      }
+      return json({ error: 'not found' }, 404)
+    },
+  })
+  return { server, url: `http://127.0.0.1:${server.port}`, mint, status }
+}

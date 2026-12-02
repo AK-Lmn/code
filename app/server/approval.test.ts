@@ -1,0 +1,219 @@
+import { describe, expect, test } from 'bun:test'
+import { APPROVAL_TTL_MS, canonicalJson, checkHost, checkOrigin, cookieExchange, payloadHash, startApprovalServer } from './approval'
+
+const SECRET = 'a'.repeat(64)
+
+function freePort(): number {
+  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') })
+  const port = probe.port as number
+  probe.stop(true)
+  return port
+}
+
+function boot(now = Date.now) {
+  const port = freePort()
+  const s = startApprovalServer({ port, secret: SECRET, now })
+  const origin = `http://127.0.0.1:${port}`
+  const payload = { tool: 'run_command', argv: ['bun', 'test'], cwd: '/repo' }
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${origin}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin, 'x-approval-nonce': SECRET, ...headers },
+      body: JSON.stringify(body),
+    })
+  return { s, origin, port, payload, post, stop: () => s.server.stop(true) }
+}
+
+describe('minting', () => {
+  test('approval ids are 128-bit hex and unique', () => {
+    const { s, payload, stop } = boot()
+    const ids = new Set<string>()
+    for (let i = 0; i < 200; i++) {
+      const { approvalId } = s.mint(payload)
+      expect(approvalId).toMatch(/^[0-9a-f]{32}$/)
+      ids.add(approvalId)
+    }
+    expect(ids.size).toBe(200)
+    stop()
+  })
+
+  test('canonical hash ignores key order and changes with content', () => {
+    expect(payloadHash({ a: 1, b: { c: [1, 2], d: 'x' } })).toBe(payloadHash({ b: { d: 'x', c: [1, 2] }, a: 1 }))
+    expect(payloadHash({ a: 1 })).not.toBe(payloadHash({ a: 2 }))
+    expect(canonicalJson({ z: undefined, y: null })).toBe('{"y":null,"z":null}')
+  })
+})
+
+describe('approve and deny', () => {
+  test('correct request approves once and the status is read back', async () => {
+    const { s, payload, post, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    const res = await post('/approve', { approvalId, payloadSha256, nonce: SECRET })
+    expect(res.status).toBe(200)
+    expect(s.status(approvalId)).toBe('approved')
+    stop()
+  })
+
+  test('deny path records denied', async () => {
+    const { s, payload, post, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    expect((await post('/deny', { approvalId, payloadSha256, nonce: SECRET })).status).toBe(200)
+    expect(s.status(approvalId)).toBe('denied')
+    stop()
+  })
+
+  test('replay of a decided id is rejected', async () => {
+    const { s, payload, post, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    await post('/approve', { approvalId, payloadSha256, nonce: SECRET })
+    const again = await post('/deny', { approvalId, payloadSha256, nonce: SECRET })
+    expect(again.status).toBe(409)
+    expect(s.status(approvalId)).toBe('approved')
+    stop()
+  })
+
+  test('stale payloadSha256 is rejected and the approval stays pending', async () => {
+    const { s, payload, post, stop } = boot()
+    const { approvalId } = s.mint(payload)
+    const res = await post('/approve', { approvalId, payloadSha256: payloadHash({ other: 1 }), nonce: SECRET })
+    expect(res.status).toBe(409)
+    expect(s.status(approvalId)).toBe('pending')
+    stop()
+  })
+
+  test('unknown id gets 404 and expired id gets 410', async () => {
+    let clock = 1_000
+    const { s, payload, post, stop } = boot(() => clock)
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    expect((await post('/approve', { approvalId: 'f'.repeat(32), payloadSha256, nonce: SECRET })).status).toBe(404)
+    clock += APPROVAL_TTL_MS
+    expect((await post('/approve', { approvalId, payloadSha256, nonce: SECRET })).status).toBe(410)
+    expect(s.status(approvalId)).toBe('expired')
+    stop()
+  })
+
+  test('wrong nonce header or body nonce is rejected', async () => {
+    const { s, payload, post, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    const bad = 'b'.repeat(64)
+    expect((await post('/approve', { approvalId, payloadSha256, nonce: SECRET }, { 'x-approval-nonce': bad })).status).toBe(403)
+    expect((await post('/approve', { approvalId, payloadSha256, nonce: bad })).status).toBe(403)
+    expect(s.status(approvalId)).toBe('pending')
+    stop()
+  })
+
+  test('form and text/plain posts are rejected with 415', async () => {
+    const { s, payload, origin, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    const form = await fetch(`${origin}/approve`, {
+      method: 'POST', headers: { origin, 'x-approval-nonce': SECRET, 'content-type': 'application/x-www-form-urlencoded' },
+      body: `approvalId=${approvalId}`,
+    })
+    const text = await fetch(`${origin}/approve`, {
+      method: 'POST', headers: { origin, 'x-approval-nonce': SECRET, 'content-type': 'text/plain' },
+      body: JSON.stringify({ approvalId, payloadSha256, nonce: SECRET }),
+    })
+    expect(form.status).toBe(415)
+    expect(text.status).toBe(415)
+    expect(s.status(approvalId)).toBe('pending')
+    stop()
+  })
+})
+
+describe('cross-origin POST rejection (ADR-105 test a)', () => {
+  test('a page on another localhost port cannot approve', async () => {
+    const { s, payload, post, port, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    for (const origin of ['http://evil.test', 'http://localhost:' + port, 'http://127.0.0.1:1', 'null', 'https://127.0.0.1:' + port]) {
+      const res = await post('/approve', { approvalId, payloadSha256, nonce: SECRET }, { origin })
+      expect(res.status).toBe(403)
+      expect(res.headers.get('access-control-allow-origin')).toBeNull()
+    }
+    expect(s.status(approvalId)).toBe('pending')
+    stop()
+  })
+
+  test('a POST with no Origin header is rejected', async () => {
+    const { s, payload, port, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    const res = await fetch(`http://127.0.0.1:${port}/approve`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-approval-nonce': SECRET },
+      body: JSON.stringify({ approvalId, payloadSha256, nonce: SECRET }),
+    })
+    expect(res.status).toBe(403)
+    expect(s.status(approvalId)).toBe('pending')
+    stop()
+  })
+
+  test('a cross-site Sec-Fetch-Site is rejected', async () => {
+    const { s, payload, post, stop } = boot()
+    const { approvalId, payloadSha256 } = s.mint(payload)
+    const res = await post('/approve', { approvalId, payloadSha256, nonce: SECRET }, { 'sec-fetch-site': 'cross-site' })
+    expect(res.status).toBe(403)
+    stop()
+  })
+
+  test('a preflight gets no CORS grant', async () => {
+    const { origin, port, stop } = boot()
+    const res = await fetch(`${origin}/approve`, {
+      method: 'OPTIONS',
+      headers: { origin: 'http://evil.test', 'access-control-request-method': 'POST', 'access-control-request-headers': 'x-approval-nonce,content-type' },
+    })
+    expect(res.headers.get('access-control-allow-origin')).toBeNull()
+    expect(res.status).toBe(405)
+    void port
+    stop()
+  })
+
+  test('bad Host gets 403 on every route', async () => {
+    const { origin, stop } = boot()
+    const req = new Request(`${origin}/approve`, { method: 'POST', headers: { host: 'evil.test' } })
+    expect(checkHost(req, Number(new URL(origin).port))?.status).toBe(403)
+    stop()
+  })
+})
+
+describe('exact Host and Origin helpers', () => {
+  test('checkOrigin requires the exact origin string', () => {
+    const port = 7777
+    const ok = new Request('http://127.0.0.1:7777/x', { headers: { origin: 'http://127.0.0.1:7777' } })
+    const bad = new Request('http://127.0.0.1:7777/x', { headers: { origin: 'http://127.0.0.1:7777.evil.test' } })
+    expect(checkOrigin(ok, port)).toBeNull()
+    expect(checkOrigin(bad, port)?.status).toBe(403)
+  })
+})
+
+describe('cookie exchange (ADR-121 D3)', () => {
+  test('one-time token becomes an HttpOnly SameSite=Strict cookie, then the token is dead', async () => {
+    const port = freePort()
+    const ex = cookieExchange(port)
+    const origin = `http://127.0.0.1:${port}`
+    const req = (token: string, o = origin) =>
+      new Request(`${origin}/session`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: o, host: `127.0.0.1:${port}` },
+        body: JSON.stringify({ token }),
+      })
+    const token = ex.launchToken
+    const first = await ex.exchange(req(token))
+    expect(first.status).toBe(200)
+    const cookie = first.headers.get('set-cookie') ?? ''
+    expect(cookie).toMatch(/^fc_session=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/)
+    expect(cookie).not.toContain(token)
+    expect((await ex.exchange(req(token))).status).toBe(403)
+    expect((await ex.exchange(req(token, 'http://evil.test'))).status).toBe(403)
+  })
+
+  test('verify accepts the issued cookie and rejects others', async () => {
+    const port = freePort()
+    const ex = cookieExchange(port)
+    const origin = `http://127.0.0.1:${port}`
+    const res = await ex.exchange(new Request(`${origin}/session`, {
+      method: 'POST', headers: { origin, host: `127.0.0.1:${port}` }, body: JSON.stringify({ token: ex.launchToken }),
+    }))
+    const value = (res.headers.get('set-cookie') ?? '').split(';')[0]
+    expect(ex.verify(new Request(origin, { headers: { cookie: value } }))).toBe(true)
+    expect(ex.verify(new Request(origin, { headers: { cookie: 'fc_session=' + '0'.repeat(64) } }))).toBe(false)
+    expect(ex.verify(new Request(origin))).toBe(false)
+  })
+})
