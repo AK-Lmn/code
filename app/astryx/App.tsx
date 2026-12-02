@@ -95,6 +95,8 @@ import {
 } from '@heroicons/react/24/outline'
 import { useAgent, DEMO } from './agent'
 import { createKeyScreen } from '../web/key-screen.js'
+import { call } from '../web/api.js'
+import { Selector } from '@astryxdesign/core/Selector'
 
 const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
 const MODES = [
@@ -173,7 +175,7 @@ function Rail({ agent, onNewTask, onOpenKey, handleRef }) {
       }
       footer={
         <SideNavSection title="Account" isHeaderHidden>
-          <Item density="compact" startContent={<Avatar name={agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</Text>} endContent={<Button label="API key" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Cog6ToothIcon} size="sm" />} onClick={onOpenKey} />} />
+          <Item density="compact" startContent={<Avatar name={agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</Text>} endContent={<Button label="Provider settings" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Cog6ToothIcon} size="sm" />} onClick={onOpenKey} />} />
         </SideNavSection>
       }>
       <SideNavSection title="Menu" isHeaderHidden>
@@ -649,33 +651,79 @@ function NewTaskDialog({ agent, isOpen, onOpenChange }) {
 
 const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
-// API key dialog. The key goes to PUT /api/key through the key-screen controller and is not shown back.
-function KeyDialog({ isOpen, onOpenChange, hasKey }) {
+// Provider settings: base URL, model (picked from the provider's list), and the API key. The key goes through the
+// key-screen controller to PUT /api/key and is never shown back; base URL and model go to PUT /api/settings.
+function ProviderDialog({ isOpen, onOpenChange }) {
   const screen = useMemo(() => createKeyScreen(keyFetch), [])
-  const [value, setValue] = useState('')
+  const [baseUrl, setBaseUrl] = useState('')
+  const [model, setModel] = useState('')
+  const [keyValue, setKeyValue] = useState('')
+  const [hasKey, setHasKey] = useState(false)
+  const [models, setModels] = useState([])
+  const [loadingModels, setLoadingModels] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const loadModels = async () => {
+    setLoadingModels(true)
+    const r = await call(keyFetch, '/api/models').catch(() => null)
+    setLoadingModels(false)
+    setModels(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])
+  }
+
   useEffect(() => {
-    if (!isOpen) { setValue(''); return }
+    if (!isOpen) { setKeyValue(''); setMessage(''); return }
     if (DEMO) return
-    screen.refresh().then((st) => setMessage(st.message))
+    call(keyFetch, '/api/status')
+      .then((r) => {
+        if (!r?.ok) { setMessage('Could not load settings. Try again.'); return }
+        setBaseUrl(r.body.baseUrl ?? '')
+        setModel(r.body.model ?? '')
+        setHasKey(r.body.hasKey === true)
+        setMessage(r.body.hasKey ? '' : 'No key saved yet. Paste your key to continue.')
+        if (r.body.hasKey) loadModels()
+        else setModels([])
+      })
+      .catch(() => setMessage('Could not load settings. Try again.'))
   }, [isOpen])
+
   const save = async () => {
     setBusy(true)
-    const st = await screen.save(value)
-    setBusy(false)
-    setMessage(st.message)
-    if (st.state === 'saved') onOpenChange(false)
+    try {
+      if (keyValue.trim() !== '') {
+        const st = await screen.save(keyValue)
+        if (st.state !== 'saved') { setMessage(st.message); return }
+        setKeyValue('')
+        setHasKey(true)
+      }
+      const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ baseUrl, model }) })
+      if (!r?.ok) { setMessage(r?.body?.error ? 'Check the base URL: https, or http on localhost only.' : 'Could not save the settings. Try again.'); return }
+      onOpenChange(false)
+    } catch {
+      setMessage('Could not save. Try again.')
+    } finally {
+      setBusy(false)
+    }
   }
+
+  const modelOptions = models.length > 0 ? models : model ? [model] : []
   return (
-    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={460}>
-      <DialogHeader title="API key" onOpenChange={onOpenChange} hasDivider />
+    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={480}>
+      <DialogHeader title="Provider settings" onOpenChange={onOpenChange} hasDivider />
       <VStack gap={3} style={{ padding: 16 }}>
-        <Text color="secondary">{message || (hasKey ? 'A key is saved. Paste a new one to replace it.' : 'No key saved yet. Paste your key to continue.')}</Text>
-        <TextInput label="Provider key" type="password" value={value} onChange={setValue} placeholder="Paste key" autoComplete="off" hasAutoFocus onEnter={save} />
+        {message && <Text color="secondary">{message}</Text>}
+        <Card variant="muted" padding={3}>
+          <VStack gap={3}>
+            <TextInput label="Base URL" value={baseUrl} onChange={setBaseUrl} placeholder="https://provider.example" autoComplete="off" />
+            <TextInput label="API key" type="password" value={keyValue} onChange={setKeyValue} placeholder={hasKey ? 'Paste a new key to replace' : 'Paste key'} autoComplete="off" />
+          </VStack>
+        </Card>
+        <Card variant="muted" padding={3}>
+          <Selector label="Model" value={model} onChange={setModel} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={hasKey ? 'Choose a model' : 'Save a key to list models'} />
+        </Card>
         <HStack gap={2} hAlign="end">
           <Button label="Cancel" variant="ghost" onClick={() => onOpenChange(false)} />
-          <Button label="Save key" variant="primary" isDisabled={busy || value.trim() === ''} isLoading={busy} onClick={save} />
+          <Button label="Save" variant="primary" isDisabled={busy || (keyValue.trim() === '' && baseUrl === '' && model === '')} isLoading={busy} onClick={save} />
         </HStack>
       </VStack>
     </Dialog>
@@ -766,7 +814,7 @@ export function App() {
       </HStack>
       {confirm.element}
       <NewTaskDialog agent={agent} isOpen={newOpen} onOpenChange={setNewOpen} />
-      <KeyDialog isOpen={keyOpen} onOpenChange={setKeyOpen} hasKey={agent.status.hasKey !== false} />
+      <ProviderDialog isOpen={keyOpen} onOpenChange={setKeyOpen} />
     </AppShell></Card>
   )
 }
