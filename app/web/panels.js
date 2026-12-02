@@ -144,6 +144,7 @@ function taskRow(t) {
         'span',
         { class: 'task-trail' },
         relativeTime(t.time) !== '' ? el('span', { class: 'task-age muted small' }, relativeTime(t.time)) : null,
+        el('span', { class: 'task-half', 'aria-hidden': 'true' }),
         icon('archive-up', 'icon task-archive'),
       ),
     ),
@@ -263,7 +264,7 @@ export function renderTasks(tasks, activeId, flags = {}) {
         el(
           'li',
           { class: 'project-group' },
-          el('div', { class: 'project-row' }, icon('folder', 'icon project-icon'), el('span', { class: 'project-name' }, name)),
+          el('div', { class: 'project-row' }, icon('folder-open', 'icon project-icon'), el('span', { class: 'project-name' }, name)),
           el('ul', { class: 'project-tasks' }, groupRows.map(taskRow)),
         ),
       ),
@@ -492,7 +493,7 @@ function paintGitView(v) {
   topbar.branch = v.error ? null : v.branchLabel || null
   paintTopbar()
   if (v.error) {
-    box.replaceChildren(el('p', { class: 'small' }, v.title), el('p', { class: 'muted small' }, v.error))
+    box.replaceChildren(el('p', { class: 'small' }, v.title), el('p', { class: 'muted small' }, v.error), ...(v.hint ? [el('p', { class: 'muted small' }, v.hint)] : []))
     return
   }
   box.replaceChildren(...[
