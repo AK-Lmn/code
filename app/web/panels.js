@@ -291,11 +291,16 @@ export function renderTasks(tasks, activeId, flags = {}) {
 
 // One collapsible block per run of tool steps. groupSteps splits the run by category; a sub-label only shows
 // when there is more than one category, so a single-category run keeps the plain list.
+// The "Worked for" header of a turn that opens with prose; see renderTranscript.
+function workedHeader(row) {
+  return el('div', { class: 'steps-summary worked-lead' }, row.label, icon('chevron', 'icon chevron'))
+}
+
 function stepsBlock(row) {
   const groups = groupSteps([row])
   return el(
     'details',
-    { class: 'steps', open: true },
+    { class: row.folded ? 'steps worked-folded' : 'steps', open: true },
     el('summary', { class: 'steps-summary' }, row.label, icon('chevron', 'icon chevron')),
     el(
       'div',
@@ -361,6 +366,21 @@ export function renderTranscript(messages, hasTask) {
     return
   }
   const previous = new Map(transcriptEntries.map((e) => [e.key, e]))
+  // Reference: a turn that opens with prose shows its "Worked for" header above that prose, not under it.
+  // The header is its own entry; the steps block it summarises keeps its body and drops its own summary row.
+  const lead = rows.length > 1 && rows[0].kind === 'message' && rows[0].role === 'assistant' && rows[1].kind === 'steps' ? rows[1] : null
+  if (lead) lead.folded = true
+  const leadKey = lead ? `worked-${lead.key}` : null
+  const leadOld = leadKey ? previous.get(leadKey) : null
+  let leadEntry = null
+  if (lead && !leadOld) leadEntry = { key: leadKey, sig: lead.label, node: workedHeader(lead) }
+  else if (lead && leadOld.sig !== lead.label) {
+    const fresh = workedHeader(lead)
+    leadOld.node.replaceWith(fresh)
+    leadOld.node = fresh
+    leadOld.sig = lead.label
+    leadEntry = leadOld
+  } else if (lead) leadEntry = leadOld
   const next = rows.map((row) => {
     const sig = JSON.stringify(row)
     const old = previous.get(row.key)
@@ -371,6 +391,7 @@ export function renderTranscript(messages, hasTask) {
     }
     return old
   })
+  if (leadEntry) next.unshift(leadEntry)
   const kept = Array.from(box.children)
   const prefixKept = kept.length <= next.length && kept.every((node, i) => node === next[i].node)
   transcriptEntries = next

@@ -321,8 +321,8 @@ body.demo .sidebar::before {
 }
 
 .project-icon {
-  width: 13.5px;
-  height: 13.5px;
+  width: 16px;
+  height: 16px;
   color: #9a9a9a;
 }
 
@@ -410,7 +410,7 @@ body.demo .sidebar::before {
 
 .task-title {
   min-width: 0;
-  max-width: 133px;
+  max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -647,7 +647,11 @@ body:not(.demo) .sidebar {
 }
 
 .topbar-actions .open-in {
-  width: 38.5px;
+  width: 40px;
+  height: 22px;
+  padding: 0 6px;
+  border-color: #393939;
+  border-radius: 11px;
   margin-right: -1.5px;
 }
 
@@ -675,7 +679,7 @@ body:not(.demo) .sidebar {
 .transcript {
   width: 100%;
   max-width: none;
-  padding: 40px 0 16px 12.5px;
+  padding: 43px 0 16px 12.5px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -925,6 +929,17 @@ body:not(.demo) .sidebar {
   font-size: 10px;
 }
 
+/* Pixel pass r2-13: reference git rows use light icons and no dividers between rows (only the hairline above Goal) */
+.side-panels .git-card .git-icon,
+.side-panels .git-card .git-chevron {
+  color: #bdbdbd;
+  opacity: 1;
+}
+
+.side-panels .git-card #git-panel .git-row + .git-row {
+  border-top: 0;
+}
+
 /* Narrow windows: drop the right column, then tighten the sidebar */
 @media (max-width: 860px) {
   .app {
@@ -986,7 +1001,7 @@ body:not(.demo) .sidebar {
 .transcript-panel {
   flex-direction: column;
   align-items: stretch;
-  background: #171717;
+  background: transparent;
 }
 
 #change-summary {
@@ -1112,12 +1127,22 @@ body.demo progress {
 }
 
 .steps {
-  padding-bottom: 6px;
-  border-bottom-color: #1f1f1f;
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
+/* Pixel pass r2: tool runs carry no "N step" summary row, chevron or hairline, matching the reference */
 .steps-summary {
-  color: #979797;
+  display: none;
+}
+
+/* The turn's "Worked for" header sits above its opening prose; the steps block under it hides its own summary */
+.steps-summary.worked-lead {
+  display: flex;
+}
+
+.worked-folded > .steps-summary {
+  display: none;
 }
 
 /* Pixel pass 4 (right card): Goal block sits 2-3px higher, matching the reference hairline and title rows */
@@ -1129,18 +1154,18 @@ body.demo progress {
   margin-top: -2px;
 }
 
-/* Language pill and dropdown (top bar, right) */
+/* Language pill and dropdown (sidebar footer, next to the gear; menu opens upward) */
 .topbar { position: relative; }
-.lang-switch { position: relative; flex: none; margin-left: 8px; }
+.lang-switch { position: relative; flex: none; margin-left: auto; }
 .lang-pill {
-  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px 0 8px;
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px 0 6px;
   border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; background: transparent;
-  color: #d4d4d4; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+  color: #d4d4d4; font: inherit; font-size: 10px; font-weight: 500; cursor: pointer;
 }
 .lang-pill:hover { background: rgba(255, 255, 255, 0.06); }
-.lang-pill .icon { width: 14px; height: 14px; }
+.lang-pill .icon { width: 11px; height: 11px; }
 .lang-menu {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 50; min-width: 150px; margin: 0; padding: 4px;
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 50; min-width: 150px; margin: 0; padding: 4px;
   list-style: none; background: #2a2a2a; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
@@ -1163,8 +1188,9 @@ body.demo progress {
 }
 
 .activity-line .file-chip {
-  color: #e6e6e6;
+  color: #ececec;
   font-size: 10px;
+  font-weight: 400;
 }
 
 .activity-detail .inline-code.command {

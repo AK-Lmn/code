@@ -1,4 +1,4 @@
-// Language pill (globe + code) in the top bar and its dropdown. Only the pill and menu; no translation.
+// Language pill (globe + code) in the sidebar footer, next to the gear, and its dropdown. Only the pill and menu; no translation.
 const LANGS = [
   { code: 'en', short: 'EN', label: 'English' },
   { code: 'zh', short: '中文', label: '中文' },
@@ -29,7 +29,7 @@ function icon(name) {
 }
 
 export function mountLangSwitch(doc = document) {
-  const bar = doc.querySelector('.topbar')
+  const bar = doc.querySelector('.sidebar-footer')
   if (!bar || bar.querySelector('.lang-pill')) return
   let lang = read()
   const wrap = doc.createElement('div')
@@ -46,7 +46,7 @@ export function mountLangSwitch(doc = document) {
   menu.hidden = true
   pill.append(icon('globe'), text)
   wrap.append(pill, menu)
-  bar.append(wrap)
+  bar.insertBefore(wrap, bar.querySelector('.settings-btn'))
 
   const close = () => {
     menu.hidden = true
