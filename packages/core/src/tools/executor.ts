@@ -4,6 +4,7 @@
 import type { Mode } from '../gate'
 import { decideCall, TOOLS, type TaintState, type ToolDef } from '../modes'
 import { PathError } from '../paths'
+import { redact } from '../redact'
 import type { Executor, ToolCall, ToolOutcome } from '../session'
 import { ToolError } from './read-file'
 import { lookup, type ToolArgs, type ToolEnv } from './registry'
@@ -27,11 +28,15 @@ function argsOf(raw: unknown): ToolArgs {
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as ToolArgs) : {}
 }
 
+// One redaction path for every tool (ADR-117): applied to the whole serialized outcome, so success and error JSON
+// are both masked whichever adapter produced them. Token shapes hold no quotes or backslashes, so the JSON stays valid.
+const scrub = (o: ToolOutcome): ToolOutcome => ({ ...o, output: redact(o.output) })
+
 export function createExecutor(opts: ExecutorOptions): Executor {
   const tools = opts.tools ?? TOOLS
   const taskId = opts.taskId ?? 'task'
 
-  return async (call: ToolCall): Promise<ToolOutcome> => {
+  const dispatch = async (call: ToolCall): Promise<ToolOutcome> => {
     const s = opts.state()
     const decision = decideCall(call.name, s.mode, s.taint, tools)
     if (decision === 'deny') return fail(`denied by gate: ${call.name} in ${s.mode} mode`)
@@ -50,4 +55,6 @@ export function createExecutor(opts: ExecutorOptions): Executor {
       return webTool ? { output: JSON.stringify({ ok: false, error: msg }), outsideRoot: true } : fail(msg)
     }
   }
+
+  return async (call: ToolCall): Promise<ToolOutcome> => scrub(await dispatch(call))
 }

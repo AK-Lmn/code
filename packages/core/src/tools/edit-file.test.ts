@@ -153,3 +153,16 @@ test('rejects an empty old_string and non-string fields', () => {
   expect(editFile(ctx, { key: 'e15:c2', path: 'v.txt', old_string: 'a', new_string: 1 }).ok).toBe(false)
   expect(read('v.txt')).toBe('abc')
 })
+
+test('refuses edits under .git and .github, and leaves the file unchanged', () => {
+  mkdirSync(join(root, '.git'))
+  mkdirSync(join(root, '.github', 'workflows'), { recursive: true })
+  writeFileSync(join(root, '.git', 'config'), '[core]\n')
+  writeFileSync(join(root, '.github', 'workflows', 'x.yml'), 'on: push\n')
+  const a = editFile(ctx, { key: 'eg:c1', path: '.git/config', old_string: '[core]', new_string: '[core]\n\tfsmonitor = evil' })
+  expect(a.ok).toBe(false)
+  expect(readFileSync(join(root, '.git', 'config'), 'utf8')).toBe('[core]\n')
+  const b = editFile(ctx, { key: 'eg:c2', path: '.github/workflows/x.yml', old_string: 'push', new_string: 'pull_request_target' })
+  expect(b.ok).toBe(false)
+  expect(readFileSync(join(root, '.github', 'workflows', 'x.yml'), 'utf8')).toBe('on: push\n')
+})

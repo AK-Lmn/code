@@ -34,6 +34,8 @@ export interface AgentRouteDeps {
   approvals: { status(id: string): string }
   /** Journal directory passed to undo.ts. */
   journalDir: string
+  /** Runs the agent loop for one user message. Awaited by the POST handler; absent means no loop (tests). */
+  runTurn?: (taskId: string) => Promise<void>
   newId?: () => string
 }
 
@@ -107,7 +109,15 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const body = await readJson(req)
     if (typeof body.content !== 'string' || body.content.trim() === '') throw new InputError('content must be a non-empty string')
     task.session.append({ role: 'user', content: body.content })
+    const before = task.goal
     if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
+    try {
+      if (deps.runTurn) await deps.runTurn(task.id)
+    } catch {
+      // Roll the goal back to its state before this message so a client retry can start it again.
+      task.goal = before
+      return json({ error: 'agent turn failed, retry the message', code: 'turn-failed' }, 502)
+    }
     return json(summary(task), 201)
   }
 

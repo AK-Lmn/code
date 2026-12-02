@@ -57,6 +57,34 @@ describe('token ceiling', () => {
     const { s } = make({ ceiling: 0 })
     await expect(s.modelCall(async () => ({ value: 0, tokens: 0 }))).rejects.toBeInstanceOf(TokenCeilingExhausted)
   })
+
+  test('concurrent model calls cannot together exceed the ceiling', async () => {
+    const { s } = make({ ceiling: 100 })
+    let spent = 0
+    const real = async (tokens: number) => {
+      spent += tokens
+      return { value: tokens, tokens }
+    }
+    const results = await Promise.allSettled([
+      s.modelCall(() => real(80)),
+      s.modelCall(() => real(80)),
+    ])
+    expect(spent).toBeLessThanOrEqual(100)
+    expect(results[0]!.status).toBe('fulfilled')
+    expect(results[1]!.status).toBe('rejected')
+    expect(results[1]).toMatchObject({ reason: expect.any(TokenCeilingExhausted) })
+    expect(s.remainingTokens).toBe(20)
+  })
+
+  test('a thrown model call keeps its reservation (fail closed)', async () => {
+    const { s } = make({ ceiling: 100 })
+    await expect(
+      s.modelCall(async () => {
+        throw new Error('provider down')
+      }),
+    ).rejects.toThrow('provider down')
+    expect(s.remainingTokens).toBe(0)
+  })
 })
 
 describe('taint', () => {
@@ -178,5 +206,78 @@ describe('messages and mode', () => {
     expect(s.mode).toBe('plan')
     s.setMode('ask')
     expect(s.mode).toBe('ask')
+  })
+})
+
+describe('runnable tools', () => {
+  test('a tool with no runner is denied at the gate, with no approval card', async () => {
+    const { exec, calls } = fakeExecutor()
+    const s = new Session({
+      id: 'task-2',
+      mode: 'ask',
+      tokenCeiling: 1000,
+      executor: exec,
+      canExecute: (name) => name !== 'git_write',
+    })
+    expect(await s.run(call('git_write', { args: 'commit' }))).toEqual({ status: 'denied', reason: 'gate' })
+    expect(s.pending()).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  test('a runnable tool in the same session still gets its card', async () => {
+    const { exec, calls } = fakeExecutor()
+    const s = new Session({
+      id: 'task-3',
+      mode: 'ask',
+      tokenCeiling: 1000,
+      executor: exec,
+      canExecute: (name) => name !== 'git_write',
+    })
+    const p = s.run(call('write_file', { path: 'a', content: 'x' }))
+    expect(s.pending().length).toBe(1)
+    s.resolve(s.pending()[0]!.id, true)
+    expect(await p).toEqual({ status: 'ran', output: 'out:write_file' })
+    expect(calls).toEqual(['write_file'])
+  })
+})
+
+describe('deny list at the gate (ADR-103 rules 3 and 5)', () => {
+  test('a write into .git/config in ask mode is denied and never carded', async () => {
+    const { s, calls } = make({ mode: 'ask' })
+    expect(await s.run(call('write_file', { path: '.git/config', content: 'x' }))).toEqual({
+      status: 'denied',
+      reason: 'gate',
+    })
+    expect(s.pending()).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  test('.git segments match case-insensitively and at any depth', async () => {
+    const { s, calls } = make({ mode: 'ask' })
+    expect(await s.run(call('edit_file', { path: 'sub/.GIT/hooks/pre-commit', old: 'a', new: 'b' }))).toEqual({
+      status: 'denied',
+      reason: 'gate',
+    })
+    expect(s.pending()).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  test('a secret path write is denied at the gate, not carded', async () => {
+    const { s, calls } = make({ mode: 'ask' })
+    expect(await s.run(call('write_file', { path: '.env', content: 'x' }))).toEqual({
+      status: 'denied',
+      reason: 'gate',
+    })
+    expect(s.pending()).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  test('an ordinary write still gets a card', async () => {
+    const { s, calls } = make({ mode: 'ask' })
+    const p = s.run(call('write_file', { path: 'src/a.ts', content: 'x' }))
+    expect(s.pending().length).toBe(1)
+    s.resolve(s.pending()[0]!.id, true)
+    expect(await p).toEqual({ status: 'ran', output: 'out:write_file' })
+    expect(calls).toEqual(['write_file'])
   })
 })

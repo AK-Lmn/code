@@ -2,9 +2,10 @@
 // A closed argv builder (no model-supplied -c, env or config), forced config that stops
 // repo-controlled execution, and a refusal when the repo's own config sets an execution key.
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { childEnv } from './env'
+import { isSecretPath as pathsIsSecret } from './paths'
 
 export type ReadCall = { sub: string; flags?: string[]; revs?: string[]; paths?: string[] }
 export type Scan = { refuse: string[]; sensitive: string[] }
@@ -34,9 +35,34 @@ const GIT_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_
 const REV = /^[\w./~^@{}:-]{1,200}$/
 const CORE_BAD = new Set(['fsmonitor', 'sshcommand', 'hookspath'])
 const MAX_OUTPUT = 2_000_000
-// Stand-in for the ADR-117 secret deny list.
-const SECRET = /(^|\/)(\.env(\..*)?|\.npmrc|id_(rsa|ed25519|ecdsa)(\.pub)?|credentials(\..*)?|[^/]*\.(pem|key|p12|pfx))$/i
-export const isSecretPath = (p: string): boolean => SECRET.test(p)
+// ADR-117 deny list (paths.ts) plus the extra key and credential names this file always covered.
+// Both the given casing and lowercase are checked, so .ENV and .Ssh/ are caught too.
+const EXTRA_SECRET = /(^|\/)(credentials(\..*)?|id_ed25519(\.pub)?|id_ecdsa(\.pub)?|[^/]*\.(key|p12|pfx))$/
+export const isSecretPath = (p: string): boolean => {
+  const lower = p.toLowerCase()
+  return pathsIsSecret(p) || pathsIsSecret(lower) || EXTRA_SECRET.test(lower)
+}
+
+// Glob characters: a wildcard pathspec cannot be matched against the deny list, so it is refused.
+const WILDCARD = /[*?[\\]/
+// Strips pathspec magic (':(...)', ':', ':/') and leading './' or '/' to the name git will match.
+// Returns null when a ':(' magic group never closes.
+function pathspecName(p: string): string | null {
+  let s = p
+  for (;;) {
+    if (s.startsWith(':(')) {
+      const close = s.indexOf(')')
+      if (close < 0) return null
+      s = s.slice(close + 1)
+    } else if (s.startsWith(':') || s.startsWith('/')) {
+      s = s.slice(1)
+    } else if (s.startsWith('./')) {
+      s = s.slice(2)
+    } else {
+      return s
+    }
+  }
+}
 
 function checkFlag(tok: string, spec: SubSpec): string | null {
   const name = tok.includes('=') ? tok.slice(0, tok.indexOf('=') + 1) : tok
@@ -67,6 +93,10 @@ export function buildArgv(call: ReadCall, secret = isSecretPath): { ok: true; ar
   }
   for (const p of paths) {
     if (!p || p.startsWith('-') || p.includes('\0')) return { ok: false, reason: `bad path: ${p}` }
+    const name = pathspecName(p)
+    if (name === null) return { ok: false, reason: `bad path: ${p}` }
+    if (WILDCARD.test(name)) return { ok: false, reason: `refused: wildcard path: ${p}` }
+    if (secret(p) || secret(name)) return { ok: false, reason: 'refused: secret path' }
   }
   const argv = [...GUARD, call.sub]
   if (DIFFLIKE.has(call.sub)) argv.push('--no-ext-diff', '--no-textconv')
@@ -101,11 +131,26 @@ export function configRefusals(text: string): string[] {
   return out
 }
 
-// Reads .git/config (refusals) and lists execution-sensitive paths for a card (G2, section 10).
+// The directory holding config and hooks. For a linked worktree .git is a file ("gitdir: ...");
+// git reads the common dir named by that gitdir's commondir file. Null when it cannot be resolved.
+function commonGitDir(repo: string): string | null {
+  const dotGit = join(repo, '.git')
+  if (statSync(dotGit).isDirectory()) return dotGit
+  const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'))
+  if (!m) return null
+  const gitdir = resolve(repo, m[1].trim())
+  if (!existsSync(gitdir)) return null
+  const commondir = join(gitdir, 'commondir')
+  return existsSync(commondir) ? resolve(gitdir, readFileSync(commondir, 'utf8').trim()) : gitdir
+}
+
+// Reads the repo config (refusals) and lists execution-sensitive paths for a card (G2, section 10).
 export function scanRepo(repo: string): Scan {
-  const gitDir = join(repo, '.git')
   const refuse: string[] = []
   const sensitive: string[] = []
+  if (!existsSync(join(repo, '.git'))) return { refuse, sensitive }
+  const gitDir = commonGitDir(repo)
+  if (gitDir === null) return { refuse: ['unresolvable .git pointer'], sensitive }
   const cfg = join(gitDir, 'config')
   if (existsSync(cfg)) {
     sensitive.push('.git/config')

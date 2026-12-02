@@ -1,10 +1,11 @@
 // Task session orchestrator: messages, task-scoped taint (ADR-115), per-task token
 // ceiling (ADR-107 / policy.ts) and a promise-based approval queue (ADR-105 shape).
-// Tool execution and model calls are injected ports, so this module has no IO imports.
+// Tool execution, path resolution and model calls are injected ports, so this module does no IO.
 import { randomUUID } from 'node:crypto'
 import type { Mode } from './gate'
 import { CLEAN, afterResult, clearTaint, decideCall, TOOLS, type TaintState, type ToolDef } from './modes'
 import { charge, newBudget, remaining, type Budget } from './policy'
+import { isSecretPath } from './paths'
 
 export interface ToolCall {
   readonly id: string
@@ -56,8 +57,14 @@ export interface SessionOptions {
   readonly tokenCeiling: number
   readonly executor: Executor
   readonly tools?: readonly ToolDef[]
+  // True when the executor has a runner for the tool. A tool that returns false is denied before any
+  // approval card, so the user is never asked to approve an action that cannot run. Default: all tools.
+  readonly canExecute?: (name: string) => boolean
   // Approval expiry. Default 10 minutes (ADR-105).
   readonly approvalTtlMs?: number
+  // Port: resolves a call's path to its real path before the gate (the caller owns the fs).
+  // It may throw; a throw denies the call. Default: the path is used as given.
+  readonly resolvePath?: (path: string) => string
 }
 
 interface Entry {
@@ -78,7 +85,9 @@ export class Session {
   private readonly queue = new Map<string, Entry>()
   private readonly executor: Executor
   private readonly tools: readonly ToolDef[]
+  private readonly canExecute: (name: string) => boolean
   private readonly ttl: number
+  private readonly resolvePath: (path: string) => string
 
   constructor(opts: SessionOptions) {
     this.id = opts.id
@@ -86,7 +95,9 @@ export class Session {
     this.budget = newBudget(opts.tokenCeiling)
     this.executor = opts.executor
     this.tools = opts.tools ?? TOOLS
+    this.canExecute = opts.canExecute ?? (() => true)
     this.ttl = opts.approvalTtlMs ?? DEFAULT_TTL_MS
+    this.resolvePath = opts.resolvePath ?? ((p) => p)
   }
 
   get mode(): Mode {
@@ -119,15 +130,19 @@ export class Session {
     return remaining(this.budget)
   }
 
-  // Refuses the call when the ceiling is spent. Usage is clamped to what is left, so the
-  // ceiling is never exceeded. Unknown or invalid usage charges the whole remainder (fail closed).
+  // Refuses the call when the ceiling is spent. The whole remainder is reserved before the
+  // await, so a concurrent call sees no budget and is refused rather than overspending.
+  // Afterwards the reservation is refunded down to the reported usage, clamped to the reserve.
+  // Unknown or invalid usage, and a thrown call, keep the whole reservation (fail closed).
   async modelCall<T>(call: () => Promise<{ value: T; tokens: number }>): Promise<T> {
-    if (remaining(this.budget) <= 0) throw new TokenCeilingExhausted()
+    const reserve = remaining(this.budget)
+    if (reserve <= 0) throw new TokenCeilingExhausted()
+    const reserved = charge(this.budget, reserve)
+    if (!reserved.ok) throw new TokenCeilingExhausted()
+    this.budget = reserved.value
     const { value, tokens } = await call()
-    const left = remaining(this.budget)
-    const take = Number.isFinite(tokens) && tokens >= 0 ? Math.min(Math.floor(tokens), left) : left
-    const next = charge(this.budget, take)
-    if (next.ok) this.budget = next.value
+    const take = Number.isFinite(tokens) && tokens >= 0 ? Math.min(Math.floor(tokens), reserve) : reserve
+    this.budget = { ceiling: this.budget.ceiling, used: this.budget.used - reserve + take }
     return value
   }
 
@@ -160,10 +175,13 @@ export class Session {
   }
 
   // Decides via decideCall (gate + taint), asks for approval on 'card', then executes.
-  // Taint is updated from the result after every executed call.
+  // A tool with no runner is denied before any card. Taint is updated from the result after every executed call.
   async run(call: ToolCall): Promise<RunResult> {
-    const decision = decideCall(call.name, this._mode, this.taint, this.tools)
-    if (decision === 'deny') return { status: 'denied', reason: 'gate' }
+    // ADR-103 rules 3 and 5: the deny list is checked before the gate, so a denied path never cards.
+    const def = this.tools.find((t) => t.name === call.name)
+    const denied = def !== undefined && this.onDenyList(call, def.cls)
+    const decision = denied ? 'deny' : decideCall(call.name, this._mode, this.taint, this.tools)
+    if (decision === 'deny' || !this.canExecute(call.name)) return { status: 'denied', reason: 'gate' }
     if (decision === 'card') {
       let approved: boolean
       try {
@@ -177,5 +195,21 @@ export class Session {
     this.taint = afterResult(this.taint, call.name, { outsideRoot: outcome.outsideRoot })
     this.append({ role: 'tool', content: outcome.output })
     return { status: 'ran', output: outcome.output }
+  }
+
+  // True when the call's path (if any) is a secret path or, for a non-read call, under .git.
+  // A path that fails to resolve (for example a dangling symlink) is denied: fail closed.
+  private onDenyList(call: ToolCall, cls: ToolDef['cls']): boolean {
+    const raw = call.args['path']
+    if (typeof raw !== 'string') return false
+    let real: string
+    try {
+      real = this.resolvePath(raw)
+    } catch {
+      return true
+    }
+    if (isSecretPath(real)) return true
+    const segs = real.split(/[\\/]/).map((s) => s.toLowerCase())
+    return cls !== 'read' && segs.includes('.git')
   }
 }

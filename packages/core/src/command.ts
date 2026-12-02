@@ -18,9 +18,16 @@ const WRAPPERS = new Set([
   'eval', 'exec', 'env', 'xargs', 'nohup', 'command', 'builtin', 'sudo', 'doas', 'su',
   'nice', 'timeout', 'stdbuf', 'time', 'busybox',
 ])
-// Interpreters: inline-code flags are denied anywhere in argv (checked on argv, not intent).
-const INTERPRETERS = new Set(['node', 'bun', 'deno', 'python', 'python3', 'ruby', 'perl', 'php', 'lua'])
-const isInlineFlag = (a: string) => /^-[a-zA-Z]*[ceEpr]$/.test(a) || /^--(eval|print)(=|$)/.test(a)
+// Interpreters, matched by family so versioned names (python3.12, node22) are covered. Group 1 is the family.
+const INTERPRETER = /^(node|bun|deno|python|ruby|perl|php|lua)[\d.]*$/
+const INLINE_LONG = /^--(eval|print|require|import|preload|loader)(=|$)/
+// Inline-code flags are denied anywhere in argv (checked on argv, not intent). A single-dash token is a
+// flag cluster: it is inline code if any letter in it is c, e, E, p or r, which also catches attached code (-cprint(1)).
+const isInlineFlag = (a: string) => {
+  if (a.startsWith('--')) return INLINE_LONG.test(a)
+  const m = /^-([a-zA-Z]+)/.exec(a)
+  return m !== null && /[ceEpr]/.test(m[1])
+}
 
 // Pure check: no IO. The run_command contract from ADR-114 section 1-4.
 export function validateCommand(argv: unknown, root: string, cwd?: string): Verdict {
@@ -32,8 +39,9 @@ export function validateCommand(argv: unknown, root: string, cwd?: string): Verd
   if (prog === '') return deny('empty program name')
   const name = basename(prog)
   if (SHELLS.has(name) || WRAPPERS.has(name)) return deny(`${name} runs other programs`)
-  if (name === 'deno' && args[0] === 'eval') return deny('deno eval runs inline code')
-  if (INTERPRETERS.has(name) && args.some(isInlineFlag)) return deny(`${name} inline code flag`)
+  const family = INTERPRETER.exec(name)?.[1]
+  if (family === 'deno' && args[0] === 'eval') return deny('deno eval runs inline code')
+  if (family !== undefined && args.some(isInlineFlag)) return deny(`${name} inline code flag`)
   return { ok: true }
 }
 

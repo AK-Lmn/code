@@ -1,8 +1,9 @@
 // write_file adapter: creates or overwrites a whole file inside the project root.
 // Targets resolve through paths.ts (containment, secret deny, app-data refusal). Every mutation goes
 // through journal.ts journaledWrite, so undo restores the prior bytes (ADR-118).
-import { mkdirSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdirSync, realpathSync, statSync } from 'node:fs'
+import { dirname, relative } from 'node:path'
+import { isProtectedPath } from '../modes'
 import { journaledWrite } from '../journal'
 import { PathError, resolveInProject } from '../paths'
 
@@ -19,6 +20,12 @@ export const fail = (e: unknown): ToolResult => {
   return { ok: false, error: e instanceof Error ? e.message : String(e) }
 }
 
+// Refusal for a resolved target under .git or .github (modes.ts isProtectedPath). Shared with edit_file.
+export function protectedRefusal(root: string, real: string): ToolResult | null {
+  const rel = relative(realpathSync(root), real)
+  return isProtectedPath(rel) ? { ok: false, error: 'protected: writes under .git and .github are refused' } : null
+}
+
 export function writeFile(ctx: ToolCtx, input: WriteInput): ToolResult {
   if (typeof input.path !== 'string' || input.path.length === 0) return { ok: false, error: 'path must be a non-empty string' }
   if (typeof input.content !== 'string') return { ok: false, error: 'content must be a string' }
@@ -28,6 +35,8 @@ export function writeFile(ctx: ToolCtx, input: WriteInput): ToolResult {
   }
   try {
     const real = resolveInProject(ctx.root, input.path, ctx.dataDir)
+    const refused = protectedRefusal(ctx.root, real)
+    if (refused) return refused
     if (isDirectory(real)) return { ok: false, error: `path is a directory: ${input.path}` }
     mkdirSync(dirname(real), { recursive: true })
     journaledWrite(ctx.dataDir, input.key, real, input.content)

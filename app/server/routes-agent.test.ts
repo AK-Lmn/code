@@ -134,6 +134,26 @@ describe('/api/tasks/:id/messages', () => {
     ])
   })
 
+  test('a rejected runTurn returns 502 turn-failed and leaves the goal idle so a retry restarts it', async () => {
+    let fail = true
+    const { call } = setup({
+      runTurn: async () => {
+        if (fail) throw new Error('provider unreachable')
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const failed = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(failed.status).toBe(502)
+    expect(await failed.json()).toMatchObject({ code: 'turn-failed' })
+    const listed = (await (await call('/api/tasks')).json()) as { tasks: { goal: { state: string } }[] }
+    expect(listed.tasks[0].goal.state).toBe('idle')
+
+    fail = false
+    const retry = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(retry.status).toBe(201)
+    expect(await retry.json()).toMatchObject({ goal: { state: 'running' } })
+  })
+
   test('POST rejects empty or non-string content', async () => {
     const { call } = setup()
     await call('/api/tasks', 'POST', { goal: goalBody })
