@@ -120,10 +120,10 @@ body {
 .sidebar::before {
   content: "";
   position: absolute;
-  left: 22.5px;
-  top: 20px;
-  width: 10px;
-  height: 10px;
+  left: 21.5px;
+  top: 19px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: #ff5f57;
   box-shadow: 19px 0 0 #febc2e, 38px 0 0 #28c840;
