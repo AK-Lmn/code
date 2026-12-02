@@ -1,12 +1,13 @@
 // Scripted OpenAI-compatible mock of flisk-inference, for exercising the agent loop without a model.
 // Run: bun scripts/mock-inference.ts [port]   (port defaults to MOCK_INFERENCE_PORT or 0 = random)
 //
-// Script (keyed off the last user message; each tool result advances one step):
+// Script (keyed off the FIRST user message; each tool result advances one step):
 //   1. list_dir "."            -> first file found in the listing
 //   2. read_file <that file>   -> skipped when the listing has no file
 //   3. write_file NOTES.md     -> short summary of what the earlier steps saw
 //   4. final assistant text summarizing the run
-// Stateless: the step is derived from how many tool results follow the last user message.
+// Stateless: the step is derived from how many tool results follow the first user message. Any later user
+// message gets one plain reply, so a second turn does not restart the script.
 
 export interface MockInference {
   url: string
@@ -71,12 +72,10 @@ export function finalText(toolResults: string[]): string {
 
 // Turn the message history into either a tool call or a final text reply.
 export function scriptTurn(messages: Msg[]): { text: string; calls: Call[] } {
-  let lastUser = -1
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === 'user') { lastUser = i; break }
-  }
+  if (messages.filter((m) => m.role === 'user').length > 1) return { text: 'Mock reply: noted.', calls: [] }
+  const firstUser = messages.findIndex((m) => m.role === 'user')
   const toolResults = messages
-    .slice(lastUser + 1)
+    .slice(firstUser + 1)
     .filter((m) => m.role === 'tool')
     .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')))
   const call = nextCall(toolResults)
@@ -163,6 +162,9 @@ export function startMockInference(port = 0): MockInference {
     stop: () => { server.stop(true) },
   }
 }
+
+// bin/smoke.ts loads the mock through start(port) -> { url, stop }.
+export const start = startMockInference
 
 if (import.meta.main) {
   const port = Number(process.argv[2] ?? process.env.MOCK_INFERENCE_PORT ?? 0)
