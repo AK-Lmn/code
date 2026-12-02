@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { chat, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
@@ -87,7 +87,7 @@ export function start(port = 0, deps: Deps = {}) {
       const routed = await agent(req)
       if (routed) return routed
       try {
-        if (pathname === '/api/status' && req.method === 'GET') return json({ hasKey: loadKey(keyPath) !== null, model })
+        if (pathname === '/api/status' && req.method === 'GET') return json({ hasKey: loadKey(keyPath) !== null, model, project: basename(deps.projectRoot ?? process.cwd()) })
         if (pathname === '/api/key' && req.method === 'PUT') {
           const body = (await req.json()) as { key?: string }
           saveKey(keyPath, String(body.key ?? ''))

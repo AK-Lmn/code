@@ -18,7 +18,7 @@ const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
 
 test('status reports no key, chat refuses without one', async () => {
-  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, model: 'flisk-wolf-chat' })
+  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, model: 'flisk-wolf-chat', project: expect.any(String) })
   expect((await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
 })
 test('PUT key stores it without echoing; chat uses it and redacts it from output', async () => {
@@ -184,4 +184,9 @@ test('a real repo with one modified and one untracked file, through the git_read
   expect(a).toMatchObject({ status: 'modified', added: 1, deleted: 0 })
   expect(b).toMatchObject({ status: 'untracked', untracked: true })
 })
+})
+test('status reports the project folder basename only', async () => {
+  const b = (await (await call('/api/status', 'GET')).json()) as { project: string }
+  expect(b.project).not.toContain('/')
+  expect(b.project.length).toBeGreaterThan(0)
 })
