@@ -651,6 +651,18 @@ progress {
   gap: 0.5rem;
 }
 
+/* Approvals sit below a hairline. With nothing waiting they shrink to the one dim line the renderer prints. */
+.approvals-block:not(:has(.approval)) .sub-heading,
+.approvals-block:not(:has(.approval)) .approval-hint {
+  display: none;
+}
+
+.approvals-block:not(:has(.approval)) #approval-cards {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
 .approval {
   display: grid;
   gap: 0.25rem;

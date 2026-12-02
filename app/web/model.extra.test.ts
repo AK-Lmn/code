@@ -129,3 +129,32 @@ describe('goalCard edges', () => {
     expect(goalCard({ text: 't', state: 'done', lastVerify: { passed: false, detail: 'e'.repeat(500) } })?.lastVerify?.detail).toHaveLength(400)
   })
 })
+
+describe('goalCard render-ready text', () => {
+  test('missing text, state and budget never surface as the string "null" or "undefined"', () => {
+    const card = goalCard({ text: null, state: null, checklist: [{ id: '1', label: null, done: false }], budget: { unit: null, budget: { ceiling: null, used: null } } })
+    expect(card).toMatchObject({ text: '', stateLabel: '', statusLabel: '', tone: 'idle' })
+    expect(card?.checklist[0].label).toBe('')
+    expect(card?.budget).toMatchObject({ unit: 'steps', used: 0, ceiling: 0 })
+    expect([card?.text, card?.stateLabel, card?.statusLabel, card?.meta, card?.budget.unit, card?.checklist[0].label].join('|')).not.toMatch(/null|undefined/)
+  })
+
+  test('status label reads Not started, Complete or the running label', () => {
+    expect(goalCard({ text: 't', state: 'idle' })?.statusLabel).toBe('Not started')
+    expect(goalCard({ text: 't', state: 'done' })?.statusLabel).toBe('Complete')
+    expect(goalCard({ text: 't', state: 'running' })?.statusLabel).toBe('Working')
+  })
+
+  test('meta line joins steps, elapsed time and tokens, skipping any that are missing', () => {
+    const items = [1, 2, 3, 4, 5].map((n) => ({ id: `${n}`, label: `${n}`, done: true }))
+    expect(goalCard({ text: 't', state: 'done', checklist: items, elapsedMs: 125_000, tokens: 89_400 })?.meta).toBe('5/5 · 2m · 89K tokens')
+    expect(goalCard({ text: 't', state: 'running', checklist: items.slice(0, 2) })?.meta).toBe('2/2')
+    expect(goalCard({ text: 't', state: 'idle', tokens: 950 })?.meta).toBe('950 tokens')
+    expect(goalCard({ text: 't', state: 'idle' })?.meta).toBe('')
+  })
+
+  test('an empty checklist leaves the total at zero for the panel hint', () => {
+    expect(goalCard({ text: 't', state: 'idle' })?.progress.total).toBe(0)
+    expect(goalCard({ text: 't', state: 'idle', checklist: [{ id: '1', label: 'a', done: false }] })?.progress.total).toBe(1)
+  })
+})

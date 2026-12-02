@@ -254,39 +254,49 @@ export function renderGoal(goal) {
     if (split) progressBox.replaceChildren(el('p', { class: 'muted' }, 'No checklist for this task.'))
     return
   }
-  const meta = `${card.progress.done}/${card.progress.total} · ${card.budget.used} ${card.budget.unit}`
   const goalNodes = [
-    el('div', { class: 'goal-head' }, el('span', { class: `goal-state tone-${card.tone}` }, card.stateLabel)),
-    el(
-      'div',
-      { class: 'goal-card' },
-      icon('target', 'icon goal-icon'),
-      el(
-        'div',
-        { class: 'goal-body' },
-        el('p', { class: 'goal-title' }, card.text),
-        el('p', { class: 'goal-meta muted small' }, meta),
-      ),
-    ),
-    el('p', { class: 'muted small' }, `Budget: ${card.budget.used} of ${card.budget.ceiling} ${card.budget.unit}`),
-    card.lastVerify ? el('p', { class: 'small' }, `${card.lastVerify.label}: ${card.lastVerify.detail}`) : null,
-  ]
-  const progressNodes = [
-    el('progress', { value: card.progress.done, max: Math.max(card.progress.total, 1), 'aria-label': 'Checklist progress' }),
-    el('p', { class: 'muted small' }, `${card.progress.done} of ${card.progress.total} checklist items`),
-    el(
-      'ul',
-      { class: 'checklist' },
-      card.checklist.map((i) =>
+    card.statusLabel
+      ? el('div', { class: 'goal-head' }, el('span', { class: `goal-state tone-${card.tone}` }, card.statusLabel))
+      : null,
+    card.text || card.meta
+      ? el(
+          'div',
+          { class: 'goal-card' },
+          icon('target', 'icon goal-icon'),
+          el(
+            'div',
+            { class: 'goal-body' },
+            card.text ? el('p', { class: 'goal-title' }, card.text) : null,
+            card.meta ? el('p', { class: 'goal-meta muted small' }, card.meta) : null,
+          ),
+        )
+      : null,
+    card.budget.ceiling > 0
+      ? el('p', { class: 'muted small' }, `Budget: ${card.budget.used} of ${card.budget.ceiling} ${card.budget.unit}`)
+      : null,
+    card.lastVerify
+      ? el('p', { class: 'small' }, card.lastVerify.detail ? `${card.lastVerify.label}: ${card.lastVerify.detail}` : card.lastVerify.label)
+      : null,
+  ].filter(Boolean)
+  // No checklist yet: a hint instead of an empty 0 of 0 bar.
+  const progressNodes = card.progress.total === 0
+    ? [el('p', { class: 'muted small' }, 'No checklist items yet. The agent adds them as it plans the goal.')]
+    : [
+        el('progress', { value: card.progress.done, max: card.progress.total, 'aria-label': 'Checklist progress' }),
+        el('p', { class: 'muted small' }, `${card.progress.done} of ${card.progress.total} checklist items`),
         el(
-          'li',
-          { class: i.done ? 'done' : 'todo' },
-          el('span', { class: 'check-mark', 'aria-hidden': 'true' }, i.done ? icon('check', 'icon check-icon') : null),
-          el('span', { class: 'check-label' }, i.label),
+          'ul',
+          { class: 'checklist' },
+          card.checklist.map((i) =>
+            el(
+              'li',
+              { class: i.done ? 'done' : 'todo' },
+              el('span', { class: 'check-mark', 'aria-hidden': 'true' }, i.done ? icon('check', 'icon check-icon') : null),
+              el('span', { class: 'check-label' }, i.label),
+            ),
+          ),
         ),
-      ),
-    ),
-  ]
+      ]
   if (split) {
     box.replaceChildren(...goalNodes)
     progressBox.replaceChildren(...progressNodes)

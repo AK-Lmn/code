@@ -170,31 +170,59 @@ export function gitPanel(git = {}) {
 
 const percent = (part, whole) => (whole <= 0 ? 100 : Math.min(100, Math.max(0, Math.round((part / whole) * 100) || 0)))
 
+// Elapsed milliseconds as a compact age: 45s, 2m, 1h. Empty when there is no usable duration.
+function elapsedLabel(ms) {
+  const n = Number(ms)
+  if (ms === null || ms === undefined || !Number.isFinite(n) || n <= 0) return ''
+  const secs = Math.floor(n / 1000)
+  if (secs < 60) return `${secs}s`
+  const mins = Math.floor(secs / 60)
+  return mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h`
+}
+
+// Token count as 89K tokens, or 950 tokens below one thousand. Empty when the count is not a number.
+function tokensLabel(n) {
+  if (n === null || n === undefined || !Number.isFinite(Number(n))) return ''
+  const v = Math.max(0, Math.round(Number(n)))
+  return v >= 1000 ? `${Math.round(v / 1000)}K tokens` : `${v} tokens`
+}
+
 // Goal from goal.ts. Verify is offered only while running with every item ticked (requestVerify rules).
+// Missing text, state, budget or counts never reach the view as "null" or "undefined": they come out empty or zero.
 export function goalCard(goal) {
   if (!goal) return null
   const items = goal.checklist ?? []
   const done = items.filter((i) => i.done).length
   const total = items.length
-  const ceiling = goal.budget?.budget?.ceiling ?? 0
-  const used = goal.budget?.budget?.used ?? 0
-  const state = GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
+  const ceiling = count(goal.budget?.budget?.ceiling)
+  const used = count(goal.budget?.budget?.used)
+  const known = goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
+  const stateLabel = known?.label ?? ''
   const lv = goal.lastVerify
+  const steps = total > 0 ? `${done}/${total}` : ''
+  const elapsed = elapsedLabel(goal.elapsedMs)
+  const tokens = tokensLabel(goal.tokens)
   return {
-    text: String(goal.text),
-    state: goal.state,
-    stateLabel: state.label,
-    tone: state.tone,
+    text: goal.text === null || goal.text === undefined ? '' : String(goal.text),
+    state: goal.state ?? null,
+    stateLabel,
+    statusLabel: goal.state === 'done' ? 'Complete' : stateLabel,
+    tone: known?.tone ?? 'idle',
     terminal: GOAL_TERMINAL.includes(goal.state),
-    checklist: items.map((i) => ({ id: String(i.id), label: String(i.label), done: Boolean(i.done) })),
+    checklist: items.map((i) => ({
+      id: String(i.id),
+      label: i.label === null || i.label === undefined ? '' : String(i.label),
+      done: Boolean(i.done),
+    })),
     progress: { done, total, percent: percent(done, total) },
+    meta: [steps, elapsed, tokens].filter(Boolean).join(' · '),
     canRequestVerify: goal.state === 'running' && done === total,
     verifyArgv: goal.verify ? [...goal.verify] : null,
     lastVerify: lv
       ? { passed: Boolean(lv.passed), label: lv.passed ? 'Verify passed' : 'Verify failed', detail: truncate(lv.detail ?? '', 400) }
       : null,
     budget: {
-      unit: goal.budget?.unit ?? 'steps',
+      unit: goal.budget?.unit || 'steps',
       used,
       ceiling,
       remaining: Math.max(0, ceiling - used),

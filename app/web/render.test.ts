@@ -351,3 +351,32 @@ describe('shared rendering contract', () => {
     expect(css).toMatch(/\.checklist li\.done \.check-label\s*\{[^}]*line-through/)
   })
 })
+
+describe('goal and progress empty states', () => {
+  test('a goal without budget or text renders no "null" and no budget line', () => {
+    renderGoal({ text: null, state: null, checklist: [] })
+    expect(panel('goal-panel').textContent).not.toMatch(/null|undefined|Budget:/)
+  })
+
+  test('the Goal card shows the Complete label and the steps, time and tokens line', () => {
+    renderGoal({
+      text: 'Ship it',
+      state: 'done',
+      elapsedMs: 120_000,
+      tokens: 89_000,
+      checklist: [{ id: '1', label: 'x', done: true }],
+      budget: { unit: 'steps', budget: { ceiling: 5, used: 5 } },
+    })
+    const box = panel('goal-panel')
+    expect(q(box, '.goal-state').textContent).toBe('Complete')
+    expect(q(box, '.goal-meta').textContent).toBe('1/1 · 2m · 89K tokens')
+  })
+
+  test('an empty checklist shows a hint instead of a 0 of 0 bar', () => {
+    renderGoal({ text: 'g', state: 'idle', checklist: [] })
+    const box = panel('goal-panel')
+    expect(box.textContent).toContain('No checklist items yet')
+    expect(box.textContent).not.toContain('0 of 0')
+    expect(qa(box, 'progress')).toHaveLength(0)
+  })
+})

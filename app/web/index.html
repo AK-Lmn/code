@@ -148,10 +148,6 @@
             <h2 id="git-title" class="card-title">Git tools</h2>
             <div id="git-panel"></div>
             <hr class="hairline" />
-            <h3 class="sub-heading">Approvals</h3>
-            <p class="muted small">Decide approvals on the approval page. This page only shows them.</p>
-            <div id="approval-cards" class="cards"></div>
-            <hr class="hairline" />
             <h3 class="sub-heading">Changes</h3>
             <div id="change-summary"></div>
             <button id="undo-button" type="button" class="danger undo-btn" hidden>
@@ -159,6 +155,12 @@
               <span>Undo changes</span>
             </button>
             <div id="undo-result"></div>
+            <hr class="hairline" />
+            <section class="approvals-block" aria-label="Approvals">
+              <h3 class="sub-heading">Approvals</h3>
+              <p class="muted small approval-hint">Decide approvals on the approval page. This page only shows them.</p>
+              <div id="approval-cards" class="cards"></div>
+            </section>
           </section>
 
           <section class="card goal-section" aria-labelledby="goal-title">

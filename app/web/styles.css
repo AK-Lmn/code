@@ -501,6 +501,59 @@ body {
   color: var(--muted);
 }
 
+/* Reference polish (ZCode look): top bar, chips, sidebar selection, composer */
+.topbar {
+  height: 72px;
+}
+
+.topbar-nav .icon-button,
+.topbar-actions .icon-button {
+  width: 36px;
+  height: 36px;
+}
+
+.topbar .task-heading {
+  font-weight: 600;
+}
+
+.chip,
+.chip.folder-chip,
+.chip.branch-chip {
+  background: #232323;
+  border: 1px solid #333333;
+  border-radius: 999px;
+}
+
+.task-item {
+  border-radius: 12px;
+}
+
+.task-item.active {
+  background: #2a2a2a;
+  color: var(--text);
+  border-radius: 12px;
+}
+
+.task-item.active .task-dot {
+  display: block;
+  background: var(--accent);
+}
+
+.composer {
+  border-radius: 24px;
+}
+
+.composer-row {
+  align-items: center;
+  min-height: 2.25rem;
+  margin-top: 0.625rem;
+}
+
+.composer-row .round-btn,
+.composer-row .send-btn {
+  flex: none;
+}
+
 /* Narrow windows: drop the right column, then tighten the sidebar */
 @media (max-width: 1100px) {
   .app {
