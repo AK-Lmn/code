@@ -8,7 +8,7 @@ export interface ToolCall { id: string; name: string; args: unknown }
 export interface Reply { text: string; toolCalls: ToolCall[]; model: string }
 
 export const MAX_TOKENS_CAP = 8192
-export const DEFAULT_MAX_TOKENS = 4096
+export const DEFAULT_MAX_TOKENS = 1024
 export const DEFAULT_TIMEOUT_MS = 60_000
 export const DEFAULT_ATTEMPTS = 3
 export const MAX_RETRY_AFTER_MS = 30_000
