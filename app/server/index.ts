@@ -42,9 +42,11 @@ export function start(port = 0, deps: Deps = {}) {
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
 
-  // The approval origin is the only minter of approvals (ADR-105). Its secret is never printed.
+  // The approval origin is the only minter of approvals (ADR-105). Its secret leaves this process only in the
+  // approvals link (URL fragment): printed by the launcher to the terminal only; no main-origin route serves it.
   const approvalSecret = randomBytes(24).toString('hex')
   const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret })
+  const approvalsLink = `${approval.url}/#${approvalSecret}`
   const chatFn: ChatFn = withTextTools(({ messages, tools }) => {
     const key = loadKey(keyPath)
     if (!key) return Promise.reject(new Error('no key'))
@@ -117,7 +119,7 @@ export function start(port = 0, deps: Deps = {}) {
     url: `http://127.0.0.1:${server.port}`,
     /** session.launchToken goes in the URL fragment only; POST /session with {token} exchanges it once for the cookie. */
     session: cookies,
-    approval: { server: approval.server, url: approval.url, secret: approvalSecret },
+    approval: { server: approval.server, url: approval.url, secret: approvalSecret, link: approvalsLink },
   }
 }
 
@@ -125,4 +127,5 @@ if (import.meta.main) {
   const s = start(7777)
   // The launch token travels only in the URL fragment (never the query string). It is one-time: exchanged at POST /session.
   console.log(`flisk-code on ${s.url}/index.html#${s.session.launchToken}  (one-time launch link)`)
+  console.log(`approvals: ${s.approval.link}  (open to approve or deny agent actions)`)
 }

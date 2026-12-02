@@ -200,14 +200,16 @@ function tokensLabel(n) {
 
 // Goal from goal.ts. Verify is offered only while running with every item ticked (requestVerify rules).
 // Missing text, state, budget or counts never reach the view as "null" or "undefined": they come out empty or zero.
-export function goalCard(goal) {
+export function goalCard(goal, taskState = null) {
   if (!goal) return null
   const items = goal.checklist ?? []
   const done = items.filter((i) => i.done).length
   const total = items.length
   const ceiling = count(goal.budget?.budget?.ceiling)
   const used = count(goal.budget?.budget?.used)
-  const known = goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
+  // A run that finished leaves the goal 'running'; the task being idle means nothing is working on it any more.
+  const settled = goal.state === 'running' && taskState === 'idle'
+  const known = settled ? { label: 'Idle', tone: 'idle' } : goal.state === null || goal.state === undefined ? null : GOAL_STATE[goal.state] ?? { label: String(goal.state), tone: 'idle' }
   const stateLabel = known?.label ?? ''
   const lv = goal.lastVerify
   const steps = total > 0 ? `${done}/${total}` : ''

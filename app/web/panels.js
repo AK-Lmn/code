@@ -374,8 +374,8 @@ export function renderTranscript(messages, hasTask) {
 
 // Goal card (#goal-panel) and Progress card (#progress-panel). The checklist lives in the Progress card.
 // Without a #progress-panel, the checklist stays under the goal in #goal-panel, with its own heading.
-export function renderGoal(goal) {
-  const card = goalCard(goal ?? null)
+export function renderGoal(goal, taskState = null) {
+  const card = goalCard(goal ?? null, taskState)
   const box = $('goal-panel')
   const progressBox = $('progress-panel') ?? box
   const split = progressBox !== box
@@ -545,6 +545,12 @@ export function renderApprovals(pending) {
   // With nothing waiting the whole Approvals block is hidden, as in the reference card.
   const section = box?.closest?.('.approvals-block')
   if (section) section.hidden = cards.length === 0
+  const a = $('approvals-hint')
+  if (a) {
+    const n = cards.filter((c) => !c.expired).length
+    a.hidden = n === 0
+    a.textContent = `${n} action${n === 1 ? '' : 's'} waiting - open the approvals link printed in your terminal`
+  }
   if (unchanged('approvals', box, JSON.stringify(cards.map((c) => [c.id, c.title, c.summary, c.expired, Math.ceil(c.remainingMs / 1000)])))) return
   if (cards.length === 0) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'Nothing waiting for approval.'))
@@ -558,7 +564,7 @@ export function renderApprovals(pending) {
         el('strong', {}, c.title),
         el('code', {}, c.summary),
         el('span', { class: 'muted small' }, approvalExpiry(c)),
-        el('span', { class: 'muted small' }, 'Decide on the approval page.'),
+        el('span', { class: 'muted small' }, 'Decide on the approvals page (link in your terminal).'),
       ),
     ),
   )

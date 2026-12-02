@@ -17,6 +17,7 @@ afterAll(() => {
   s.approval.server.stop(true)
 })
 
+let sessionCookie = ''
 test('UI loads with the launch cookie, every imported module is 200, and a task is listed', async () => {
   const ex = await fetch(`${s.url}/session`, {
     method: 'POST',
@@ -25,6 +26,7 @@ test('UI loads with the launch cookie, every imported module is 200, and a task 
   })
   expect(ex.status).toBe(200)
   const cookie = (ex.headers.get('set-cookie') ?? '').split(';')[0]
+  sessionCookie = cookie
 
   const index = await fetch(`${s.url}/index.html`)
   expect(index.status).toBe(200)
@@ -116,4 +118,14 @@ test('every module the page imports is in the static allowlist', async () => {
     }
   }
   expect(missing).toEqual([])
+})
+
+test('no approvals link route, and no main-origin response or file carries the approval secret', async () => {
+  const cookie = sessionCookie
+  for (const h of [{}, { cookie }]) expect([403, 404]).toContain((await fetch(`${s.url}/api/approvals/link`, { headers: h })).status)
+  const { FILES } = await import('./static')
+  for (const p of [...FILES.keys(), '/api/tasks', '/api/approvals/link']) {
+    const r = await fetch(`${s.url}${p}`, { headers: { cookie } })
+    expect(await r.text()).not.toContain(s.approval.secret)
+  }
 })

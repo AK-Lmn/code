@@ -8,10 +8,6 @@ This page lists what flisk-code does not do yet, compared with Claude Code, and 
 
 The launcher prints a one-time link, `http://127.0.0.1:<port>/index.html#<token>`, to the terminal only. It works once, because the page exchanges the token for an HttpOnly cookie through `POST /session`. The bare `/` URL and `/api/*` routes return `403` without a session, by design. If the link is used or lost, restart the launcher.
 
-### Approval page
-
-Approvals are decided on a second loopback origin with its own secret (ADR-105). The launcher prints only the launch link. `start()` returns the approval URL in `approval.url`, but nothing prints it, so a person cannot reach the approval page from the CLI output.
-
 ### No project directory argument
 
 The launcher uses the working directory as the project root. `bun bin/flisk-code.ts <dir>` is an error (`unexpected argument`). Run `cd <project>` first.

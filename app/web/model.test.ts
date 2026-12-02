@@ -208,6 +208,11 @@ describe('goalCard', () => {
     expect(goalCard({ ...base, state: 'verifying' })?.canRequestVerify).toBe(false)
   })
 
+  test('a running goal of an idle task shows Idle, not Working', () => {
+    expect(goalCard(base, 'running')?.statusLabel).toBe('Working')
+    expect(goalCard(base, 'idle')).toMatchObject({ statusLabel: 'Idle', tone: 'idle' })
+  })
+
   test('a checklist-free goal is fully progressed', () => {
     expect(goalCard({ ...base, checklist: [] })?.progress).toEqual({ done: 0, total: 0, percent: 100 })
   })

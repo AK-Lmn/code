@@ -47,7 +47,7 @@ async function refreshTasks() {
 async function refreshActive() {
   const task = state.tasks.find((t) => String(t.id) === state.activeId)
   $('active-title').textContent = task ? task.title || 'Untitled task' : 'No task selected'
-  renderGoal(task?.goal)
+  renderGoal(task?.goal, task?.state)
   if (!state.activeId) {
     renderTranscript([], false)
     renderApprovals([])

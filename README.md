@@ -30,7 +30,7 @@ The agent works in the `[dir]` you pass, or the directory you run the launcher f
 
 ## Switching from Claude Code
 
-Chat works. Tools run through a `<tool>` text protocol fallback, because current flisk-wolf models ignore native `tool_calls`. The approvals page is not built yet, so ask-mode writes cannot be approved from the UI. See [known limits](docs/known-limits.md).
+Chat works. Tools run through a `<tool>` text protocol fallback, because current flisk-wolf models ignore native `tool_calls`. Ask-mode writes are approved on a separate page whose link the launcher prints in the terminal. See [known limits](docs/known-limits.md).
 
 ## Security model
 
