@@ -4,7 +4,7 @@
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
 import type { Msg, ToolCall as ProviderCall } from '../../packages/core/src/provider'
-import { TOOLS, CLEAN } from '../../packages/core/src/modes'
+import { TOOLS, CLEAN, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, undoTask } from '../../packages/core/src/undo'
@@ -38,8 +38,13 @@ export class TaskAgent implements AgentSession {
   readonly id: string
   readonly session: Session
   private history: Msg[] = []
+  // User messages accepted but not yet in history. Drained at the start of the next queued run, so a run in
+  // flight never overwrites history with a snapshot that predates them.
+  private pendingUser: Msg[] = []
   private readonly cards = new Map<string, Card>()
   private queue: Promise<void> = Promise.resolve()
+  // Task-scoped and sticky (ADR-115 T1/T2): carried across turns, cleared only by a UI action.
+  private taint: TaintState = CLEAN
   private readonly exec: ReturnType<typeof createExecutor>
   private readonly o: RuntimeOpts
 
@@ -51,7 +56,7 @@ export class TaskAgent implements AgentSession {
     // The loop's gate is authoritative; the executor re-checks mode and runs only what the loop allowed.
     this.exec = createExecutor({
       env: { root: o.root, dataDir: o.dataDir },
-      state: () => ({ mode: this.session.mode, taint: CLEAN }),
+      state: () => ({ mode: this.session.mode, taint: this.taint }),
       taskId: id,
     })
   }
@@ -63,7 +68,7 @@ export class TaskAgent implements AgentSession {
   // Called by routes-agent for user messages. Keeps the loop history and the transcript in step.
   append(msg: Message): void {
     this.session.append(msg)
-    this.history.push({ role: msg.role, content: msg.content })
+    this.pendingUser.push({ role: msg.role, content: msg.content })
   }
 
   // Approval cards still waiting for a decision on the approval origin.
@@ -85,6 +90,7 @@ export class TaskAgent implements AgentSession {
   }
 
   private async runOnce(): Promise<void> {
+    this.history.push(...this.pendingUser.splice(0))
     const before = this.history.length
     const result = await runAgent({
       chat: this.o.chat,
@@ -96,6 +102,8 @@ export class TaskAgent implements AgentSession {
       tools: TOOLS,
     })
     this.history = result.messages
+    // runAgent starts each turn CLEAN, so result.taint only reflects this turn. Keep a taint from an earlier turn.
+    if (result.taint.tainted) this.taint = result.taint
     for (const m of result.messages.slice(before)) this.session.append({ role: m.role, content: m.content })
   }
 

@@ -6,7 +6,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 export const APPROVAL_TTL_MS = 10 * 60 * 1000
 export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
 
-export interface ApprovalOpts { port: number; secret: string; now?: () => number }
+export interface ApprovalOpts { port: number; secret: string; now?: () => number; ttlMs?: number }
 interface Entry { payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'> }
 
 const HEADERS = {
@@ -80,13 +80,14 @@ export function cookieExchange(port: number, cookieName = 'fc_session') {
 /** Starts the approval server on 127.0.0.1:port. Returns the minter and status reader. */
 export function startApprovalServer(opts: ApprovalOpts) {
   const now = opts.now ?? Date.now
+  const ttlMs = opts.ttlMs ?? APPROVAL_TTL_MS
   const records = new Map<string, Entry>()
 
   // The only place approval ids are minted: 128 bits, bound to the canonical payload hash.
   function mint(payload: unknown): { approvalId: string; payloadSha256: string } {
     const approvalId = randomBytes(16).toString('hex')
     const payloadSha256 = payloadHash(payload)
-    records.set(approvalId, { payloadSha256, expiresAt: now() + APPROVAL_TTL_MS, state: 'pending' })
+    records.set(approvalId, { payloadSha256, expiresAt: now() + ttlMs, state: 'pending' })
     return { approvalId, payloadSha256 }
   }
 
