@@ -147,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   // MARK: UI
   func buildWindow() {
-    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 615),
+    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1333, height: 820),
                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     window.title = "Flisk Code"
     window.titleVisibility = .hidden
@@ -156,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     window.minSize = NSSize(width: 720, height: 480)
     window.backgroundColor = NSColor(red: 0x0b/255, green: 0x0b/255, blue: 0x12/255, alpha: 1)
     window.isReleasedWhenClosed = false
-    window.setFrameAutosaveName("FliskCodeMain2")
+    window.setFrameAutosaveName("FliskCodeMain3")
     let cfg = WKWebViewConfiguration()
     cfg.userContentController.addUserScript(WKUserScript(source: "document.documentElement.classList.add('native')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     web = WKWebView(frame: window.contentView!.bounds, configuration: cfg)
@@ -174,11 +174,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   func placeTrafficLights() {
     let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
     guard let first = window.standardWindowButton(.closeButton), let bar = first.superview?.superview else { return }
-    let h: CGFloat = 61
+    let k: CGFloat = 4.0 / 3.0  // the web UI is drawn at 1000x615 and zoomed by this factor
+    let h: CGFloat = 61 * k
     bar.frame = NSRect(x: 0, y: window.frame.height - h, width: bar.superview?.frame.width ?? window.frame.width, height: h)
-    for (i, k) in kinds.enumerated() {
-      guard let b = window.standardWindowButton(k) else { continue }
-      b.setFrameOrigin(NSPoint(x: 21.5 - 1 + CGFloat(i) * 19, y: h / 2 - b.frame.height / 2))
+    for (i, kind) in kinds.enumerated() {
+      guard let b = window.standardWindowButton(kind) else { continue }
+      let x: CGFloat = (20.5 + CGFloat(i) * 19.0) * k
+      let y: CGFloat = h / 2 - b.frame.height / 2
+      b.setFrameOrigin(NSPoint(x: x, y: y))
     }
   }
 

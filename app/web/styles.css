@@ -1210,3 +1210,8 @@ html.native .app {
 html.native body:not(.demo) .sidebar {
   padding-top: 46px;
 }
+
+/* The layout is drawn for a 1000x615 window; the Mac window is 4/3 of that (ZCode's real pixel sizes) */
+html.native {
+  zoom: 1.3333;
+}
