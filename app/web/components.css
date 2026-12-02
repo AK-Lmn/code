@@ -958,3 +958,51 @@ progress {
 .composer-row {
   flex-wrap: wrap;
 }
+
+/* ZCode pixel pass: dim tool activity with a bold verb, file chips, 16px changes card, 24px composer,
+   40px composer controls and send, green checks with struck-through done items. Refines the rules above. */
+.activity-line {
+  color: #7a7a7a;
+}
+
+.activity-verb {
+  color: var(--text-soft);
+  font-weight: 700;
+}
+
+.file-chip {
+  min-height: 1.5rem;
+  border-radius: 8px;
+}
+
+.changes-card {
+  border-radius: 16px;
+}
+
+.composer {
+  border-radius: 24px;
+}
+
+.composer-row .round-btn,
+.composer-row .select-pill {
+  height: 2.5rem;
+}
+
+.composer-row .round-btn {
+  width: 2.5rem;
+}
+
+.composer-row .send-btn {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.checklist li.done .check-icon {
+  color: var(--ok);
+}
+
+.checklist li.done .check-label {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: #5a5a5a;
+}

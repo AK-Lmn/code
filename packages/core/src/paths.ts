@@ -24,14 +24,14 @@ export function isInside(dir: string, p: string): boolean {
 
 // Real path of the nearest existing ancestor, with the missing tail appended.
 // Symlinks in existing parts are resolved, so a link pointing outside is seen as outside.
-export function realpathOfExisting(p: string): string {
+export function realpathOfExisting(p: string, target: string = p): string {
   let cur = resolve(p)
   const tail: string[] = []
   for (;;) {
     try {
       return join(realpathSync(cur), ...tail)
     } catch (e) {
-      if (isDanglingLink(cur)) throw new PathError('escape', `dangling symlink: ${cur}`)
+      if (isDanglingLink(cur)) throw new PathError('escape', `dangling symlink: ${target}`)
       const parent = dirname(cur)
       if (parent === cur) throw e
       tail.unshift(basename(cur))
@@ -74,7 +74,7 @@ export function isSecretPath(p: string): boolean {
 // Rejects escapes from root, paths into appDataDir, and secret paths.
 export function resolveInProject(root: string, target: string, appDataDir?: string): string {
   const realRoot = realpathSync(resolve(root))
-  const real = realpathOfExisting(resolve(realRoot, target))
+  const real = realpathOfExisting(resolve(realRoot, target), target)
   if (!isInside(realRoot, real)) throw new PathError('escape', `path escapes project root: ${target}`)
   if (appDataDir && isInside(realpathOfExisting(appDataDir), real)) {
     throw new PathError('app-data', `path is inside the app data dir: ${target}`)
