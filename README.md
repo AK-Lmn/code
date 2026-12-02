@@ -4,7 +4,7 @@ flisk-code is a lean, local coding agent for flisk-sh. It runs on your machine, 
 
 Runtime: Bun and TypeScript. There are zero runtime dependencies.
 
-Status: early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps, including a launch link the browser cannot use yet, are listed in [docs/known-limits.md](docs/known-limits.md).
+Status: early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps are listed in [docs/known-limits.md](docs/known-limits.md).
 
 ## Quick start
 
@@ -18,7 +18,19 @@ bun bin/flisk-code.ts doctor    # check the budget file, the launch port and the
 bun bin/flisk-code.ts version   # print the version from package.json (exits 1 until package.json has a version field)
 ```
 
-The agent works in the directory you run the launcher from. The launcher does not take a directory argument yet.
+The agent works in the `[dir]` you pass, or the directory you run the launcher from. Start flags:
+
+- `[dir]`: optional project folder.
+- `--port <0-65535>`: listen port.
+- `--open` / `--no-open`: open the launch link in a browser, or only print it.
+- `--base-url <url>`: inference endpoint (https, or http on localhost); env `FLISK_INFERENCE_URL`.
+- `--model <id>`: model id to request.
+
+`FLISK_INFERENCE_KEY` is NOT read by the app. Paste the key in the UI, or write it to `~/.flisk-code/key` with mode 600.
+
+## Switching from Claude Code
+
+Chat works. Tools run through a `<tool>` text protocol fallback, because current flisk-wolf models ignore native `tool_calls`. The approvals page is not built yet, so ask-mode writes cannot be approved from the UI. See [known limits](docs/known-limits.md).
 
 ## Security model
 
@@ -27,7 +39,7 @@ The agent works in the directory you run the launcher from. The launcher does no
 - **Approval card.** Anything the gate cards waits for an explicit user decision. The card shows the exact arguments (argv and cwd for commands, the URL for web fetches). Approval happens only on a second loopback origin, and each approval is single-use and expires. Source: `packages/core/src/approval-card.ts`, `app/server/approval.ts`. Decision: [ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md).
 - **Secrets deny list.** File access checks every segment of the resolved path against a secret-path deny list, and output is redacted on a best-effort basis. Source: `packages/core/src/paths.ts`, `packages/core/src/redact.ts`. Decision: [ADR-117](docs/adr/0117-secrets-path-deny-list-redaction-residual.md).
 - **Key file 0600.** The provider key is stored in one file, written atomically with mode 0600, and refused when its permissions are too open. The key is sent only by the provider client and is never returned by the server or shown in the UI. Source: `packages/core/src/keystore.ts`. Decision: [ADR-106](docs/adr/0106-paste-key-in-0600-file.md).
-- **No tokens in logs.** The launcher never prints or logs the bearer token, and the launch URL carries no token. Source: `bin/flisk-code.ts`.
+- **No tokens in logs.** The launcher never prints or logs the bearer token, and the launcher prints the one-time launch link `http://127.0.0.1:PORT/index.html#token` to the terminal only. The token sits in the URL fragment and works once. Source: `bin/flisk-code.ts`.
 - **Known residual.** Approved commands can still reach same-user secrets until an OS sandbox exists. See [ADR-119](docs/adr/0119-run-command-residual-same-user-secrets.md) and [SECURITY.md](SECURITY.md).
 
 ## Documentation
