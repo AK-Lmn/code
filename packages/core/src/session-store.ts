@@ -1,0 +1,95 @@
+// Session restore on launch (backlog item 9). Tasks come from tasks.ts; each task's transcript lives at
+// <appDataDir>/transcripts/<taskId>.json and is written atomically (journal.ts). A corrupt or invalid
+// transcript is renamed aside to <name>.corrupt-<ts> and skipped: restore never throws on file content.
+// This module does not touch pin state (tasks-meta.ts), so it stays file-disjoint from that work.
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeAtomic } from './journal'
+import type { Message } from './session'
+import { openTaskStore, type Task } from './tasks'
+
+export type RestoredSession = { task: Task; messages: Message[] }
+export type RestoreResult = { sessions: RestoredSession[]; quarantined: string[] }
+
+const ID_RE = /^[0-9a-f]{16}$/
+const ROLES: ReadonlySet<string> = new Set(['user', 'assistant', 'tool'])
+const transcriptDir = (appDataDir: string) => join(appDataDir, 'transcripts')
+
+// The id is checked against the strict pattern before any path is built, so traversal cannot reach the disk.
+function transcriptFile(appDataDir: string, taskId: string): string {
+  if (!ID_RE.test(taskId)) throw new Error('invalid task id')
+  return join(transcriptDir(appDataDir), `${taskId}.json`)
+}
+
+// Returns a clean copy of the messages, or null when v does not match the Message type.
+export function checkMessages(v: unknown): Message[] | null {
+  if (!Array.isArray(v)) return null
+  const out: Message[] = []
+  for (const item of v) {
+    if (typeof item !== 'object' || item === null) return null
+    const { role, content } = item as Record<string, unknown>
+    if (typeof role !== 'string' || !ROLES.has(role) || typeof content !== 'string') return null
+    out.push({ role: role as Message['role'], content })
+  }
+  return out
+}
+
+// Writes the transcript atomically. Throws on a malformed message list, so nothing invalid is persisted.
+export function saveTranscript(appDataDir: string, taskId: string, messages: Message[]): void {
+  const file = transcriptFile(appDataDir, taskId)
+  const clean = checkMessages(messages)
+  if (clean === null) throw new Error('transcript messages do not match the Message shape')
+  mkdirSync(transcriptDir(appDataDir), { recursive: true, mode: 0o700 })
+  writeAtomic(file, JSON.stringify(clean, null, 2))
+}
+
+type ReadOutcome = Message[] | 'missing' | 'bad'
+
+function readTranscript(file: string): ReadOutcome {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+    return 'bad'
+  }
+  try {
+    return checkMessages(JSON.parse(text)) ?? 'bad'
+  } catch {
+    return 'bad'
+  }
+}
+
+// Moves a bad file out of the way. A suffix is added when the name is taken, so earlier evidence is never overwritten.
+function quarantine(file: string): string | null {
+  const ts = new Date().toISOString().replace(/[:.]/g, '-')
+  let target = `${file}.corrupt-${ts}`
+  for (let n = 1; existsSync(target); n++) target = `${file}.corrupt-${ts}-${n}`
+  try {
+    renameSync(file, target)
+    return target
+  } catch {
+    return null
+  }
+}
+
+// Restores every task in the store with its transcript. A missing transcript gives an empty list.
+export function restoreSessions(appDataDir: string): RestoreResult {
+  const tasks = openTaskStore(appDataDir).list()
+  const sessions: RestoredSession[] = []
+  const quarantined: string[] = []
+  for (const task of tasks) {
+    const file = transcriptFile(appDataDir, task.id)
+    const outcome = readTranscript(file)
+    if (outcome === 'missing') {
+      sessions.push({ task, messages: [] })
+    } else if (outcome === 'bad') {
+      const moved = quarantine(file)
+      if (moved !== null) quarantined.push(moved)
+      sessions.push({ task, messages: [] })
+    } else {
+      sessions.push({ task, messages: outcome })
+    }
+  }
+  return { sessions, quarantined }
+}

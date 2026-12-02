@@ -1,0 +1,192 @@
+// Agent route handler factory for /api/tasks, /api/tasks/:id/messages, /api/approvals and /api/undo.
+// Mounted by index.ts behind guard(). Every dependency is injected as a narrow port, so this module never
+// imports the executor and never touches the filesystem directly. GET /api/approvals is the ADR-109 Decision 6 re-plan.
+// Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
+import { randomUUID } from 'node:crypto'
+import type { Mode } from '../../packages/core/src/gate'
+import type { Goal, GoalInput } from '../../packages/core/src/goal'
+import type { ChangeSummary, UndoResult } from '../../packages/core/src/undo'
+import type { Message, PendingApproval } from '../../packages/core/src/session'
+import { payloadHash } from './approval'
+
+export interface AgentSession {
+  readonly id: string
+  readonly messages: readonly Message[]
+  append(msg: Message): void
+  pending(): readonly PendingApproval[]
+}
+
+export interface GoalOps {
+  createGoal(input: GoalInput): Goal
+  start(g: Goal): Goal
+}
+
+export interface UndoOps {
+  listChanges(dir: string, task: string): ChangeSummary
+  undoTask(dir: string, task: string): UndoResult
+}
+
+export interface AgentRouteDeps {
+  /** Builds a Session for a task. The caller supplies the executor here, not this module. */
+  openSession(taskId: string, mode: Mode): AgentSession
+  goal: GoalOps
+  undo: UndoOps
+  /** Read-only lookup of an approval's state on the approval origin. */
+  approvals: { status(id: string): string }
+  /** Journal directory passed to undo.ts. */
+  journalDir: string
+  /** Runs the agent loop for one user message. Awaited by the POST handler; absent means no loop (tests). */
+  runTurn?: (taskId: string) => Promise<void>
+  newId?: () => string
+}
+
+interface TaskRecord {
+  readonly id: string
+  readonly mode: Mode
+  goal: Goal
+  readonly session: AgentSession
+}
+
+const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+const json = (v: unknown, status = 200) => Response.json(v, { status, headers: HEADERS })
+const notAllowed = () => json({ error: 'method not allowed' }, 405)
+
+class InputError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'InputError'
+  }
+}
+
+// Domain errors that are safe to show to the client. Matches GoalError by name and code, without importing it.
+function clientCode(err: unknown): string | null {
+  if (err instanceof InputError) return 'invalid-input'
+  if (err instanceof Error && err.name === 'GoalError' && 'code' in err) return String((err as { code: unknown }).code)
+  return null
+}
+
+async function readJson(req: Request): Promise<Record<string, unknown>> {
+  let body: unknown
+  try {
+    body = await req.json()
+  } catch {
+    throw new InputError('body must be JSON')
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new InputError('body must be an object')
+  return body as Record<string, unknown>
+}
+
+function parseMode(v: unknown): Mode {
+  if (v === undefined) return 'plan'
+  if (v === 'plan' || v === 'ask') return v
+  throw new InputError('mode must be plan or ask')
+}
+
+function summary(t: TaskRecord) {
+  return { id: t.id, mode: t.mode, goal: t.goal, messages: t.session.messages.length }
+}
+
+export function createAgentRoutes(deps: AgentRouteDeps) {
+  const tasks = new Map<string, TaskRecord>()
+  const newId = deps.newId ?? randomUUID
+
+  function lookup(id: string): TaskRecord | null {
+    return tasks.get(id) ?? null
+  }
+
+  async function createTask(req: Request): Promise<Response> {
+    const body = await readJson(req)
+    if (body.goal === null || typeof body.goal !== 'object') throw new InputError('goal object required')
+    const mode = parseMode(body.mode)
+    const goal = deps.goal.createGoal(body.goal as GoalInput)
+    const id = newId()
+    const session = deps.openSession(id, mode)
+    const task: TaskRecord = { id, mode, goal, session }
+    tasks.set(id, task)
+    return json(summary(task), 201)
+  }
+
+  async function appendMessage(task: TaskRecord, req: Request): Promise<Response> {
+    const body = await readJson(req)
+    if (typeof body.content !== 'string' || body.content.trim() === '') throw new InputError('content must be a non-empty string')
+    task.session.append({ role: 'user', content: body.content })
+    const before = task.goal
+    if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
+    try {
+      if (deps.runTurn) await deps.runTurn(task.id)
+    } catch {
+      // Roll the goal back to its state before this message so a client retry can start it again.
+      task.goal = before
+      return json({ error: 'agent turn failed, retry the message', code: 'turn-failed' }, 502)
+    }
+    return json(summary(task), 201)
+  }
+
+  async function undoRoute(req: Request, searchParams: URLSearchParams): Promise<Response> {
+    if (req.method === 'GET') {
+      const task = searchParams.get('task') ?? ''
+      if (task === '') throw new InputError('task query parameter required')
+      if (!lookup(task)) return json({ error: 'unknown task' }, 404)
+      return json(deps.undo.listChanges(deps.journalDir, task))
+    }
+    if (req.method === 'POST') {
+      const body = await readJson(req)
+      if (typeof body.task !== 'string' || body.task === '') throw new InputError('task must be a non-empty string')
+      if (!lookup(body.task)) return json({ error: 'unknown task' }, 404)
+      const result = deps.undo.undoTask(deps.journalDir, body.task)
+      return json(result, result.status === 'undone' ? 200 : 409)
+    }
+    return notAllowed()
+  }
+
+  function approvalsRoute(req: Request, searchParams: URLSearchParams): Response {
+    if (req.method === 'POST') return json({ error: 'decisions are made on the approval origin' }, 405)
+    if (req.method !== 'GET') return notAllowed()
+    const task = lookup(searchParams.get('task') ?? '')
+    if (!task) return json({ error: 'unknown task' }, 404)
+    // Rows carry the exact arguments and the hash the approve page must echo, so the user sees what they allow.
+    // The payload shape mirrors approvalPayload() in agent-runtime.ts; routes-agent.test pins the equality.
+    const approvals = task.session.pending().map((p) => ({
+      id: p.id,
+      tool: p.call.name,
+      args: p.call.args,
+      payloadSha256: payloadHash({ task: task.id, tool: p.call.name, args: p.call.args }),
+      expiresAt: p.expiresAt,
+      status: deps.approvals.status(p.id),
+    }))
+    return json({ approvals })
+  }
+
+  async function taskMessages(task: TaskRecord, req: Request): Promise<Response> {
+    if (req.method === 'GET') return json({ messages: task.session.messages })
+    if (req.method === 'POST') return appendMessage(task, req)
+    return notAllowed()
+  }
+
+  // Returns null for paths this factory does not own, so the caller can fall through to other routes.
+  return async function handleAgentRoute(req: Request): Promise<Response | null> {
+    const url = new URL(req.url)
+    const { pathname, searchParams } = url
+    const msgMatch = /^\/api\/tasks\/([^/]+)\/messages$/.exec(pathname)
+    const owned = pathname === '/api/tasks' || msgMatch !== null || pathname === '/api/approvals' || pathname === '/api/undo'
+    if (!owned) return null
+    try {
+      if (pathname === '/api/tasks') {
+        if (req.method === 'GET') return json({ tasks: [...tasks.values()].map(summary) })
+        if (req.method === 'POST') return await createTask(req)
+        return notAllowed()
+      }
+      if (msgMatch) {
+        const task = lookup(msgMatch[1])
+        if (!task) return json({ error: 'unknown task' }, 404)
+        return await taskMessages(task, req)
+      }
+      if (pathname === '/api/approvals') return approvalsRoute(req, searchParams)
+      return await undoRoute(req, searchParams)
+    } catch (err) {
+      const code = clientCode(err)
+      if (code !== null) return json({ error: (err as Error).message, code }, 400)
+      return json({ error: 'internal error' }, 500)
+    }
+  }
+}

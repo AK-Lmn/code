@@ -2,14 +2,27 @@ import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { chat, type Msg } from '../../packages/core/src/provider'
+import type { ChatFn } from '../../packages/core/src/loop'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
-import { guard } from './guard'
+import { createGoal, start as startGoal } from '../../packages/core/src/goal'
+import { guard, type GuardOpts } from './guard'
+import { cookieExchange, startApprovals } from './approval'
+import { createAgentRuntime } from './agent-runtime'
+import { createAgentRoutes } from './routes-agent'
+import { serveFile, staticFor } from './static'
+import { handleGit } from './routes-git'
 
 export interface Deps {
   keyPath?: string
+  dataDir?: string
   baseUrl?: string
   model?: string
   fetch?: typeof fetch
+  /** Project folder the agent may read and write. Defaults to the working directory. */
+  projectRoot?: string
+  /** Port for the approval origin; 0 picks a free one. */
+  approvalPort?: number
+  approvalPollMs?: number
 }
 
 const HEADERS = {
@@ -20,18 +33,51 @@ const HEADERS = {
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: HEADERS })
 
 export function start(port = 0, deps: Deps = {}) {
-  const keyPath = deps.keyPath ?? join(homedir(), '.flisk-code', 'key')
+  const dataDir = deps.dataDir ?? join(homedir(), '.flisk-code')
+  const keyPath = deps.keyPath ?? join(dataDir, 'key')
   const baseUrl = deps.baseUrl ?? 'https://inference.flisk.si'
   const model = deps.model ?? 'flisk-wolf-chat'
   const token = randomBytes(24).toString('hex')
-  const opts = { port, token }
+  // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
+  const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
+
+  // The approval origin is the only minter of approvals (ADR-105). Its secret is never printed.
+  const approvalSecret = randomBytes(24).toString('hex')
+  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret })
+  const chatFn: ChatFn = ({ messages, tools }) => {
+    const key = loadKey(keyPath)
+    if (!key) return Promise.reject(new Error('no key'))
+    return chat({ baseUrl, key, model, messages, tools, fetch: deps.fetch })
+  }
+  const runtime = createAgentRuntime({
+    chat: chatFn,
+    root: deps.projectRoot ?? process.cwd(),
+    dataDir,
+    approvals: approval,
+    pollMs: deps.approvalPollMs,
+  })
+  const agent = createAgentRoutes({
+    openSession: runtime.openSession,
+    goal: { createGoal, start: startGoal },
+    undo: runtime.undo,
+    approvals: { status: approval.status },
+    journalDir: dataDir,
+    runTurn: runtime.runTurn,
+  })
+
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
     async fetch(req) {
+      const { pathname } = new URL(req.url)
+      const pub = await staticFor(req, pathname, opts.port, HEADERS)
+      if (pub) return pub
+      // One-time launch token -> HttpOnly SameSite=Strict cookie. Host and Origin are checked inside exchange().
+      if (pathname === '/session' && req.method === 'POST') return cookies.exchange(req)
       const denied = guard(req, opts)
       if (denied) return denied
-      const { pathname } = new URL(req.url)
+      const routed = await agent(req)
+      if (routed) return routed
       try {
         if (pathname === '/api/status' && req.method === 'GET') return json({ hasKey: loadKey(keyPath) !== null, model })
         if (pathname === '/api/key' && req.method === 'PUT') {
@@ -47,7 +93,8 @@ export function start(port = 0, deps: Deps = {}) {
           const r = await chat({ baseUrl, key, model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch })
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
-        if (pathname === '/') return new Response('flisk-code', { headers: HEADERS })
+        if (pathname === '/api/git') return handleGit(req, opts)
+        if (pathname === '/') return serveFile('index.html', HEADERS)
         return json({ error: 'not found' }, 404)
       } catch (e) {
         let msg = (e as Error).message
@@ -57,11 +104,19 @@ export function start(port = 0, deps: Deps = {}) {
     },
   })
   opts.port = server.port as number
-  return { server, token, url: `http://127.0.0.1:${server.port}` }
+  const cookies = cookieExchange(opts.port)
+  return {
+    server,
+    token,
+    url: `http://127.0.0.1:${server.port}`,
+    /** session.launchToken goes in the URL fragment only; POST /session with {token} exchanges it once for the cookie. */
+    session: cookies,
+    approval: { server: approval.server, url: approval.url, secret: approvalSecret },
+  }
 }
 
 if (import.meta.main) {
   const s = start(7777)
-  // The launch token is never printed. Open the URL with the token in the fragment (#<token>) once; it is consumed on first use.
-  console.log(`flisk-code on ${s.url}  (launch token issued; not printed; one-time, in the URL fragment)`)
+  // The launch token travels only in the URL fragment (never the query string). It is one-time: exchanged at POST /session.
+  console.log(`flisk-code on ${s.url}/index.html#${s.session.launchToken}  (one-time launch link)`)
 }

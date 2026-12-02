@@ -6,7 +6,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 export const APPROVAL_TTL_MS = 10 * 60 * 1000
 export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
 
-export interface ApprovalOpts { port: number; secret: string; now?: () => number }
+export interface ApprovalOpts { port: number; secret: string; now?: () => number; ttlMs?: number }
 interface Entry { payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'> }
 
 const HEADERS = {
@@ -80,13 +80,21 @@ export function cookieExchange(port: number, cookieName = 'fc_session') {
 /** Starts the approval server on 127.0.0.1:port. Returns the minter and status reader. */
 export function startApprovalServer(opts: ApprovalOpts) {
   const now = opts.now ?? Date.now
+  const ttlMs = opts.ttlMs ?? APPROVAL_TTL_MS
   const records = new Map<string, Entry>()
+
+  // Drop records once they have been expired for one more TTL. Decided records keep their 409 until then.
+  function sweep(): void {
+    const t = now()
+    for (const [id, r] of records) if (t >= r.expiresAt + ttlMs) records.delete(id)
+  }
 
   // The only place approval ids are minted: 128 bits, bound to the canonical payload hash.
   function mint(payload: unknown): { approvalId: string; payloadSha256: string } {
+    sweep()
     const approvalId = randomBytes(16).toString('hex')
     const payloadSha256 = payloadHash(payload)
-    records.set(approvalId, { payloadSha256, expiresAt: now() + APPROVAL_TTL_MS, state: 'pending' })
+    records.set(approvalId, { payloadSha256, expiresAt: now() + ttlMs, state: 'pending' })
     return { approvalId, payloadSha256 }
   }
 
@@ -135,5 +143,19 @@ export function startApprovalServer(opts: ApprovalOpts) {
       return json({ error: 'not found' }, 404)
     },
   })
-  return { server, url: `http://127.0.0.1:${server.port}`, mint, status }
+  // Port 0 asks the OS for a free port; the Origin check reads opts.port on every request, so record it.
+  if (opts.port === 0) opts.port = server.port as number
+  return { server, url: `http://127.0.0.1:${server.port}`, mint, status, recordCount: () => records.size }
+}
+
+/** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */
+export function startApprovals(opts: ApprovalOpts) {
+  const s = startApprovalServer(opts)
+  return {
+    server: s.server,
+    url: s.url,
+    secret: opts.secret,
+    status: s.status,
+    open: (payload: unknown): string => s.mint(payload).approvalId,
+  }
 }

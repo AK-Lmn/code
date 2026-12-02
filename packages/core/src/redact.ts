@@ -26,7 +26,8 @@ function keyPattern(knownKeys: readonly string[]): RegExp | null {
   const keys = knownKeys.map((k) => {
     if (k.length === 0) throw new RangeError('redact: empty known key')
     // A key inside the marker would match the marker itself and never settle.
-    if (MARKER.includes(k)) throw new RangeError(`redact: known key is a substring of the marker: ${k}`)
+    // The key is not interpolated: this message can reach model-visible output, and the key is the secret.
+    if (MARKER.includes(k)) throw new RangeError('redact: known key is a substring of the marker')
     return k
   })
   if (keys.length === 0) return null

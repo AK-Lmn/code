@@ -138,6 +138,27 @@ describe('token ceiling', () => {
     expect(charge(b, 0).ok).toBe(true)
   })
 
+  test('a fractional charge counts as a whole token (rounds up)', () => {
+    const r = charge(newBudget(10), 0.5)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.value.used).toBe(1)
+  })
+
+  test('repeated fractional charges cannot bypass the ceiling', () => {
+    let b = newBudget(10)
+    let refused = false
+    for (let i = 0; i < 1000; i++) {
+      const r = charge(b, 0.9)
+      if (!r.ok) {
+        refused = true
+        break
+      }
+      b = r.value
+    }
+    expect(refused).toBe(true)
+    expect(b.used).toBeLessThanOrEqual(b.ceiling)
+  })
+
   test('invalid ceiling throws', () => {
     expect(() => newBudget(-1)).toThrow(RangeError)
     expect(() => newBudget(Number.NaN)).toThrow(RangeError)

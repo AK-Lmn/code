@@ -1,0 +1,585 @@
+/* Desktop shell: window frame, sidebar, top bar, right-hand panels. Loaded after components.css, so
+   layout and chrome rules here win at equal specificity. Reference: 2000px wide, 24px window radius,
+   sidebar ~20% (min 260px), right panel ~24% (min 288px). No inline styles (strict CSP: style-src 'self'). */
+
+body {
+  padding: 0.75rem;
+  background: var(--page);
+  height: 100vh;
+  overflow: hidden;
+}
+
+.window {
+  height: 100%;
+  min-height: 0;
+}
+
+.app {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(16.25rem, 20%) minmax(0, 1fr) minmax(18rem, 24%);
+  background: var(--window);
+  border: 1px solid var(--border);
+  border-radius: 1.5rem;
+  overflow: hidden;
+}
+
+/* Icon-only buttons used in the sidebar and top bar */
+.icon-btn {
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  color: var(--muted);
+  background: transparent;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.icon-button {
+  width: 2.25rem;
+  height: 2.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  color: var(--text-soft);
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: #242424;
+}
+
+.icon-button.active,
+.icon-button[aria-pressed="true"] {
+  background: #2c2c2c;
+  color: var(--text);
+}
+
+.icon-button.open-in {
+  width: auto;
+  padding: 0 0.5rem;
+  gap: 0.375rem;
+}
+
+.icon-button.chip-round {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+}
+
+/* Sidebar */
+.sidebar {
+  background: var(--sidebar);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 1rem 0.75rem 0.75rem;
+  gap: 0.25rem;
+}
+
+.side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.nav-row {
+  width: 100%;
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 0.75rem;
+  border-radius: 0.75rem;
+  background: transparent;
+  color: var(--text);
+  font-size: 1.0625rem;
+  font-weight: 500;
+  text-align: left;
+}
+
+.nav-row:hover:not(:disabled) {
+  background: #222222;
+}
+
+.nav-row:disabled {
+  color: var(--text);
+  opacity: 0.9;
+}
+
+.nav-row .icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--text-soft);
+}
+
+.nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.new-task-row {
+  margin: 0;
+  cursor: text;
+}
+
+.new-task-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 0;
+  font-size: 1.0625rem;
+  font-weight: 500;
+}
+
+.new-task-row input::placeholder {
+  color: var(--text);
+  opacity: 1;
+}
+
+.kbd {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.nav-submit {
+  width: 1.75rem;
+  height: 1.75rem;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--send);
+  color: #fff;
+  flex: none;
+}
+
+.nav-submit:disabled {
+  opacity: 0.4;
+}
+
+/* The arrow appears only once the New Task field has text */
+.new-task-row input:not(:placeholder-shown) ~ .nav-submit {
+  display: inline-flex;
+}
+
+.tasks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 1.25rem 0 0.375rem;
+  padding: 0 0.75rem;
+}
+
+.section-label {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.project-group {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  color: var(--text-soft);
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.project-icon {
+  color: var(--muted);
+}
+
+.project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0.5rem 1.375rem;
+}
+
+.task-row {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task-item {
+  width: 100%;
+  min-height: 2.25rem;
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.5rem 0 0.25rem;
+  border-radius: 0.75rem;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 0.9375rem;
+  text-align: left;
+}
+
+.task-item:hover {
+  background: #222222;
+}
+
+.task-item.active {
+  background: var(--selected);
+  color: var(--text);
+}
+
+.task-lead {
+  position: relative;
+  width: 1rem;
+  height: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.task-dot {
+  position: absolute;
+  left: 0.1875rem;
+  top: 50%;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-top: -0.25rem;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.task-pin {
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.task-item:hover .task-pin {
+  opacity: 1;
+}
+
+.task-item:hover .task-dot {
+  display: none;
+}
+
+.task-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.task-age {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-archive {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.task-item:hover .task-archive {
+  opacity: 1;
+}
+
+.task-item:hover .task-age {
+  display: none;
+}
+
+.task-trail {
+  min-width: 1rem;
+  justify-content: flex-end;
+}
+
+.task-item:hover .task-trail {
+  min-width: 0.9375rem;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.25rem 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #3a3a3a;
+  color: #f2f2f2;
+  font-weight: 600;
+  flex: none;
+}
+
+.account-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+/* Main column */
+.main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  flex: none;
+  height: 4.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 1.25rem;
+  border-bottom: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
+.topbar-nav .icon-button {
+  color: var(--muted);
+}
+
+.topbar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 0.75rem;
+}
+
+.task-heading {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-chips {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.topbar-chip-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.chip {
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--chip-border);
+  background: var(--chip);
+  color: var(--text-soft);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.chip .icon {
+  width: 0.9375rem;
+  height: 0.9375rem;
+  color: var(--muted);
+}
+
+.chip.folder-chip,
+.chip.branch-chip {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chip.chip-round {
+  width: 2rem;
+  padding: 0;
+  justify-content: center;
+}
+
+.topbar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+
+.topbar-actions .icon-button.active {
+  background: #2c2c2c;
+}
+
+/* Side panels: a column of cards; the page scrolls it as a whole */
+.side-panels {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.75rem 0.75rem 0.75rem 0;
+}
+
+.side-panels .card {
+  flex: none;
+}
+
+.side-panels .card-title {
+  color: var(--muted);
+}
+
+/* Reference polish (ZCode look): top bar, chips, sidebar selection, composer */
+.topbar {
+  height: 72px;
+}
+
+.topbar-nav .icon-button,
+.topbar-actions .icon-button {
+  width: 36px;
+  height: 36px;
+}
+
+.topbar .task-heading {
+  font-weight: 600;
+}
+
+.chip,
+.chip.folder-chip,
+.chip.branch-chip {
+  background: #232323;
+  border: 1px solid #333333;
+  border-radius: 999px;
+}
+
+.task-item {
+  border-radius: 12px;
+}
+
+.task-item.active {
+  background: #2a2a2a;
+  color: var(--text);
+  border-radius: 12px;
+}
+
+.task-item.active .task-dot {
+  display: block;
+  background: var(--accent);
+}
+
+.composer {
+  border-radius: 24px;
+}
+
+.composer-row {
+  align-items: center;
+  min-height: 2.25rem;
+  margin-top: 0.625rem;
+}
+
+.composer-row .round-btn,
+.composer-row .send-btn {
+  flex: none;
+}
+
+/* Narrow windows: drop the right column, then tighten the sidebar */
+@media (max-width: 1100px) {
+  .app {
+    grid-template-columns: minmax(14rem, 22%) minmax(0, 1fr);
+  }
+
+  .side-panels {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .topbar {
+    padding: 0 0.75rem;
+  }
+
+  .chip.folder-chip,
+  .chip.branch-chip {
+    display: none;
+  }
+}

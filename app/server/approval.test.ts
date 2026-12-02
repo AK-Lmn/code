@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { request } from 'node:http'
 import { APPROVAL_TTL_MS, canonicalJson, checkHost, checkOrigin, cookieExchange, payloadHash, startApprovalServer } from './approval'
 
 const SECRET = 'a'.repeat(64)
@@ -41,6 +42,42 @@ describe('minting', () => {
     expect(payloadHash({ a: 1, b: { c: [1, 2], d: 'x' } })).toBe(payloadHash({ b: { d: 'x', c: [1, 2] }, a: 1 }))
     expect(payloadHash({ a: 1 })).not.toBe(payloadHash({ a: 2 }))
     expect(canonicalJson({ z: undefined, y: null })).toBe('{"y":null,"z":null}')
+  })
+
+  test('ttlMs option sets the expiry of minted approvals', () => {
+    let clock = 5_000
+    const port = freePort()
+    const s = startApprovalServer({ port, secret: SECRET, now: () => clock, ttlMs: 1_000 })
+    const { approvalId } = s.mint({ tool: 'run_command' })
+    clock += 999
+    expect(s.status(approvalId)).toBe('pending')
+    clock += 1
+    expect(s.status(approvalId)).toBe('expired')
+    s.server.stop(true)
+  })
+
+  test('without ttlMs the default APPROVAL_TTL_MS applies', () => {
+    let clock = 5_000
+    const port = freePort()
+    const s = startApprovalServer({ port, secret: SECRET, now: () => clock })
+    const { approvalId } = s.mint({ tool: 'run_command' })
+    clock += APPROVAL_TTL_MS - 1
+    expect(s.status(approvalId)).toBe('pending')
+    clock += 1
+    expect(s.status(approvalId)).toBe('expired')
+    s.server.stop(true)
+  })
+
+  test('expired and decided records are evicted so the record count stays bounded', () => {
+    let clock = 1_000
+    const port = freePort()
+    const s = startApprovalServer({ port, secret: SECRET, now: () => clock, ttlMs: 1_000 })
+    for (let i = 0; i < 5_000; i++) {
+      s.mint({ i })
+      clock += 1_000
+    }
+    expect(s.recordCount()).toBeLessThanOrEqual(4)
+    s.server.stop(true)
   })
 })
 
@@ -166,10 +203,30 @@ describe('cross-origin POST rejection (ADR-105 test a)', () => {
   })
 
   test('bad Host gets 403 on every route', async () => {
-    const { origin, stop } = boot()
-    const req = new Request(`${origin}/approve`, { method: 'POST', headers: { host: 'evil.test' } })
-    expect(checkHost(req, Number(new URL(origin).port))?.status).toBe(403)
-    stop()
+    const { port, stop } = boot()
+    try {
+      // Raw node:http so the Host header is sent exactly as written (fetch would normalise it).
+      const sendRaw = (method: string, path: string) =>
+        new Promise<number>((resolve) => {
+          const req = request(
+            {
+              host: '127.0.0.1', port, method, path,
+              headers: { host: 'evil.test', origin: `http://127.0.0.1:${port}`, 'x-approval-nonce': SECRET, 'content-type': 'application/json' },
+            },
+            (res) => { res.resume(); resolve(res.statusCode ?? 0) },
+          )
+          req.on('error', () => resolve(0))
+          req.end(JSON.stringify({ approvalId: 'f'.repeat(32), payloadSha256: 'x', nonce: SECRET }))
+        })
+      expect(await sendRaw('POST', '/approve')).toBe(403)
+      expect(await sendRaw('POST', '/deny')).toBe(403)
+      expect(await sendRaw('GET', '/anything')).toBe(403)
+      // The helper itself still returns 403 for a bad Host.
+      const req = new Request(`http://127.0.0.1:${port}/approve`, { method: 'POST', headers: { host: 'evil.test' } })
+      expect(checkHost(req, port)?.status).toBe(403)
+    } finally {
+      stop()
+    }
   })
 })
 

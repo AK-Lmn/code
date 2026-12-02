@@ -1,0 +1,96 @@
+import { describe, expect, test } from 'bun:test'
+import { EXIT, dispatch, readVersion } from './subcommands'
+
+describe('dispatch default and start', () => {
+  test('empty argv starts the launcher with no args', () => {
+    expect(dispatch([])).toEqual({ kind: 'start', argv: [] })
+  })
+  test('a leading flag keeps the old start behaviour', () => {
+    expect(dispatch(['--port', '7777', '--open'])).toEqual({ kind: 'start', argv: ['--port', '7777', '--open'] })
+  })
+  test('explicit start passes the rest through', () => {
+    expect(dispatch(['start', '--port=8080'])).toEqual({ kind: 'start', argv: ['--port=8080'] })
+  })
+  test('bare start has no args', () => {
+    expect(dispatch(['start'])).toEqual({ kind: 'start', argv: [] })
+  })
+  test('--help with no command reaches the start parser', () => {
+    expect(dispatch(['--help'])).toEqual({ kind: 'start', argv: ['--help'] })
+  })
+})
+
+describe('dispatch doctor', () => {
+  test('doctor with no args', () => {
+    expect(dispatch(['doctor'])).toEqual({ kind: 'doctor', argv: [] })
+  })
+  test('doctor passes --port through to its parser', () => {
+    expect(dispatch(['doctor', '--port', '9000'])).toEqual({ kind: 'doctor', argv: ['--port', '9000'] })
+  })
+})
+
+describe('dispatch version', () => {
+  test('version word', () => {
+    expect(dispatch(['version'])).toEqual({ kind: 'version' })
+  })
+  test('--version and -v alias version when alone', () => {
+    expect(dispatch(['--version'])).toEqual({ kind: 'version' })
+    expect(dispatch(['-v'])).toEqual({ kind: 'version' })
+  })
+  test('version with extra arguments is a usage error', () => {
+    const r = dispatch(['version', 'now'])
+    expect(r.kind).toBe('usage')
+    if (r.kind === 'usage') expect(r.error).toContain('version takes no arguments')
+  })
+})
+
+describe('dispatch unknown words', () => {
+  test('unknown command word is a usage error naming it', () => {
+    expect(dispatch(['serve'])).toEqual({ kind: 'usage', error: 'unknown command: serve' })
+  })
+  test('command words are case sensitive', () => {
+    expect(dispatch(['Doctor']).kind).toBe('usage')
+  })
+})
+
+describe('exit codes', () => {
+  test('ok is 0, check failure is 1, usage is 2', () => {
+    expect(EXIT).toEqual({ ok: 0, fail: 1, usage: 2 })
+  })
+})
+
+describe('readVersion', () => {
+  const fake = (text: string) => (path: string) => {
+    expect(path).toBe('/repo/package.json')
+    return text
+  }
+
+  test('reads the version field through the injected reader', () => {
+    expect(readVersion(fake('{"name":"x","version":"1.2.3"}'), '/repo/package.json')).toEqual({
+      ok: true,
+      version: '1.2.3',
+    })
+  })
+  test('unreadable file is an error, not a throw', () => {
+    const r = readVersion(() => {
+      throw new Error('ENOENT')
+    }, '/repo/package.json')
+    expect(r).toEqual({ ok: false, error: 'cannot read version from /repo/package.json' })
+  })
+  test('invalid JSON is an error', () => {
+    expect(readVersion(fake('{not json'), '/repo/package.json').ok).toBe(false)
+  })
+  test('missing version field is an error', () => {
+    expect(readVersion(fake('{"name":"x"}'), '/repo/package.json')).toEqual({
+      ok: false,
+      error: 'no version field in /repo/package.json',
+    })
+  })
+  test('empty or non-string version is an error', () => {
+    expect(readVersion(fake('{"version":""}'), '/repo/package.json').ok).toBe(false)
+    expect(readVersion(fake('{"version":2}'), '/repo/package.json').ok).toBe(false)
+  })
+  test('JSON null or a bare number is an error, not a crash', () => {
+    expect(readVersion(fake('null'), '/repo/package.json').ok).toBe(false)
+    expect(readVersion(fake('5'), '/repo/package.json').ok).toBe(false)
+  })
+})

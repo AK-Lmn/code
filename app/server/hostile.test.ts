@@ -79,3 +79,44 @@ test('11. SSE-like GET without token is 403', async () => {
   expect((await raw({ path: '/api/events', headers: { host: `127.0.0.1:${port}` } })).status).toBe(403)
 })
 test.todo('11b. SSE with a valid bearer token but no session cookie is 401 (ADR-121 D3): no cookie exchange or SSE route exists yet')
+
+// Browser session (ADR-121 D3): the one-time launch token is exchanged at POST /session for an HttpOnly cookie.
+function rawFull(opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string }) {
+  return new Promise<{ status: number; setCookie: string; body: string }>((resolve) => {
+    const req = request(
+      { host: '127.0.0.1', port, method: opts.method ?? 'GET', path: opts.path ?? '/', headers: opts.headers ?? {} },
+      (res) => {
+        let body = ''
+        res.setEncoding('utf8')
+        res.on('data', (c) => { body += c })
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, setCookie: String(res.headers['set-cookie'] ?? ''), body }))
+      },
+    )
+    req.on('error', () => resolve({ status: 0, setCookie: '', body: '' }))
+    req.end(opts.body)
+  })
+}
+const hostOnly = { host: `127.0.0.1:${port}` }
+const exchange = (token: string) =>
+  rawFull({
+    method: 'POST',
+    path: '/session',
+    headers: { ...hostOnly, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  })
+
+test('12. no credentials: GET / is 403; the launch token is exchanged once for an HttpOnly SameSite=Strict cookie that opens / and the API', async () => {
+  expect((await rawFull({ headers: hostOnly })).status).toBe(403)
+  const r = await exchange(s.session.launchToken)
+  expect(r.status).toBe(200)
+  expect(r.setCookie).toMatch(/^fc_session=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/)
+  const cookie = r.setCookie.split(';')[0]
+  expect((await rawFull({ headers: { ...hostOnly, cookie } })).status).toBe(200)
+  expect((await rawFull({ path: '/api/status', headers: { ...hostOnly, cookie } })).status).toBe(200)
+  expect((await exchange(s.session.launchToken)).status).toBe(403) // one-time: a second use is refused
+})
+
+test('13. a forged session cookie is 403 on API routes, and the launch token is never accepted in a query string', async () => {
+  expect((await rawFull({ path: '/api/status', headers: { ...hostOnly, cookie: `fc_session=${'a'.repeat(64)}` } })).status).toBe(403)
+  expect((await rawFull({ path: `/?token=${s.session.launchToken}`, headers: hostOnly })).status).toBe(403)
+})

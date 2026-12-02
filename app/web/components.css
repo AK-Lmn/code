@@ -1,0 +1,960 @@
+/* Tokens, base reset, transcript, composer and side-panel components. Loaded before styles.css.
+   Dark ZCode-style desktop reference. Sizes are rem: the root is 16px at 2000px wide (1rem = 16px there),
+   with a 12px floor. Plain CSS, no runtime deps, no inline styles (strict CSP). */
+
+:root {
+  color-scheme: dark;
+  font-size: clamp(12px, 0.8vw, 16px);
+  font-family: -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", Roboto, system-ui, sans-serif;
+  --page: #0e0e0e;
+  --window: #161616;
+  --sidebar: #181818;
+  --panel: #1e1e1e;
+  --surface: #232323;
+  --surface-alt: #2a2a2a;
+  --raised: #2c2c2c;
+  --chip: #232323;
+  --chip-border: #2f2f2f;
+  --text: #e6e6e6;
+  --text-soft: #c2c2c2;
+  --selected: #2a2a2a;
+  --radius: 0.75rem;
+  --muted: #7d7d7d;
+  --border: #2a2a2a;
+  --hairline: #262626;
+  --field-border: #333333;
+  --accent: #3b9cff;
+  --send: #1f8fd1;
+  --ok: #3fb950;
+  --warn: #e3b341;
+  --danger: #ff6b6b;
+  --danger-bg: #3a1f1f;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--page);
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 0.875rem;
+}
+
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* Inline icons: 18px box, stroke comes from the sprite (currentColor) */
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  vertical-align: middle;
+}
+
+.chevron {
+  width: 0.875rem;
+  height: 0.875rem;
+  opacity: 0.75;
+}
+
+.hairline {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  margin: 0.875rem 0;
+}
+
+/* Transcript */
+.transcript-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.transcript {
+  width: 100%;
+  max-width: 60rem;
+  padding: 2rem 1.5rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.message-label {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.message-text {
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message.user .message-text {
+  align-self: flex-end;
+  max-width: 85%;
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+}
+
+.inline-code {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  background: var(--surface-alt);
+  border-radius: 0.375rem;
+  padding: 0.125rem 0.375rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Collapsible "Worked for ..." block with a bottom hairline */
+.steps {
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: 0.75rem;
+}
+
+.steps-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.steps-summary::-webkit-details-marker {
+  display: none;
+}
+
+.steps[open] > .steps-summary .chevron {
+  transform: rotate(180deg);
+}
+
+.steps-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding-top: 0.875rem;
+}
+
+/* Tool-activity lines: icon, bold verb, muted detail */
+.activity-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  min-width: 0;
+}
+
+.activity-icon {
+  margin-top: 0.1875rem;
+  color: var(--muted);
+}
+
+.activity-verb {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.activity-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+.inline-code.command {
+  font-size: 0.8125rem;
+  color: var(--text-soft);
+}
+
+.failed {
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.stat-add {
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-del {
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+}
+
+/* File chips with a coloured type badge */
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  min-width: 0;
+  background: #242424;
+  border: 1px solid var(--chip-border);
+  border-radius: 0.5rem;
+  padding: 0.125rem 0.5rem 0.125rem 0.25rem;
+  color: var(--text-soft);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.file-type {
+  flex: none;
+  min-width: 1.25rem;
+  height: 1.125rem;
+  padding: 0 0.25rem;
+  border-radius: 0.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.5625rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #3a3a3a;
+  color: #e6e6e6;
+}
+
+.file-type.kind-js {
+  background: #e9c46a;
+  color: #1a1a1a;
+}
+
+.file-type.kind-ts {
+  background: #3b82f6;
+  color: #ffffff;
+}
+
+.file-type.kind-json {
+  background: #9ca3af;
+  color: #1a1a1a;
+}
+
+.file-type.kind-md {
+  background: #60a5fa;
+  color: #0b1a2e;
+}
+
+.file-type.kind-css {
+  background: #a78bfa;
+  color: #1a1030;
+}
+
+.file-type.kind-html {
+  background: #fb923c;
+  color: #2a1404;
+}
+
+.file-type.kind-yml {
+  background: #f472b6;
+  color: #2a0a1a;
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Composer: rounded box with input, mode / model / effort pills and send */
+.composer {
+  flex: none;
+  width: calc(100% - 3rem);
+  max-width: 60rem;
+  margin: 0 auto 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius);
+  padding: 1rem 1.125rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.composer textarea {
+  width: 100%;
+  min-height: 2.75rem;
+  max-height: 12rem;
+  resize: none;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 0.25rem;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.composer textarea::placeholder {
+  color: #7a7a7a;
+}
+
+.composer-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.composer-spacer {
+  flex: 1 1 auto;
+}
+
+.composer-spinner {
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  border: 2px solid #4a4a4a;
+  border-top-color: var(--text-soft);
+  margin: 0 0.25rem;
+}
+
+.round-btn {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--raised);
+  color: var(--text);
+}
+
+.round-btn:hover:not(:disabled) {
+  background: #363636;
+}
+
+.send-btn {
+  width: 2.5rem;
+  height: 2.5rem;
+  background: var(--send);
+  color: #ffffff;
+}
+
+.send-btn:hover:not(:disabled) {
+  background: #2aa0e4;
+}
+
+.select-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2.25rem;
+  padding: 0 0.75rem;
+  border-radius: 999px;
+  color: var(--text-soft);
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.select-pill:hover {
+  background: #2c2c2c;
+}
+
+.select-pill select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  outline: none;
+  cursor: pointer;
+}
+
+.select-pill select option {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.select-pill .icon:not(.chevron) {
+  width: 1rem;
+  height: 1rem;
+}
+
+#composer-status {
+  margin: 0.5rem 0 0;
+  font-size: 0.8125rem;
+}
+
+/* Right-hand cards */
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+}
+
+.card-title {
+  margin: 0 0 0.625rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.sub-heading {
+  margin: 0.875rem 0 0.5rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.git-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.git-icon,
+.git-chevron {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  color: var(--muted);
+}
+
+.git-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-trail {
+  font-size: 0.9375rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 55%;
+}
+
+.git-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.git-change {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 0;
+  min-width: 0;
+}
+
+/* Git tools card: rows sit on 44px, the group split is a #2a2a2a hairline, and the hint stays dim. */
+#git-panel .hairline {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid #2a2a2a;
+}
+
+.git-row .git-trail.muted {
+  flex: 0 1 auto;
+  font-size: 15px;
+}
+
+.git-hint {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.goal-head {
+  display: flex;
+  justify-content: flex-end;
+  margin: -0.25rem 0 0.25rem;
+}
+
+.goal-state {
+  font-size: 0.9375rem;
+  color: var(--muted);
+}
+
+.goal-state.tone-busy {
+  color: var(--accent);
+}
+
+.goal-state.tone-ok {
+  color: var(--ok);
+}
+
+.goal-state.tone-stopped {
+  color: var(--warn);
+}
+
+.goal-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  background: var(--raised);
+  border-radius: var(--radius);
+  padding: 1rem;
+  margin-top: 0.5rem;
+}
+
+.goal-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.125rem;
+  color: var(--text);
+}
+
+.goal-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.goal-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.goal-meta {
+  margin: 0.375rem 0 0;
+  font-size: 0.875rem;
+}
+
+progress {
+  display: block;
+  width: 100%;
+  height: 0.375rem;
+  margin: 0.5rem 0 0.375rem;
+  accent-color: var(--ok);
+  border-radius: 999px;
+}
+
+.checklist {
+  list-style: none;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.checklist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.check-mark {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.0625rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.checklist li.todo .check-mark {
+  border: 1.5px solid #555;
+  border-radius: 50%;
+}
+
+.check-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--ok);
+}
+
+.checklist li.done .check-label {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: #5a5a5a;
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+/* Approvals sit below a hairline. With nothing waiting they shrink to the one dim line the renderer prints. */
+.approvals-block:not(:has(.approval)) .sub-heading,
+.approvals-block:not(:has(.approval)) .approval-hint {
+  display: none;
+}
+
+.approvals-block:not(:has(.approval)) #approval-cards {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.approval {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #1a1a1a;
+  font-size: 0.875rem;
+}
+
+.approval.expired {
+  opacity: 0.55;
+}
+
+.approval code {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.changes-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  font-size: 1rem;
+}
+
+.changes-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.changes-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+
+.change-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--hairline);
+  font-size: 0.875rem;
+}
+
+.change-row .file-chip {
+  flex: 1 1 auto;
+}
+
+.undo-btn {
+  width: 100%;
+  margin-top: 0.875rem;
+  height: 2.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  background: var(--surface-alt);
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.undo-btn:hover:not(:disabled) {
+  background: #333;
+}
+
+.undo-icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.result {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 0.875rem;
+}
+
+.result.refused {
+  background: var(--danger-bg);
+}
+
+.result p {
+  margin: 0.25rem 0 0;
+}
+
+/* Rules for classes panels.js emits (contract): changes card, file list, unknown file kind, task and goal states */
+.changes-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.file-type.kind-file {
+  background: #3a3a3a;
+  color: #e6e6e6;
+}
+
+.task-item.state-idle {
+  color: var(--text-soft);
+}
+
+.task-item.state-running .task-age {
+  color: var(--accent);
+}
+
+.task-item.state-done .task-age {
+  color: var(--ok);
+}
+
+.task-item.state-stopped .task-age {
+  color: var(--warn);
+}
+
+.goal-state.tone-idle {
+  color: var(--muted);
+}
+
+/* Backend badge (ADR-120): text only, tone from the badge view-model */
+.backend-badge {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.backend-badge.ok {
+  color: var(--ok);
+}
+
+.backend-badge.warn {
+  color: var(--warn);
+}
+
+/* Step groups inside a steps block (M1/M2 grouping) and the pinned task row */
+.step-group + .step-group {
+  margin-top: 0.5rem;
+}
+
+.step-group-label {
+  margin-bottom: 0.25rem;
+}
+
+.task-item.pinned .task-title {
+  font-weight: 600;
+}
+
+.git-draft {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  color: var(--text-soft);
+}
+
+/* Reference match (ZCode git card, branch chip, backend badge, composer spacing).
+   These refine the rules above; the earlier rules stay in place. */
+#git-panel .git-row,
+#git-panel .git-change {
+  min-height: 44px;
+}
+
+#git-panel .git-row + .git-row,
+#git-panel .git-list > li + li {
+  border-top: 1px solid #2a2a2a;
+}
+
+.git-icon,
+.git-chevron {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  color: #6b6b6b;
+  opacity: 0.85;
+}
+
+/* Branch chip: a pill that truncates with an ellipsis. The branch name is a bare text node,
+   so the chip is inline-block (a flex box would not ellipsize its anonymous text item). */
+.chip.branch-chip {
+  display: inline-block;
+  max-width: 14rem;
+  min-width: 0;
+  line-height: 2rem;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip.branch-chip .icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  margin: 0 0.375rem 0 0;
+}
+
+.chip.branch-chip .icon:last-child {
+  margin: 0 0 0 0.375rem;
+}
+
+/* Backend badge: a smaller, dim pill */
+.backend-badge {
+  font-size: 0.6875rem;
+  line-height: 1.25;
+  font-weight: 500;
+  padding: 0 0.4375rem;
+  border-radius: 999px;
+  border-color: #3a3a3a;
+  opacity: 0.7;
+}
+
+/* Composer controls: tighter pills and round buttons, even gaps */
+.composer-row {
+  gap: 0.375rem;
+}
+
+.composer-row .select-pill {
+  height: 2rem;
+  padding: 0 0.5rem;
+  gap: 0.25rem;
+}
+
+.composer-row .round-btn {
+  width: 2rem;
+  height: 2rem;
+}
+
+.composer-row .send-btn {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+.sr-only,
+.task-pinned-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Narrow windows: the badge keeps its text on one line and the composer controls wrap instead of squeezing it. */
+.backend-badge {
+  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.composer-controls,
+.composer-row {
+  flex-wrap: wrap;
+}

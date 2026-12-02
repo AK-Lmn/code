@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>flisk-code</title>
+    <link rel="stylesheet" href="./components.css" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <!-- Icon sprite: inline SVG symbols referenced with <use href="#i-…">. Zero size, no inline style. -->
+    <svg class="icon-sprite" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-plus" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5M5 12l7-7 7 7" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" /></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15 18l-6-6 6-6" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 18l6-6-6-6" /></symbol>
+      <symbol id="i-sidebar" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></g></symbol>
+      <symbol id="i-panel-right" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M15 4v16" /></g></symbol>
+      <symbol id="i-archive" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" /></g></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M9 3h6l-1 6 4 4H6l4-4zM12 17v4" /></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3" /><circle cx="12" cy="12" r="8" stroke-dasharray="3 2.5" /></g></symbol>
+      <symbol id="i-git-branch" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3v12" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></g></symbol>
+      <symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></g></symbol>
+      <symbol id="i-changes" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M5 8h6M8 5v6M5 16h6M15 16h4M15 8h4" /></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M7 9l3 3-3 3M13 15h4" /></g></symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v7M10 10.5V6a2 2 0 0 0-4 0v8M6 14l-1.5-1.5a2 2 0 0 0-3 2.6L6 20h9a4 4 0 0 0 4-4v-3" /></symbol>
+      <symbol id="i-effort" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M5 19v-3M10 19v-6M15 19v-10M20 19V5" /></symbol>
+      <symbol id="i-check-circle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9" /><path d="M8 12.5l2.5 2.5L16 9.5" /></g></symbol>
+      <symbol id="i-commit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.5" /><path d="M3 12h5.5M15.5 12H21" /></g></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" d="M5 12h.01M12 12h.01M19 12h.01" /></symbol>
+      <symbol id="i-open-app" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6" /></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" /></symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></g></symbol>
+    </svg>
+
+    <div class="window">
+      <div class="app">
+        <!-- Left sidebar: new task, project folder with task list, account footer -->
+        <aside class="sidebar" aria-label="Tasks">
+          <nav class="side-nav" aria-label="Primary">
+            <form id="new-task-form" class="nav-row new-task-row">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus" /></svg>
+              <label for="new-task-text" class="visually-hidden">New task goal</label>
+              <input id="new-task-text" name="text" type="text" maxlength="500" placeholder="New Task" required />
+              <kbd class="kbd" aria-hidden="true">⌘N</kbd>
+              <button type="submit" class="nav-submit" aria-label="Start task">
+                <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-arrow-up" /></svg>
+              </button>
+            </form>
+            <button type="button" class="nav-row" disabled>
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-folder" /></svg>
+              <span class="nav-label">Open Workspace</span>
+            </button>
+            <button type="button" class="nav-row" disabled>
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-target" /></svg>
+              <span class="nav-label">Skills</span>
+            </button>
+          </nav>
+
+          <div class="tasks-head">
+            <h2 class="section-label">Tasks</h2>
+            <button type="button" class="icon-btn" aria-label="Archive tasks" disabled>
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-archive" /></svg>
+            </button>
+          </div>
+
+          <p id="sidebar-status" class="muted small" role="status"></p>
+          <ul id="task-list" class="task-list"></ul>
+
+          <footer class="sidebar-footer">
+            <span class="avatar" aria-hidden="true">R</span>
+            <span class="account-name">Ryan Bot</span>
+            <button type="button" class="icon-btn" aria-label="Settings" disabled>
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gear" /></svg>
+            </button>
+          </footer>
+        </aside>
+
+        <main class="main">
+          <!-- Top bar: window controls, task title, chips, tool buttons -->
+          <header class="topbar">
+            <!-- Nav buttons, chips and tool buttons are built by panels.js into these containers -->
+            <div id="topbar-nav" class="topbar-nav"></div>
+            <div class="topbar-title">
+              <h1 id="transcript-title" class="visually-hidden">Transcript</h1>
+              <p id="active-title" class="task-heading">No task selected</p>
+            </div>
+            <div id="topbar-chips" class="topbar-chips"></div>
+          </header>
+
+          <!-- Transcript: the centre column, rows are rendered by panels.js -->
+          <section class="transcript-panel" aria-labelledby="transcript-title">
+            <div id="transcript" class="transcript" aria-live="polite"></div>
+          </section>
+
+          <!-- Composer: rounded box with input, permission and model controls, send button -->
+          <form id="composer" class="composer">
+            <label for="composer-text" class="visually-hidden">Message</label>
+            <textarea id="composer-text" name="content" rows="2" maxlength="8000" placeholder="Ask for follow-up changes"></textarea>
+            <div class="composer-row">
+              <button type="button" class="round-btn composer-add" aria-label="Add attachment" disabled>
+                <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plus" /></svg>
+              </button>
+              <label class="select-pill">
+                <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-hand" /></svg>
+                <span class="visually-hidden">Mode</span>
+                <select id="mode" name="mode">
+                  <option value="plan">Plan</option>
+                  <option value="ask">Ask before changes</option>
+                </select>
+                <svg class="icon chevron" aria-hidden="true" focusable="false"><use href="#i-chevron-down" /></svg>
+              </label>
+              <span class="composer-spacer" aria-hidden="true"></span>
+              <span class="composer-spinner" aria-hidden="true"></span>
+              <label class="select-pill" title="Model not available yet">
+                <span class="visually-hidden">Model</span>
+                <select id="model" name="model" disabled>
+                  <option value="flisk-wolf-chat">flisk-wolf-chat</option>
+                </select>
+                <svg class="icon chevron" aria-hidden="true" focusable="false"><use href="#i-chevron-down" /></svg>
+              </label>
+              <span id="backend-badge" class="backend-badge warn" role="status">may fall back to third-party models</span>
+              <label class="select-pill" title="Effort not available yet">
+                <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-effort" /></svg>
+                <span class="visually-hidden">Effort</span>
+                <select id="effort" name="effort" disabled>
+                  <option value="low">Low</option>
+                  <option value="medium" selected>Medium</option>
+                  <option value="high">High</option>
+                </select>
+                <svg class="icon chevron" aria-hidden="true" focusable="false"><use href="#i-chevron-down" /></svg>
+              </label>
+              <button id="send" type="submit" class="round-btn send-btn" aria-label="Send">
+                <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-arrow-up" /></svg>
+              </button>
+            </div>
+            <p id="composer-status" class="muted" role="status"></p>
+          </form>
+        </main>
+
+        <!-- Right column: exactly three cards in order: git tools, goal, progress -->
+        <aside class="side-panels" aria-label="Task details">
+          <section class="card git-card" aria-labelledby="git-title">
+            <h2 id="git-title" class="card-title">Git tools</h2>
+            <div id="git-panel"></div>
+            <hr class="hairline" />
+            <div id="change-summary"></div>
+            <button id="undo-button" type="button" class="danger undo-btn" hidden>
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo" /></svg>
+              <span>Undo changes</span>
+            </button>
+            <div id="undo-result"></div>
+            <hr class="hairline" />
+            <section class="approvals-block" aria-label="Approvals">
+              <h3 class="sub-heading">Approvals</h3>
+              <p class="muted small approval-hint">Decide approvals on the approval page. This page only shows them.</p>
+              <div id="approval-cards" class="cards"></div>
+            </section>
+          </section>
+
+          <section class="card goal-section" aria-labelledby="goal-title">
+            <h2 id="goal-title" class="card-title">Goal</h2>
+            <div id="goal-panel"></div>
+          </section>
+
+          <section class="card progress-section" aria-labelledby="progress-title">
+            <h2 id="progress-title" class="card-title">Progress</h2>
+            <div id="progress-panel"></div>
+          </section>
+        </aside>
+      </div>
+    </div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

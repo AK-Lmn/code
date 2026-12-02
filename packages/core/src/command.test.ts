@@ -49,6 +49,38 @@ test('rejects non-array, empty, non-string and empty-program argv', () => {
   expect(validateCommand(['ls', null], ROOT).ok).toBe(false)
   expect(validateCommand([''], ROOT).ok).toBe(false)
 })
+test('denies inline code on versioned interpreter names and attached flags (ADR-114 s.2)', () => {
+  const bypass: string[][] = [
+    ['python3.12', '-c', 'print(1)'], ['python3', '-cprint(1)'], ['node22', '-e', '1'],
+    ['node', '--require', 'x.js'], ['node', '--import=x.mjs'], ['python3.12', '-Sc', 'x'],
+    ['bun', '-eprint(1)'], ['/usr/bin/python3.12', '-c', 'x'], ['perl5.36', '-e', '1'],
+    ['deno1.4', 'eval', '1'],
+  ]
+  for (const argv of bypass) expect(validateCommand(argv, ROOT).ok).toBe(false)
+})
+test('denies inline code on Debian aliases and Windows-style interpreter variants', () => {
+  const aliases: string[][] = [
+    ['nodejs', '-e', 'process.exit(0)'], ['nodejs', '--eval=x'], ['nodejs22', '-p', '1'],
+    ['python3w', '-c', 'x'], ['pythonw', '-c', 'x'], ['perl5', '-e', '1'],
+  ]
+  for (const argv of aliases) expect(validateCommand(argv, ROOT).ok).toBe(false)
+  expect(validateCommand(['nodejs', '--version'], ROOT)).toEqual({ ok: true })
+})
+test('denies shells missing from SHELLS, find -exec family and git config-run flags (ADR-114 s.1-2)', () => {
+  const denied: string[][] = [
+    ['ash', '-c', 'id'], ['mksh', '-c', 'id'], ['yash', '-c', 'id'], ['rbash', '-c', 'id'], ['/bin/ash', '-c', 'id'],
+    ['find', '.', '-exec', 'sh', '-c', 'id', ';'], ['find', '.', '-execdir', 'sh', '-c', 'id', ';'],
+    ['find', '.', '-ok', 'id', ';'], ['find', '.', '-okdir', 'id', ';'],
+    ['git', '-c', 'core.pager=sh -c id', 'log'], ['git', '--config-env=core.pager=X', 'log'],
+    ['git', '--config-env', 'core.pager=X', 'log'], ['git', '--exec-path=/tmp/x', 'status'],
+  ]
+  for (const argv of denied) expect(validateCommand(argv, ROOT).ok).toBe(false)
+  expect(validateCommand(['find', '.', '-name', '*.ts', '-type', 'f'], ROOT)).toEqual({ ok: true })
+  expect(validateCommand(['git', 'log', '-n', '3'], ROOT)).toEqual({ ok: true })
+  for (const argv of [['luajit', '-e', '1'], ['pypy3', '-c', 'x'], ['jruby', '-e', '1'], ['tclsh', 'x']]) {
+    expect(validateCommand(argv, ROOT).ok).toBe(argv[0] === 'tclsh' ? true : false)
+  }
+})
 test('cwd must be the project root; the model cannot pick another', () => {
   expect(validateCommand(['ls'], ROOT, ROOT)).toEqual({ ok: true })
   expect(validateCommand(['ls'], ROOT, '/etc').ok).toBe(false)
@@ -56,6 +88,29 @@ test('cwd must be the project root; the model cannot pick another', () => {
 })
 test('project root must be absolute', () => {
   expect(validateCommand(['ls'], 'demo').ok).toBe(false)
+})
+test('denies programs that exec another program: wrappers, awk, npx/bunx, git run-subcommands, sed e, make -f', () => {
+  const escapes: string[][] = [
+    ['npx', '-y', 'left-pad'], ['npx', '--yes', 'x'], ['npx', '-p', 'evil', 'x'], ['npx', '--package=evil', 'x'],
+    ['npx', '-c', 'id'], ['npx', '--call=id'],
+    ['bunx', 'cowsay', 'hi'], ['pnpx', 'x'], ['uvx', 'x'], ['pipx', 'run', 'x'],
+    ['awk', 'BEGIN{system("id")}'], ['gawk', 'BEGIN{system("id")}'], ['mawk', 'BEGIN{system("id")}'], ['nawk', 'x'],
+    ['git', 'submodule', 'foreach', 'id'], ['git', 'bisect', 'run', 'sh', 'x'],
+    ['git', 'rebase', '--exec', 'id', 'main'], ['git', 'rebase', '-x', 'id'], ['git', 'rebase', '--exec=id'],
+    ['git', 'filter-branch', '--tree-filter', 'id'], ['git', 'difftool', '--extcmd=id'], ['git', 'help', '-w', 'status'],
+    ['sed', '1e id', 'x'], ['sed', 'e id'], ['sed', 'p;e id', 'x'], ['sed', '-e', '1e id', 'x'], ['sed', '-ne', 'e id'],
+    ['sed', '--expression=1e id', 'x'], ['sed', '-f', 'x.sed', 'x'],
+    ['make', '-f', 'x'], ['make', '--file=x'], ['make', '-C', '/etc'], ['make', '--directory=/etc'],
+    ['make', '--eval=x'], ['make', 'X=$(shell id)'],
+  ]
+  for (const argv of escapes) expect(validateCommand(argv, ROOT).ok).toBe(false)
+})
+test('still allows the project-local forms of those programs', () => {
+  const local: string[][] = [
+    ['npx', 'tsc', '--noEmit'], ['make', 'test'], ['git', 'rebase', 'main'], ['git', 'submodule', 'status'],
+    ['sed', 's/foo/bar/', 'src/e.ts'], ['sed', '-n', '1p', 'x'],
+  ]
+  for (const argv of local) expect(validateCommand(argv, ROOT)).toEqual({ ok: true })
 })
 test('runCommand rejects a denied argv before spawning', async () => {
   await expect(runCommand(['sh', '-c', 'echo hi'], { root: ROOT })).rejects.toBeInstanceOf(CommandDenied)
@@ -131,4 +186,35 @@ test('reports exit code and stderr for a failing argv', async () => {
   expect(r.code).toBe(3)
   expect(r.stderr).toContain('boom')
   expect(r.cancelled).toBe(false)
+})
+
+test('multibyte UTF-8 split across pipe chunks is decoded without U+FFFD', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cmd-utf8-'))
+  const file = join(dir, 'euro.txt')
+  writeFileSync(file, '€'.repeat(300_000), 'utf8') // 900,000 bytes: spans many 64 KiB pipe chunks
+  const r = await runCommand(['cat', file], { root: dir, source: { PATH: process.env.PATH } })
+  expect(r.stdout.includes('�')).toBe(false)
+  expect(r.stdout.length).toBe(300_000)
+  expect(r.stdout).toBe('€'.repeat(300_000))
+})
+
+// Regression: ordinary project test commands must pass; only real inline code is denied (ADR-114 s.2).
+test('allows ordinary python test flags after -m (pytest -c, -rA, -p)', () => {
+  expect(validateCommand(['python3', '-m', 'pytest', '-c', 'pytest.ini'], ROOT)).toEqual({ ok: true })
+  expect(validateCommand(['python3', '-m', 'pytest', '-rA'], ROOT)).toEqual({ ok: true })
+  expect(validateCommand(['python3', '-m', 'pytest', '-p', 'no:cacheprovider'], ROOT)).toEqual({ ok: true })
+  expect(validateCommand(['python3', '-W', 'ignore', '-m', 'pytest'], ROOT)).toEqual({ ok: true })
+})
+test('denies python inline code even after value-taking options (-W, -X)', () => {
+  expect(validateCommand(['python3', '-W', 'ignore', '-c', 'x'], ROOT).ok).toBe(false)
+  expect(validateCommand(['python3', '-Wignore', '-c', 'x'], ROOT).ok).toBe(false)
+  expect(validateCommand(['python3', '-X', 'dev', '-c', 'x'], ROOT).ok).toBe(false)
+  expect(validateCommand(['python3', '-W', 'ignore', '-Sc', 'x'], ROOT).ok).toBe(false)
+})
+test('p, r and E are inline only for the interpreters that mean inline code', () => {
+  expect(validateCommand(['perl', '-Mstrict', 'x.pl'], ROOT)).toEqual({ ok: true })
+  expect(validateCommand(['ruby', '-rjson', 'script.rb'], ROOT)).toEqual({ ok: true })
+  expect(validateCommand(['ruby', '-rjson', '-e', '1'], ROOT).ok).toBe(false)
+  expect(validateCommand(['node', '--title', 'x', '-e', '1'], ROOT).ok).toBe(false)
+  expect(validateCommand(['node', '-C', 'dev', '-e', '1'], ROOT).ok).toBe(false)
 })

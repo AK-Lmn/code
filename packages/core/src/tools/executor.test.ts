@@ -1,0 +1,228 @@
+import { beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Mode } from '../gate'
+import { CLEAN, type TaintState } from '../modes'
+import { Session, type ToolCall } from '../session'
+import { createExecutor, type ExecutorState } from './executor'
+import type { ToolEnv } from './registry'
+import type { FetchRequest, FetchResponse } from './web-fetch'
+
+let base: string
+let root: string
+let env: ToolEnv
+let mode: Mode
+let taint: TaintState
+let ran: string[]
+
+const call = (name: string, args: Record<string, unknown> = {}, id = `c-${name}`): ToolCall => ({ id, name, args })
+const parse = (s: string) => JSON.parse(s) as Record<string, unknown>
+const state = (): ExecutorState => ({ mode, taint })
+const chunked = (text: string): AsyncIterable<Uint8Array> =>
+  (async function* () {
+    yield new TextEncoder().encode(text)
+  })()
+
+beforeEach(() => {
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'executor-test-')))
+  root = join(base, 'proj')
+  mkdirSync(root)
+  writeFileSync(join(root, 'a.txt'), 'alpha beta\n')
+  mode = 'ask'
+  taint = CLEAN
+  ran = []
+  env = {
+    root,
+    dataDir: join(base, 'data'),
+    webFetch: {
+      fetch: async (_req: FetchRequest): Promise<FetchResponse> => ({ status: 200, contentType: 'text/plain', body: chunked('remote') }),
+      resolve: async () => ['93.184.216.34'],
+    },
+    runCommand: async (argv: string[]) => (ran.push(argv.join(' ')), { code: 0, signal: null, stdout: 'out', stderr: '', cancelled: false }),
+  }
+})
+
+const exec = () => createExecutor({ env, state, taskId: 'task-1' })
+
+describe('dispatch by name', () => {
+  test('a read tool runs and returns the adapter output', async () => {
+    const out = await exec()(call('read_file', { path: 'a.txt' }))
+    expect(parse(out.output).text).toBe('alpha beta\n')
+    expect(out.outsideRoot).toBeUndefined()
+  })
+
+  test('an unknown tool is refused without throwing', async () => {
+    const out = await exec()(call('no_such_tool'))
+    expect(parse(out.output).ok).toBe(false)
+    expect(out.outsideRoot).toBeUndefined()
+  })
+
+  test('git_write is in TOOLS but has no runner, so it is refused in ask mode', async () => {
+    const out = await exec()(call('git_write', { args: 'commit' }))
+    expect(parse(out.output).error).toContain('no executor is registered')
+  })
+
+  test('a bad argument becomes a result instead of a throw', async () => {
+    const out = await exec()(call('read_file', {}))
+    expect(parse(out.output).ok).toBe(false)
+    expect(parse(out.output).error).toBe('path must be a non-empty string')
+  })
+
+  test('a non-object args value is treated as empty args', async () => {
+    const out = await exec()({ id: 'x', name: 'list_dir', args: 'oops' as unknown as Record<string, unknown> })
+    expect(parse(out.output).ok).toBe(true)
+  })
+
+  test('a failing adapter call returns a result, not a throw', async () => {
+    const out = await exec()(call('read_file', { path: 'missing.txt' }))
+    expect(parse(out.output).ok).toBe(false)
+    expect(out.outsideRoot).toBeUndefined()
+  })
+})
+
+describe('gating from decideCall', () => {
+  test('plan mode denies every write and shell call without running it', async () => {
+    mode = 'plan'
+    const out = await exec()(call('write_file', { path: 'new.txt', content: 'x' }))
+    expect(parse(out.output).error).toContain('denied by gate')
+    expect(existsSync(join(root, 'new.txt'))).toBe(false)
+    const sh = await exec()(call('run_command', { argv: ['ls'] }))
+    expect(parse(sh.output).error).toContain('denied by gate')
+    expect(ran).toEqual([])
+  })
+
+  test('plan mode still runs read tools', async () => {
+    mode = 'plan'
+    const out = await exec()(call('search', { pattern: 'beta' }))
+    expect(parse(out.output).ok).toBe(true)
+  })
+
+  test('ask mode with a card decision runs the call (approval happened in Session)', async () => {
+    const out = await exec()(call('edit_file', { path: 'a.txt', old: 'alpha', new: 'omega' }))
+    expect(parse(out.output).ok).toBe(true)
+    expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('omega beta\n')
+  })
+
+  test('tainted state does not change a read call', async () => {
+    taint = { tainted: true }
+    const out = await exec()(call('read_file', { path: 'a.txt' }))
+    expect(parse(out.output).ok).toBe(true)
+  })
+
+  test('the gate reads the live state on every call', async () => {
+    let live: ExecutorState = { mode: 'ask', taint: CLEAN }
+    const dyn = createExecutor({ env, state: () => live })
+    expect(parse((await dyn(call('run_command', { argv: ['ls'] }))).output).ok).toBe(true)
+    live = { mode: 'plan', taint: CLEAN }
+    expect(parse((await dyn(call('run_command', { argv: ['ls'] }, 'c2'))).output).error).toContain('denied by gate')
+  })
+})
+
+describe('outsideRoot', () => {
+  test('web_fetch results are marked outsideRoot', async () => {
+    const out = await exec()(call('web_fetch', { url: 'https://example.com/' }))
+    expect(out.outsideRoot).toBe(true)
+    expect(parse(out.output).body).toBe('remote')
+  })
+
+  test('a refused web_fetch (private address) is still marked outsideRoot', async () => {
+    const priv = createExecutor({ env: { ...env, webFetch: { fetch: env.webFetch!.fetch, resolve: async () => ['127.0.0.1'] } }, state })
+    const out = await priv(call('web_fetch', { url: 'https://example.com/' }))
+    expect(out.outsideRoot).toBe(true)
+    expect(parse(out.output).ok).toBe(false)
+  })
+
+  test('a web_fetch denied by the gate in plan mode is refused before any fetch', async () => {
+    mode = 'plan'
+    let fetched = false
+    const e = { ...env, webFetch: { fetch: async () => ((fetched = true), { status: 200, body: chunked('x') }), resolve: async () => ['93.184.216.34'] } }
+    const out = await createExecutor({ env: e, state })(call('web_fetch', { url: 'https://example.com/' }))
+    expect(parse(out.output).error).toContain('denied by gate')
+    expect(fetched).toBe(false)
+  })
+})
+
+describe('Session integration', () => {
+  test('a card call waits for approval, then the executor runs it', async () => {
+    const session = new Session({ id: 's1', mode: 'ask', tokenCeiling: 1000, executor: exec() })
+    const pending = session.run(call('run_command', { argv: ['ls'] }))
+    await Promise.resolve()
+    const [p] = session.pending()
+    expect(p).toBeDefined()
+    expect(session.resolve(p!.id, true)).toBe(true)
+    const r = await pending
+    expect(r.status).toBe('ran')
+    expect(ran).toEqual(['ls'])
+  })
+
+  test('a denied card never reaches the executor', async () => {
+    const session = new Session({ id: 's2', mode: 'ask', tokenCeiling: 1000, executor: exec() })
+    const pending = session.run(call('run_command', { argv: ['ls'] }))
+    await Promise.resolve()
+    session.resolve(session.pending()[0]!.id, false)
+    expect(await pending).toEqual({ status: 'denied', reason: 'user' })
+    expect(ran).toEqual([])
+  })
+
+  test('session mode changes reach the executor gate', async () => {
+    const session = new Session({ id: 's3', mode: 'ask', tokenCeiling: 1000, executor: createExecutor({ env, state: () => ({ mode: session.mode, taint: CLEAN }) }) })
+    session.setMode('plan')
+    expect(await session.run(call('run_command', { argv: ['ls'] }))).toEqual({ status: 'denied', reason: 'gate' })
+  })
+
+  test('a web_fetch result taints the session through the executor outcome', async () => {
+    const session = new Session({ id: 's4', mode: 'ask', tokenCeiling: 1000, executor: exec() })
+    const pending = session.run(call('web_fetch', { url: 'https://example.com/' }))
+    await Promise.resolve()
+    session.resolve(session.pending()[0]!.id, true)
+    expect((await pending).status).toBe('ran')
+    expect(session.tainted).toBe(true)
+  })
+})
+
+describe('redaction at the executor boundary', () => {
+  const GHP = `ghp_${'a'.repeat(36)}`
+
+  test('run_command stdout with a token shape is redacted in the outcome', async () => {
+    const leaky = { ...env, runCommand: async () => ({ code: 0, signal: null, stdout: `token=${GHP}\n`, stderr: '', cancelled: false }) }
+    const out = await createExecutor({ env: leaky, state })(call('run_command', { argv: ['ls'] }))
+    expect(out.output).not.toContain(GHP)
+    expect(out.output).toContain('[redacted]')
+    expect(parse(out.output).ok).toBe(true)
+  })
+
+  test('git_read stdout with a token shape is redacted in the outcome', async () => {
+    const leaky = { ...env, repo: root, gitRead: async () => ({ ok: true as const, stdout: `AKIA${'B'.repeat(16)}`, sensitive: [] }) }
+    const out = await createExecutor({ env: leaky, state })(call('git_read', { args: { sub: 'show', revs: ['HEAD:x'] } }))
+    expect(out.output).not.toContain('AKIA')
+    expect(out.output).toContain('[redacted]')
+  })
+
+  test('a tool output echoing the stored paste key is masked (ADR-117)', async () => {
+    const PASTE = 'pastekey-ABCDEF123456'
+    const leaky = { ...env, runCommand: async () => ({ code: 0, signal: null, stdout: `key=${PASTE}\n`, stderr: '', cancelled: false }) }
+    const out = await createExecutor({ env: leaky, state, knownKeys: () => [PASTE] })(call('run_command', { argv: ['ls'] }))
+    expect(out.output).not.toContain(PASTE)
+    expect(out.output).toContain('[redacted]')
+  })
+
+  test('the stored key is read on every call, so a key saved later is masked', async () => {
+    const PASTE = 'latekey-ZYXWVU987654'
+    const leaky = { ...env, runCommand: async () => ({ code: 0, signal: null, stdout: PASTE, stderr: '', cancelled: false }) }
+    let keys: string[] = []
+    const dyn = createExecutor({ env: leaky, state, knownKeys: () => keys })
+    expect((await dyn(call('run_command', { argv: ['ls'] }))).output).toContain(PASTE)
+    keys = [PASTE]
+    expect((await dyn(call('run_command', { argv: ['ls'] }, 'c2'))).output).not.toContain(PASTE)
+  })
+
+  test('a known key that is a substring of the marker fails closed without leaking output or key text', async () => {
+    const leaky = { ...env, runCommand: async () => ({ code: 0, signal: null, stdout: 'secret-output', stderr: '', cancelled: false }) }
+    const out = await createExecutor({ env: leaky, state, knownKeys: () => ['act'] })(call('run_command', { argv: ['ls'] }))
+    expect(parse(out.output).ok).toBe(false)
+    expect(parse(out.output).error).toBe('redaction failed')
+    expect(out.output).not.toContain('secret-output')
+    expect(out.output).not.toContain('substring')
+  })
+})
