@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, statSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chat, chatStream, DEFAULT_MAX_TOKENS, InferenceError, MAX_TOKENS_CAP } from './provider'
+import { chat, chatStream, DEFAULT_MAX_TOKENS, InferenceError, MAX_TOKENS_CAP, retryAfterMs } from './provider'
+import { parseTextToolCalls, textHistory, toolPrompt, withTextTools } from './text-tools'
 import { checkResponseModel } from './policy'
 import { loadKey, redact, saveKey } from './keystore'
 
@@ -124,4 +125,75 @@ test('chatStream yields text deltas across split chunks and stops at [DONE]', as
   for await (const d of chatStream({ ...base, fetch: f })) out.push(d)
   expect(out.join('')).toBe('Hello')
   expect(seen.body.stream).toBe(true)
+})
+
+test('text tools: prompt lists tools; parse handles fences, multiples, malformed, hostile, cap', () => {
+  expect(toolPrompt([{ name: 'read_file', description: 'Read', parameters: { type: 'object' } }])).toContain('read_file')
+  const one = parseTextToolCalls('hi\n```\n<tool>{"name":"a","arguments":{"x":1}}</tool>\n```\nbye')
+  expect(one.calls).toEqual([{ id: 'tt_1', name: 'a', args: { x: 1 } }])
+  expect(one.text).toBe('hi\n\nbye')
+  const bad = parseTextToolCalls('<tool>{nope</tool> <tool>{"name":"b"}</tool> <tool>[1]</tool>')
+  expect(bad.calls.map((c) => c.name)).toEqual(['b'])
+  expect(bad.text).toContain('{nope')
+  const many = parseTextToolCalls(Array.from({ length: 6 }, () => '<tool>{"name":"n","arguments":{}}</tool>').join('\n'))
+  expect(many.calls.map((c) => c.id)).toEqual(['tt_1', 'tt_2', 'tt_3', 'tt_4'])
+  for (const h of ['<tool>', '</tool><tool>', '<tool>null</tool>', '<tool>{"name":5}</tool>', '\0'.repeat(1000), undefined as any])
+    expect(parseTextToolCalls(h).calls).toEqual([])
+})
+
+test('withTextTools: parses text calls, prefers native, converts text-call history to user messages', async () => {
+  const tools = [{ name: 'a', description: 'd', parameters: {} }]
+  let seen: any
+  const mk = (r: any) => async (q: any) => { seen = q; return r }
+  const t = await withTextTools(mk({ text: 'ok <tool>{"name":"a","arguments":{"x":1}}</tool>', toolCalls: [], model: 'm' }))({ messages: [{ role: 'user', content: 'go' }], tools })
+  expect(t.toolCalls).toEqual([{ id: 'tt_1', name: 'a', args: { x: 1 } }])
+  expect(t.text).toBe('ok')
+  expect(seen.messages[0].role).toBe('system')
+  expect(seen.tools).toBe(tools)
+  const native = { text: '<tool>{"name":"b"}</tool>', toolCalls: [{ id: 'n1', name: 'a', args: {} }], model: 'm' }
+  expect((await withTextTools(mk(native))({ messages: [], tools })).toolCalls[0].id).toBe('n1')
+  await withTextTools(mk(native))({ messages: [], tools: [] })
+  expect(seen.messages).toEqual([])
+  const h = textHistory([
+    { role: 'assistant', content: 'x', tool_calls: [{ id: 'tt_1', function: { name: 'a', arguments: '{"x":1}' } }] } as any,
+    { role: 'tool', content: 'res', tool_call_id: 'tt_1' },
+    { role: 'tool', content: 'nat', tool_call_id: 'n1' },
+  ])
+  expect(h[0]).toEqual({ role: 'assistant', content: 'x\n<tool>{"name":"a","arguments":{"x":1}}</tool>' })
+  expect(h[1]).toEqual({ role: 'user', content: 'Tool result for a: res' })
+  expect(h[2].role).toBe('tool')
+})
+test('Retry-After on 429 and 503 is honored up to the cap; absent or past values use backoff', async () => {
+  const waits: number[] = []
+  const reply = (headers: Record<string, string>) => new Response('{}', { status: 429, headers })
+  const replies = [reply({ 'retry-after': '7' }), new Response('{}', { status: 503, headers: { 'retry-after': '999' } }), reply({ 'retry-after': '0' })]
+  const f = (async () => replies.shift() ?? new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })) as unknown as typeof fetch
+  await chat({ ...base, attempts: 4, random: () => 1, fetch: f, sleep: async (ms) => { waits.push(ms) } })
+  expect(waits).toEqual([7000, 30000, 1000]) // third wait: Retry-After 0 falls back to backoff
+  expect(retryAfterMs('Thu, 01 Jan 1970 00:00:00 GMT')).toBeUndefined()
+})
+test('a streamed reply longer than the timeout survives while each read gap stays under it', async () => {
+  const enc = new TextEncoder()
+  const f = (async () => {
+    const body = new ReadableStream({
+      async start(c) {
+        for (const d of ['a', 'b', 'c']) {
+          await new Promise((r) => setTimeout(r, 40))
+          c.enqueue(enc.encode(`data: {"choices":[{"delta":{"content":"${d}"}}]}\n\n`))
+        }
+        c.enqueue(enc.encode('data: [DONE]\n\n'))
+        c.close()
+      },
+    })
+    return new Response(body, { status: 200 })
+  }) as unknown as typeof fetch
+  const out: string[] = []
+  for await (const d of chatStream({ ...base, fetch: f, timeoutMs: 80 })) out.push(d)
+  expect(out.join('')).toBe('abc')
+})
+test('a stalled stream fails with a timeout error and no key', async () => {
+  const f = (async () => new Response(new ReadableStream({ start() {} }), { status: 200 })) as unknown as typeof fetch
+  const e = await (async () => { for await (const _ of chatStream({ ...base, key: 'k-12345678', fetch: f, timeoutMs: 10 })) { /* none */ } })().catch((x) => x)
+  expect(e).toBeInstanceOf(InferenceError)
+  expect(e.message).toBe('inference stream timed out')
 })

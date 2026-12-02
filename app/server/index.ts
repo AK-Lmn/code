@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { chat, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
+import { withTextTools } from '../../packages/core/src/text-tools'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
 import { createGoal, start as startGoal } from '../../packages/core/src/goal'
 import { guard, type GuardOpts } from './guard'
@@ -44,11 +45,11 @@ export function start(port = 0, deps: Deps = {}) {
   // The approval origin is the only minter of approvals (ADR-105). Its secret is never printed.
   const approvalSecret = randomBytes(24).toString('hex')
   const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret })
-  const chatFn: ChatFn = ({ messages, tools }) => {
+  const chatFn: ChatFn = withTextTools(({ messages, tools }) => {
     const key = loadKey(keyPath)
     if (!key) return Promise.reject(new Error('no key'))
     return chat({ baseUrl, key, model, messages, tools, fetch: deps.fetch })
-  }
+  })
   const runtime = createAgentRuntime({
     chat: chatFn,
     root: deps.projectRoot ?? process.cwd(),

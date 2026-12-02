@@ -1,5 +1,7 @@
 // OpenAI-compatible chat client for flisk-inference (/v1/chat/completions).
-// Retries 429, 5xx and network errors with jittered exponential backoff. Auth and other 4xx fail at once.
+// Retries 429, 503, 5xx and network errors with jittered exponential backoff, honoring Retry-After (capped).
+// Auth and other 4xx fail at once. chat() bounds the whole request; chatStream() bounds the headers and each
+// read gap, so a long streamed reply is not cut off at the total timeout.
 export interface Msg { role: 'system' | 'user' | 'assistant' | 'tool'; content: string; tool_call_id?: string }
 export interface ToolSpec { name: string; description: string; parameters: object }
 export interface ToolCall { id: string; name: string; args: unknown }
@@ -9,6 +11,7 @@ export const MAX_TOKENS_CAP = 8192
 export const DEFAULT_MAX_TOKENS = 4096
 export const DEFAULT_TIMEOUT_MS = 60_000
 export const DEFAULT_ATTEMPTS = 3
+export const MAX_RETRY_AFTER_MS = 30_000
 const BACKOFF_MS = 250
 
 export type InferenceErrorKind = 'auth' | 'rate-limit' | 'server' | 'network' | 'client' | 'protocol'
@@ -44,6 +47,15 @@ function statusError(status: number): InferenceError {
   return new InferenceError('client', msg, status)
 }
 
+/** Retry-After as milliseconds: delta-seconds or an HTTP date. Undefined when absent or past. Capped. */
+export function retryAfterMs(v: string | null, now = Date.now()): number | undefined {
+  if (v === null || v.trim() === '') return undefined
+  const secs = Number(v)
+  const ms = Number.isFinite(secs) ? secs * 1000 : Date.parse(v) - now
+  if (!Number.isFinite(ms) || ms < 0) return undefined
+  return Math.min(ms, MAX_RETRY_AFTER_MS)
+}
+
 function payload(o: ChatOpts, extra: Record<string, unknown> = {}) {
   return {
     model: o.model,
@@ -54,37 +66,61 @@ function payload(o: ChatOpts, extra: Record<string, unknown> = {}) {
   }
 }
 
-// One POST with retry. Resolves with an ok response or throws a typed InferenceError.
-async function send(o: ChatOpts, body: unknown): Promise<Response> {
+interface Sent {
+  res: Response
+  /** Clears the timer that bounds the request. Call it once the body is fully read. */
+  disarm: () => void
+  /** True when the timer fired (the request was aborted by timeout). */
+  timedOut: () => boolean
+  ctl: AbortController
+}
+
+// One POST with retry. Resolves with an ok response (its timer still running) or throws a typed InferenceError.
+async function send(o: ChatOpts, body: unknown): Promise<Sent> {
   const f = o.fetch ?? fetch
   const attempts = Math.max(1, o.attempts ?? DEFAULT_ATTEMPTS)
   const sleep = o.sleep ?? defaultSleep
   const random = o.random ?? Math.random
   for (let n = 1; ; n++) {
     let err: InferenceError
+    let retryAfter: number | undefined
+    const ctl = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; ctl.abort() }, o.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+    const sent = { ctl, disarm: () => clearTimeout(timer), timedOut: () => timedOut }
     try {
       const res = await f(`${o.baseUrl}/v1/chat/completions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${o.key}` },
         body: JSON.stringify(body),
         redirect: 'error', // a redirect could resend the bearer key to another host
-        signal: AbortSignal.timeout(o.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+        signal: ctl.signal,
       })
-      if (res.ok) return res
+      if (res.ok) return { ...sent, res }
+      clearTimeout(timer)
       err = statusError(res.status)
-    } catch (e) {
-      const timedOut = (e as Error)?.name === 'TimeoutError'
+      retryAfter = retryAfterMs(res.headers.get('retry-after'))
+    } catch {
+      clearTimeout(timer)
       err = new InferenceError('network', timedOut ? 'inference request timed out' : 'inference network error')
     }
     if (n >= attempts || !RETRYABLE.has(err.kind)) throw err
-    await sleep(BACKOFF_MS * 2 ** (n - 1) * (0.5 + random() / 2))
+    const backoff = BACKOFF_MS * 2 ** (n - 1) * (0.5 + random() / 2)
+    await sleep(retryAfter === undefined ? backoff : Math.max(backoff, retryAfter))
   }
 }
 
 export async function chat(o: ChatOpts): Promise<Reply> {
-  const res = await send(o, payload(o))
+  const sent = await send(o, payload(o))
   let j: any
-  try { j = await res.json() } catch { throw new InferenceError('protocol', 'inference reply not JSON') }
+  try {
+    j = await sent.res.json()
+  } catch {
+    if (sent.timedOut()) throw new InferenceError('network', 'inference request timed out')
+    throw new InferenceError('protocol', 'inference reply not JSON')
+  } finally {
+    sent.disarm()
+  }
   const choice = j.choices?.[0] ?? {}
   const m = choice.message ?? {}
   const toolCalls: ToolCall[] = (m.tool_calls ?? []).map((c: any) => {
@@ -99,14 +135,28 @@ export async function chat(o: ChatOpts): Promise<Reply> {
 }
 
 // Streams text deltas from server-sent events. Tool calls are not streamed; use chat() when tools are needed.
+// The timeout bounds the wait for headers and each gap between reads (an idle timeout), not the whole stream.
 export async function* chatStream(o: ChatOpts): AsyncGenerator<string> {
-  const res = await send(o, payload(o, { stream: true }))
-  if (!res.body) throw new InferenceError('protocol', 'inference stream has no body')
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+  const sent = await send(o, payload(o, { stream: true }))
+  sent.disarm()
+  if (!sent.res.body) throw new InferenceError('protocol', 'inference stream has no body')
+  const reader = sent.res.body.pipeThrough(new TextDecoderStream()).getReader()
+  const idleMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  // Rejects on abort, so a stalled read ends even when the body stream ignores the abort signal.
+  const aborted = new Promise<never>((_, rej) => sent.ctl.signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true }))
+  aborted.catch(() => undefined)
   let buf = ''
+  let stalled = false
   for (;;) {
     let chunk: { value?: string; done: boolean }
-    try { chunk = await reader.read() } catch { throw new InferenceError('network', 'inference stream interrupted') }
+    const idle = setTimeout(() => { stalled = true; sent.ctl.abort() }, idleMs)
+    try {
+      chunk = await Promise.race([reader.read(), aborted])
+    } catch {
+      throw new InferenceError('network', stalled ? 'inference stream timed out' : 'inference stream interrupted')
+    } finally {
+      clearTimeout(idle)
+    }
     buf += chunk.done ? '\n' : chunk.value
     let i: number
     while ((i = buf.indexOf('\n')) >= 0) {

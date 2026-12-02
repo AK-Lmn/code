@@ -18,6 +18,7 @@ const TASK_TEXT = 'list the files and write a NOTES.md'
 const MOCK_KEY = 'mock-smoke-key-123456'
 
 const useMock = process.argv.slice(2).includes('--mock')
+const useLive = process.argv.slice(2).includes('--live')
 let failed = false
 const check = (cond: unknown, msg: string): void => {
   if (!cond) throw new Error(msg)
@@ -66,6 +67,39 @@ async function startMock(): Promise<MockHandle> {
   return {
     url: h.url,
     stop: () => (h.stop ? h.stop() : h.server?.stop(true)),
+  }
+}
+
+// --live: one read-only agent turn against the real endpoint. PASS needs a read_file call and the file text in the answer.
+async function live(): Promise<number> {
+  const root = mkdtempSync(join(tmpdir(), 'fcsmoke-live-'))
+  const dataDir = mkdtempSync(join(tmpdir(), 'fcsmoke-data-'))
+  writeFileSync(join(root, 'hello.txt'), 'flisk-ok\n')
+  let srv: ReturnType<typeof start> | null = null
+  try {
+    const keyPath = resolveKeyPath(dataDir)
+    const key = loadKey(keyPath) ?? ''
+    srv = start(0, { dataDir, keyPath, baseUrl: 'https://inference.flisk.si', projectRoot: root, approvalPollMs: 50 })
+    const url = srv.url
+    const sess = await fetch(`${url}/session`, { method: 'POST', headers: { origin: url, 'content-type': 'application/json' }, body: JSON.stringify({ token: srv.session.launchToken }) })
+    const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0]
+    const api = (path: string, method = 'GET', body?: unknown) =>
+      fetch(url + path, { method, headers: { cookie, origin: url, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+    const task = (await (await api('/api/tasks', 'POST', { goal: { text: 'live smoke', budget: { unit: 'steps', ceiling: 10 } }, mode: 'plan' })).json()) as { id: string }
+    const res = await api(`/api/tasks/${task.id}/messages`, 'POST', { content: 'Read hello.txt and tell me its contents' })
+    const { messages } = (await (await api(`/api/tasks/${task.id}/messages`)).json()) as { messages: { role: string; content: string }[] }
+    const transcript = messages.map((m) => `${m.role}: ${m.content}`).join('\n').split(key).join('[redacted]')
+    const toolRead = messages.some((m) => m.role === 'tool' && m.content.includes('flisk-ok'))
+    const last = [...messages].reverse().find((m) => m.role === 'assistant')?.content ?? ''
+    const ok = res.status === 201 && toolRead && last.includes('flisk-ok')
+    const err = ok ? '' : (await res.text()).slice(0, 200).split(key).join('[redacted]')
+    console.log(ok ? 'PASS' : `FAIL (status ${res.status} ${err}, toolRead ${toolRead})\n${transcript}`)
+    return ok ? 0 : 1
+  } finally {
+    srv?.server.stop(true)
+    srv?.approval.server.stop(true)
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataDir, { recursive: true, force: true })
   }
 }
 
@@ -198,4 +232,4 @@ async function main(): Promise<number> {
   return failed ? 1 : 0
 }
 
-process.exit(await main())
+process.exit(useLive ? await live() : await main())
