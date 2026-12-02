@@ -143,3 +143,5 @@ nav[aria-label="Side navigation"] [aria-expanded] { color: #8a8a8a; font-size: 1
 .fl-main button[aria-label="High"] svg:nth-of-type(2) { display: none !important; }
 .fl-main button[aria-label="High"] svg:first-of-type { width: 14px; height: 14px; }
 .fl-main .astryx-spinner > .astryx-text { display: none !important; }
+.fl-main button[aria-label="High"] > span > span:last-child { display: none !important; }
+.fl-main [role="log"] article { font-size: 0.95em; }
