@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { BINARY_TEXT, buildGitPanelView, CLEAN_TEXT, DETACHED_TEXT, fileRow, GIT_PANEL_TITLE, statsText, statusLabel, syncText } from './git-panel-view.js'
 import { ApiError } from './api.js'
-import { fetchGitPanel, GIT_ROUTE, refreshGitPanel } from './git-panel-mount.js'
+import { fetchGitPanel, GIT_ROUTE, mountGitPanel, refreshGitPanel } from './git-panel-mount.js'
 
 const clean = { ok: true, branch: 'main', ahead: 0, behind: 0, files: [], totals: { files: 0, added: 0, deleted: 0 }, commitDraft: '', sensitive: [] }
 
@@ -226,6 +226,32 @@ describe('refreshGitPanel', () => {
     )
     expect(rendered[0].error).toBe('status: not a git repository')
     expect(rendered[0].sensitive).toEqual(['.git/hooks/pre-commit'])
+  })
+})
+
+describe('mountGitPanel', () => {
+  test('returns a refresh function that fetches and renders on every call', async () => {
+    const seen: string[] = []
+    const rendered: any[] = []
+    const refresh = mountGitPanel(fakeFetch(200, panelData, seen), (v: unknown) => rendered.push(v))
+    expect(typeof refresh).toBe('function')
+    await refresh()
+    await refresh()
+    expect(seen).toEqual([GIT_ROUTE, GIT_ROUTE])
+    expect(rendered).toHaveLength(2)
+    expect(rendered[1]).toEqual(buildGitPanelView(panelData))
+  })
+
+  test('a failing fetch still renders an error view through the mounted refresh', async () => {
+    const rendered: any[] = []
+    const refresh = mountGitPanel(fakeFetch(500, { error: 'git panel unavailable' }), (v: unknown) => rendered.push(v))
+    await refresh()
+    expect(rendered[0].error).toBe('git panel unavailable')
+  })
+
+  test('the refresh function resolves to the view it rendered', async () => {
+    const view: any = await mountGitPanel(fakeFetch(200, clean), () => {})()
+    expect(view.emptyText).toBe(CLEAN_TEXT)
   })
 })
 })

@@ -10,22 +10,47 @@ import {
 } from './model.js'
 import { $, el, setStatus } from './dom.js'
 import { groupSteps } from './step-groups.js'
+import { buildTaskList } from './tasks-list.js'
 
-export function renderTasks(tasks, activeId) {
-  const rows = sidebarTasks(tasks, activeId)
+// updatedAt arrives as epoch milliseconds (0 when unknown). Returns ISO 8601 for tasks-list.js, or '' when unknown.
+export function isoOrEmpty(ms) {
+  const n = Number(ms)
+  if (!(n > 0)) return ''
+  const d = new Date(n)
+  return Number.isFinite(d.getTime()) ? d.toISOString() : ''
+}
+
+// flags is { [id]: {pinned, archived} } from the tasks-meta sidecar. Pinned rows sort first, archived rows stay hidden.
+export function renderTasks(tasks, activeId, flags = {}) {
+  const view = new Map(sidebarTasks(tasks, activeId).map((t) => [t.id, t]))
+  const rows = buildTaskList(
+    tasks.map((t) => ({
+      id: String(t.id),
+      goal: view.get(String(t.id))?.title ?? '',
+      updatedAt: isoOrEmpty(t.updatedAt),
+    })),
+    flags,
+    { now: Date.now() },
+  )
   $('task-list').replaceChildren(
-    ...rows.map((t) =>
-      el(
+    ...rows.map((r) => {
+      const t = view.get(r.id) ?? { title: r.goal, state: 'idle', stateLabel: '', active: false }
+      const classes = ['task-item']
+      if (t.active) classes.push('active')
+      if (r.pinned) classes.push('pinned')
+      return el(
         'li',
         {},
         el(
           'button',
-          { type: 'button', class: t.active ? 'task-item active' : 'task-item', 'data-id': t.id, 'aria-current': t.active ? 'true' : false },
+          { type: 'button', class: classes.join(' '), 'data-id': r.id, 'aria-current': t.active ? 'true' : false },
           el('span', { class: 'task-title' }, t.title),
           el('span', { class: `badge ${t.state}` }, t.stateLabel),
+          r.pinned ? el('span', { class: 'task-pin muted small' }, 'Pinned') : null,
+          r.age ? el('span', { class: 'task-age muted small', title: r.updatedAt }, r.age) : null,
         ),
-      ),
-    ),
+      )
+    }),
   )
   setStatus('sidebar-status', rows.length === 0 ? 'No tasks yet.' : '')
 }

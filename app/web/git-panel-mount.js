@@ -26,3 +26,8 @@ export async function refreshGitPanel(fetchImpl, render = renderGit) {
   render(view)
   return view
 }
+
+// Mounts the panel for one page: returns a zero-argument refresh function that app.js calls on each cycle.
+export function mountGitPanel(fetchImpl, render = renderGit) {
+  return () => refreshGitPanel(fetchImpl, render)
+}

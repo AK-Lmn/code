@@ -6,10 +6,10 @@ import { isEffort } from './effort.js'
 import { createKeyScreen } from './key-screen.js'
 import { bindModeControl } from './mode-control.js'
 import { wireKeyboard } from './keyboard-wire.js'
+import { mountGitPanel } from './git-panel-mount.js'
 import {
   renderApprovals,
   renderChanges,
-  renderGit,
   renderGoal,
   renderTasks,
   renderTranscript,
@@ -19,7 +19,8 @@ import {
 const REFRESH_MS = 3000
 const fetchImpl = (...args) => fetch(...args)
 
-const state = { tasks: [], activeId: null, git: null, busy: false }
+const state = { tasks: [], activeId: null, busy: false }
+const refreshGit = mountGitPanel(fetchImpl)
 
 async function refreshTasks() {
   state.tasks = await listTasks(fetchImpl)
@@ -32,7 +33,6 @@ async function refreshActive() {
   const task = state.tasks.find((t) => t.id === state.activeId)
   $('active-title').textContent = task ? task.title || 'Untitled task' : 'No task selected'
   renderGoal(task?.goal)
-  renderGit(state.git)
   if (!state.activeId) {
     renderTranscript([], false)
     renderApprovals([])
@@ -53,6 +53,7 @@ async function refreshAll() {
   if (state.busy) return
   state.busy = true
   try {
+    await refreshGit()
     await refreshTasks()
     await refreshActive()
   } catch (err) {
