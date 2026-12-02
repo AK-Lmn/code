@@ -226,7 +226,7 @@ describe('transcript tool lines', () => {
 
   test('asks for a task when none is active', () => {
     renderTranscript([], false)
-    expect(panel('transcript').textContent).toBe('Start a task to see its transcript.')
+    expect(panel('transcript').textContent).toContain('Where should we start?')
   })
 })
 

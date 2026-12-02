@@ -2,7 +2,7 @@
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
 import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
 import { $, describeError, el, icon, setStatus } from './dom.js'
-import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_GIT, DEMO_MESSAGES, demoAvatar, demoTasks } from './demo.js'
+import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoAvatar, demoTasks } from './demo.js'
 import { isEffort } from './effort.js'
 import { createKeyScreen } from './key-screen.js'
 import { bindModeControl } from './mode-control.js'
@@ -13,6 +13,7 @@ import {
   renderChanges,
   renderGit,
   renderGoal,
+  renderPreview,
   renderTasks,
   renderTranscript,
   renderUndoResult,
@@ -44,6 +45,19 @@ async function refreshTasks() {
   renderTasks(state.tasks, state.activeId)
 }
 
+// Preview document for a real task: its latest assistant reply, split into paragraphs and "- " lists.
+function docFromMessages(task, messages) {
+  const last = [...(messages ?? [])].reverse().find((m) => m.role === 'assistant' && String(m.content ?? '').trim() !== '')
+  if (!last) return null
+  const blocks = [{ type: 'h1', text: task?.title || 'Reply' }]
+  for (const part of String(last.content).split(/\n{2,}/)) {
+    const lines = part.split('\n').map((l) => l.trim()).filter(Boolean)
+    if (lines.length > 0 && lines.every((l) => /^[-*] /.test(l))) blocks.push({ type: 'ul', items: lines.map((l) => l.slice(2)) })
+    else blocks.push({ type: 'p', text: lines.join(' ') })
+  }
+  return { title: task?.title || 'Reply', sub: 'Document · Latest reply', blocks }
+}
+
 // Loads the active task's transcript, approvals, changes and goal in one pass.
 async function refreshActive() {
   const task = state.tasks.find((t) => String(t.id) === state.activeId)
@@ -51,6 +65,7 @@ async function refreshActive() {
   renderGoal(task?.goal, task?.state)
   if (!state.activeId) {
     renderTranscript([], false)
+    renderPreview(null)
     renderApprovals([])
     renderChanges(null)
     return
@@ -64,6 +79,7 @@ async function refreshActive() {
   // The user selected another task while these requests were in flight: drop them, the rerun renders the new one.
   if (id !== state.activeId) return
   renderTranscript(messages, true)
+  renderPreview(docFromMessages(task, messages))
   renderApprovals(pending)
   renderChanges(changes)
 }
@@ -81,6 +97,7 @@ function renderDemo() {
   renderGoal(task?.goal)
   renderTranscript(active ? DEMO_MESSAGES[DEMO_ACTIVE_ID] : [], Boolean(task))
   renderGit(DEMO_GIT)
+  renderPreview(active ? DEMO_DOC : null)
   renderApprovals([])
   renderChanges(active ? DEMO_CHANGES : null)
   decorateDemo()
@@ -195,6 +212,20 @@ function singleFlight(handler) {
 }
 
 function wire() {
+  const tabs = typeof document.querySelectorAll === 'function' ? [...document.querySelectorAll('.preview-tab')] : []
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => {
+      document.querySelector('.side-panels').setAttribute('data-view', tab.getAttribute('data-view'))
+      for (const t of tabs) t.setAttribute('aria-selected', String(t === tab))
+    })
+  }
+  $('transcript')?.addEventListener?.('click', (event) => {
+    const chip = event.target.closest('button[data-prompt]')
+    if (!chip) return
+    const box = $('composer-text')
+    box.value = `${chip.getAttribute('data-prompt')}: `
+    box.focus()
+  })
   $('task-list').addEventListener('click', async (event) => {
     const button = event.target.closest('button[data-id]')
     if (!button) return

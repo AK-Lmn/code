@@ -40,6 +40,10 @@ export function demoTasks(now = Date.now()) {
 export const DEMO_MESSAGES = {
   [DEMO_ACTIVE_ID]: [
     {
+      role: 'user',
+      content: 'Create an intelligent Gomoku (Five-in-a-Row) game where the computer moves with a heuristic algorithm.',
+    },
+    {
       role: 'assistant',
       content:
         "I'm going to inspect the current Gomoku project structure first, then I'll identify what already exists for board state, rendering, and game flow before wiring in AI and win detection.",
@@ -153,4 +157,27 @@ export function demoAvatar() {
     svg.append(node)
   }
   return svg
+}
+
+// Right-panel document shown for the active demo task.
+export const DEMO_DOC = {
+  title: 'Gomoku AI: Design & Notes',
+  sub: 'Document · Updated just now',
+  blocks: [
+    { type: 'h1', text: 'Gomoku AI: Design & Notes' },
+    { type: 'h2', text: 'Overview' },
+    {
+      type: 'p',
+      text: 'A standalone browser game in `index.html`, `styles.css` and `app.js`. It renders a 15x15 board, lets the player place black stones and detects five in a row in all four directions.',
+    },
+    { type: 'h2', text: 'How the AI picks a move' },
+    { type: 'p', text: 'The computer is heuristic rather than random. For every nearby candidate it adds three scores:' },
+    {
+      type: 'ol',
+      items: ['Offence: patterns the computer can build for itself', 'Defence: patterns of the player it must block', 'A small preference for the centre of the board'],
+    },
+    { type: 'p', text: 'The strongest candidate wins. An optional "AI focus area" overlay shows the points it considered.' },
+    { type: 'h2', text: 'Verification' },
+    { type: 'ul', items: ['`node --check app.js` passes', 'Open `index.html` in a browser to play'] },
+  ],
 }

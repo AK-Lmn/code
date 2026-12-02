@@ -151,6 +151,7 @@ function taskRow(t) {
         relativeTime(t.time) !== '' ? el('span', { class: 'task-age muted small' }, relativeTime(t.time)) : null,
         el('span', { class: 'task-half', 'aria-hidden': 'true' }),
         icon('archive-up', 'icon task-archive'),
+        el('span', { class: `task-status status-${t.state}`, 'aria-hidden': 'true' }),
       ),
     ),
   )
@@ -269,7 +270,7 @@ export function renderTasks(tasks, activeId, flags = {}) {
         el(
           'li',
           { class: 'project-group' },
-          el('div', { class: 'project-row' }, icon('folder-open', 'icon project-icon'), el('span', { class: 'project-name' }, name)),
+          el('div', { class: 'project-row' }, icon('folder-open', 'icon project-icon'), el('span', { class: 'project-name' }, name), icon('chevron-up', 'icon project-chevron')),
           el('ul', { class: 'project-tasks' }, groupRows.map(taskRow)),
         ),
       ),
@@ -345,6 +346,52 @@ function replaceRowNode(entry, row) {
   entry.node = fresh
 }
 
+const SUGGESTIONS = [
+  ['pencil', 'Writing'],
+  ['commit', 'Coding'],
+  ['search', 'Research'],
+  ['sparkles', 'Creative'],
+]
+
+// Zero state: greeting, headline and suggestion chips. A chip fills the composer; it never sends.
+function landing() {
+  return el(
+    'div',
+    { class: 'landing' },
+    el('p', { class: 'landing-hi' }, icon('sparkles', 'icon'), 'Hi there'),
+    el('h2', { class: 'landing-title' }, 'Where should we start?'),
+    el(
+      'div',
+      { class: 'landing-chips' },
+      SUGGESTIONS.map(([glyph, label]) =>
+        el('button', { type: 'button', class: 'landing-chip', 'data-prompt': label }, icon(glyph, 'icon'), label),
+      ),
+    ),
+  )
+}
+
+// Right panel document: { title, sub, blocks: [{ type: 'h1'|'h2'|'p'|'ul'|'ol', text | items }] }. Text only, no HTML.
+export function renderPreview(doc) {
+  const title = $('preview-title')
+  const sub = $('preview-sub')
+  const box = $('preview-doc')
+  if (!box) return
+  if (!doc) {
+    title.textContent = 'Preview'
+    sub.textContent = 'Nothing to preview yet'
+    box.replaceChildren(el('p', { class: 'muted' }, 'Replies from the agent appear here as a document.'))
+    return
+  }
+  title.textContent = doc.title
+  sub.textContent = doc.sub
+  box.replaceChildren(
+    ...doc.blocks.map((b) => {
+      if (b.type === 'ul' || b.type === 'ol') return el(b.type, {}, b.items.map((i) => el('li', {}, richNodes(i, 'prose'))))
+      return el(b.type, {}, richNodes(b.text, 'prose'))
+    }),
+  )
+}
+
 export function renderTranscript(messages, hasTask) {
   const box = $('transcript')
   const key = hasTask ? transcriptKey(messages) : null
@@ -356,7 +403,7 @@ export function renderTranscript(messages, hasTask) {
   }
   if (!hasTask) {
     transcriptEntries = []
-    box.replaceChildren(el('p', { class: 'muted' }, 'Start a task to see its transcript.'))
+    box.replaceChildren(landing())
     return
   }
   const rows = transcriptRows(messages)
