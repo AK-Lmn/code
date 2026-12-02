@@ -3,7 +3,6 @@ import {
   approvalCards,
   changeSummaryCard,
   goalCard,
-  gitPanel,
   sidebarTasks,
   transcriptRows,
   truncate,
@@ -82,19 +81,33 @@ export function renderGoal(goal) {
   )
 }
 
-// Git data has no endpoint yet, so callers pass null and the panel shows a placeholder.
-export function renderGit(git) {
+// Takes the buildGitPanelView output (git-panel-view.js), or null before the first load.
+export function renderGit(p) {
   const box = $('git-panel')
-  if (!git) {
+  if (!p) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'Git status is not available yet.'))
     return
   }
-  const p = gitPanel(git)
+  if (p.error) {
+    box.replaceChildren(el('p', { class: 'small' }, p.title), el('p', { class: 'muted small' }, p.error))
+    return
+  }
   box.replaceChildren(
-    el('p', {}, `Branch: ${p.branch}`),
     el('p', { class: 'small' }, p.title),
-    el('ul', { class: 'git-list' }, p.changes.map((c) => el('li', {}, el('span', { class: 'label' }, `${c.label} `), c.path))),
-    el('ul', { class: 'git-list' }, p.commits.map((c) => el('li', {}, `${c.hash} ${c.subject}`))),
+    el('p', {}, `Branch: ${p.branchLabel}`),
+    p.syncLabel ? el('p', { class: 'small' }, p.syncLabel) : null,
+    p.empty
+      ? el('p', { class: 'muted small' }, p.emptyText)
+      : el('p', { class: 'small' }, p.summary),
+    el(
+      'ul',
+      { class: 'git-list' },
+      p.rows.map((r) => el('li', { title: r.key }, el('span', { class: 'label' }, `${r.statusLabel} `), r.path, ` ${r.stats}`)),
+    ),
+    p.commitDraft ? el('pre', { class: 'git-draft' }, p.commitDraft) : null,
+    p.sensitive.length
+      ? el('p', { class: 'muted small' }, `Sensitive: ${p.sensitive.join(', ')}`)
+      : null,
   )
 }
 

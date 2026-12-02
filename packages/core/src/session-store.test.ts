@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkMessages, restoreSessions, saveTranscript } from './session-store'
 import { openTaskStore } from './tasks'
+import { bootRestore, bootSummary } from './session-boot'
 
 const setup = () => {
   const root = mkdtempSync(join(tmpdir(), 'session-store-'))
@@ -186,4 +187,112 @@ test('restore reads a transcript for each task independently of listing order', 
   } finally {
     cleanup()
   }
+})
+
+describe('session boot', () => {
+const setup = () => {
+  const root = mkdtempSync(join(tmpdir(), 'session-boot-'))
+  const app = join(root, 'app')
+  return { root, app, cleanup: () => rmSync(root, { recursive: true, force: true }) }
+}
+
+const msgs = [
+  { role: 'user' as const, content: 'hello' },
+  { role: 'assistant' as const, content: 'hi there' },
+]
+
+test('a missing app data dir restores nothing and does not fail', () => {
+  const { app, cleanup } = setup()
+  try {
+    const r = bootRestore(app)
+    expect(r.failed).toBe(false)
+    expect(r.sessions).toEqual([])
+    expect(r.quarantinedCount).toBe(0)
+  } finally {
+    cleanup()
+  }
+})
+
+test('valid tasks and transcripts are restored', () => {
+  const { app, cleanup } = setup()
+  try {
+    const store = openTaskStore(app)
+    const a = store.create('First task')
+    store.create('Second task')
+    saveTranscript(app, a.id, msgs)
+
+    const r = bootRestore(app)
+    expect(r.failed).toBe(false)
+    expect(r.quarantinedCount).toBe(0)
+    expect(r.sessions).toHaveLength(2)
+    expect(r.sessions.find((s) => s.task.id === a.id)?.messages).toEqual(msgs)
+  } finally {
+    cleanup()
+  }
+})
+
+test('a corrupt transcript is quarantined, not thrown, and its task still restores', () => {
+  const { app, cleanup } = setup()
+  try {
+    const t = openTaskStore(app).create('Has a bad transcript')
+    const dir = join(app, 'transcripts')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `${t.id}.json`), '{not json')
+
+    const r = bootRestore(app)
+    expect(r.failed).toBe(false)
+    expect(r.quarantinedCount).toBe(1)
+    expect(r.sessions).toEqual([{ task: t, messages: [] }])
+    expect(existsSync(join(dir, `${t.id}.json`))).toBe(false)
+    expect(readdirSync(dir).some((n) => n.includes('.corrupt-'))).toBe(true)
+  } finally {
+    cleanup()
+  }
+})
+
+test('a corrupt task file is skipped and the other tasks still restore', () => {
+  const { app, cleanup } = setup()
+  try {
+    const store = openTaskStore(app)
+    const good = store.create('Good task')
+    const badId = '0123456789abcdef'
+    writeFileSync(join(app, 'tasks', `${badId}.json`), 'garbage')
+
+    const r = bootRestore(app)
+    expect(r.failed).toBe(false)
+    expect(r.sessions.map((s) => s.task.id)).toEqual([good.id])
+  } finally {
+    cleanup()
+  }
+})
+
+test('an app data dir that cannot be created reports failed instead of throwing', () => {
+  const { app, cleanup } = setup()
+  try {
+    writeFileSync(app, 'a regular file, not a directory')
+    const r = bootRestore(join(app, 'nested'))
+    expect(r.failed).toBe(true)
+    expect(r.sessions).toEqual([])
+  } finally {
+    cleanup()
+  }
+})
+
+test('bootSummary shows counts only, never goals or message text', () => {
+  const { app, cleanup } = setup()
+  try {
+    const store = openTaskStore(app)
+    store.create('SECRET GOAL TEXT')
+    const summary = bootSummary(bootRestore(app))
+    expect(summary).toContain('restored 1 session(s)')
+    expect(summary).toContain('quarantined 0 corrupt file(s)')
+    expect(summary).not.toContain('SECRET GOAL TEXT')
+  } finally {
+    cleanup()
+  }
+})
+
+test('bootSummary reports a failed restore in one line', () => {
+  expect(bootSummary({ sessions: [], quarantinedCount: 0, failed: true })).toContain('skipped')
+})
 })

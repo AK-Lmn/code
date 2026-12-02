@@ -7,6 +7,7 @@ import { start } from '../app/server/index'
 import { parseArgs, USAGE } from './args'
 import { EXIT, SUBCOMMAND_USAGE, dispatch, readVersion } from './subcommands'
 import { exitCodeFor, formatReport, parseDoctorArgs, realDoctorDeps, runDoctor } from './doctor'
+import { bootRestore, bootSummary, defaultAppDataDir } from '../packages/core/src/session-boot'
 
 function openBrowser(url: string): void {
   const cmd = process.platform === 'darwin' ? ['open', url] : process.platform === 'linux' ? ['xdg-open', url] : null
@@ -33,6 +34,8 @@ function launch(argv: string[]): void {
     return
   }
   const { port, open } = parsed.args
+  // Restore saved sessions before the server starts. Logs counts only; corrupt files are quarantined.
+  console.log(bootSummary(bootRestore(defaultAppDataDir())))
   // start() returns { server, token, url }. Only url is used here; token stays in memory.
   const s = start(port)
   const url = s.url

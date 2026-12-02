@@ -1,15 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import {
-  BINARY_TEXT,
-  CLEAN_TEXT,
-  DETACHED_TEXT,
-  GIT_PANEL_TITLE,
-  buildGitPanelView,
-  fileRow,
-  statsText,
-  statusLabel,
-  syncText,
-} from './git-panel-view.js'
+import { BINARY_TEXT, buildGitPanelView, CLEAN_TEXT, DETACHED_TEXT, fileRow, GIT_PANEL_TITLE, statsText, statusLabel, syncText } from './git-panel-view.js'
+import { ApiError } from './api.js'
+import { fetchGitPanel, GIT_ROUTE, refreshGitPanel } from './git-panel-mount.js'
 
 const clean = { ok: true, branch: 'main', ahead: 0, behind: 0, files: [], totals: { files: 0, added: 0, deleted: 0 }, commitDraft: '', sensitive: [] }
 
@@ -160,4 +152,80 @@ describe('buildGitPanelView', () => {
     buildGitPanelView(input)
     expect(JSON.stringify(input)).toBe(snapshot)
   })
+})
+
+describe('git panel mount', () => {
+const panelData = {
+  ok: true,
+  branch: 'main',
+  ahead: 1,
+  behind: 0,
+  files: [{ path: 'src/a.ts', status: 'modified', added: 3, deleted: 1, binary: false, untracked: false }],
+  totals: { files: 1, added: 3, deleted: 1 },
+  commitDraft: 'Update src/a.ts\n\n- modified src/a.ts (+3 -1)',
+  sensitive: ['.git/config'],
+}
+
+const fakeFetch = (status: number, body: unknown, seen: string[] = []) =>
+  (async (url: string) => {
+    seen.push(url)
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  }) as unknown as typeof fetch
+
+describe('fetchGitPanel', () => {
+  test('requests GET /api/git and returns the panel data', async () => {
+    const seen: string[] = []
+    const data = await fetchGitPanel(fakeFetch(200, panelData, seen))
+    expect(seen).toEqual([GIT_ROUTE])
+    expect(GIT_ROUTE).toBe('/api/git')
+    expect(data).toEqual(panelData)
+  })
+
+  test('an HTTP failure throws ApiError with the server message', async () => {
+    const err = await fetchGitPanel(fakeFetch(403, { error: 'no token' })).catch((e) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err.status).toBe(403)
+    expect(err.message).toBe('no token')
+  })
+})
+
+describe('refreshGitPanel', () => {
+  test('renders the buildGitPanelView output for good data', async () => {
+    const rendered: unknown[] = []
+    const view = await refreshGitPanel(fakeFetch(200, panelData), (v: unknown) => rendered.push(v))
+    expect(rendered).toHaveLength(1)
+    expect(rendered[0]).toEqual(buildGitPanelView(panelData))
+    expect(view).toEqual(buildGitPanelView(panelData))
+    expect((view as any).branchLabel).toBe('main')
+    expect((view as any).rows[0]).toMatchObject({ path: 'src/a.ts', statusLabel: 'Modified', stats: '+3 −1' })
+    expect((view as any).sensitive).toEqual(['.git/config'])
+  })
+
+  test('a server error renders an error view instead of throwing', async () => {
+    const rendered: any[] = []
+    await refreshGitPanel(fakeFetch(500, { error: 'git panel unavailable' }), (v: unknown) => rendered.push(v))
+    expect(rendered).toHaveLength(1)
+    expect(rendered[0].error).toBe('git panel unavailable')
+    expect(rendered[0].rows).toEqual([])
+  })
+
+  test('a network failure renders an error view with the message', async () => {
+    const rendered: any[] = []
+    const broken = (async () => {
+      throw new Error('offline')
+    }) as unknown as typeof fetch
+    await refreshGitPanel(broken, (v: unknown) => rendered.push(v))
+    expect(rendered[0].error).toBe('offline')
+  })
+
+  test('an ok false body from the core keeps its reason and sensitive list', async () => {
+    const rendered: any[] = []
+    await refreshGitPanel(
+      fakeFetch(200, { ok: false, reason: 'status: not a git repository', sensitive: ['.git/hooks/pre-commit'] }),
+      (v: unknown) => rendered.push(v),
+    )
+    expect(rendered[0].error).toBe('status: not a git repository')
+    expect(rendered[0].sensitive).toEqual(['.git/hooks/pre-commit'])
+  })
+})
 })

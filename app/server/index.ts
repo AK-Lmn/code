@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { chat, type Msg } from '../../packages/core/src/provider'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
 import { guard } from './guard'
+import { handleGit } from './routes-git'
 
 export interface Deps {
   keyPath?: string
@@ -47,6 +48,7 @@ export function start(port = 0, deps: Deps = {}) {
           const r = await chat({ baseUrl, key, model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch })
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
+        if (pathname === '/api/git') return handleGit(req, opts)
         if (pathname === '/') return new Response('flisk-code', { headers: HEADERS })
         return json({ error: 'not found' }, 404)
       } catch (e) {

@@ -4,6 +4,8 @@ import { createTask, getChanges, listApprovals, listMessages, listTasks, sendMes
 import { $, describeError, setStatus } from './dom.js'
 import { isEffort } from './effort.js'
 import { createKeyScreen } from './key-screen.js'
+import { bindModeControl } from './mode-control.js'
+import { wireKeyboard } from './keyboard-wire.js'
 import {
   renderApprovals,
   renderChanges,
@@ -122,6 +124,8 @@ function wire() {
 }
 
 wire()
+bindModeControl($('mode'))
+wireKeyboard(document)
 createKeyScreen(fetchImpl).refresh()
 refreshAll()
 setInterval(refreshAll, REFRESH_MS)
