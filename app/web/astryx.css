@@ -4376,3 +4376,7 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-topleft { flex-wrap: nowrap; min-width: 0; }
 .fl-topleft > * { flex: none; }
 .fl-topleft > .fl-title { flex: 1 1 0; min-width: 0; }
+.fl-pane { display: flex; flex-direction: column; gap: 8px; padding: 12px 13px; overflow: auto; flex: 1; min-height: 0; }
+.fl-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.fl-pct { min-width: 38px; text-align: right; }
+.fl-env { font-size: 12px; }

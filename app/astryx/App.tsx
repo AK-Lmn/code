@@ -18,6 +18,11 @@ import { Markdown } from '@astryxdesign/core/Markdown'
 import { MoreMenu } from '@astryxdesign/core/MoreMenu'
 import { NavIcon } from '@astryxdesign/core/NavIcon'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { Popover } from '@astryxdesign/core/Popover'
+import { TreeList } from '@astryxdesign/core/TreeList'
+import { CodeBlock } from '@astryxdesign/core/CodeBlock'
+import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { TextInput } from '@astryxdesign/core/TextInput'
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable'
 import { Section } from '@astryxdesign/core/Section'
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
@@ -213,7 +218,8 @@ const BrainGlyph = (props) => (
 
 const extOf = (path) => (path.split('.').pop() || '').toLowerCase()
 
-function FileMark({ path }) {
+function FileMark({ path, isDir = false }) {
+  if (isDir) return <Icon icon={FolderIcon} size="sm" color="secondary" />
   return <span className={`fl-file fl-file-${extOf(path)}`} aria-hidden="true">{extOf(path) === 'html' ? '5' : extOf(path) === 'css' ? '#' : extOf(path).slice(0, 2)}</span>
 }
 
@@ -345,6 +351,107 @@ function Composer({ agent, value, setValue }) {
 const TAB_META = {
   details: { label: 'Details', icon: ListBulletIcon },
   preview: { label: 'Document', icon: DocumentTextIcon },
+  files: { label: 'Files', icon: FolderIcon },
+  terminal: { label: 'Terminal', icon: TermIcon },
+  browser: { label: 'Browser', icon: GlobeAltIcon },
+}
+
+function treeOf(paths) {
+  const root = []
+  for (const full of paths) {
+    const parts = full.split('/')
+    let level = root
+    parts.forEach((name, i) => {
+      const id = parts.slice(0, i + 1).join('/')
+      let node = level.find((n) => n.id === id)
+      if (!node) {
+        node = { id, label: name, startContent: <FileMark path={i === parts.length - 1 ? full : 'x.dir'} isDir={i < parts.length - 1} /> }
+        if (i < parts.length - 1) { node.children = []; node.isExpanded = true }
+        level.push(node)
+      }
+      level = node.children ?? level
+    })
+  }
+  return root
+}
+
+function FilesView({ agent }) {
+  const paths = (agent.git?.rows ?? []).map((r) => r.path)
+  if (!paths.length) return <EmptyState isCompact icon={<Icon icon={FolderIcon} size="md" />} title="No changed files" description="Files the agent changes in this project show up here." />
+  return (
+    <div className="fl-pane">
+      <Text type="supporting" color="secondary">Changed files</Text>
+      <TreeList aria-label="Changed files" density="compact" items={treeOf(paths)} />
+    </div>
+  )
+}
+
+function TerminalView({ agent }) {
+  const cmds = []
+  for (const row of agent.rows) if (row.kind === 'group') for (const it of row.items) { const m = it.text.match(/^Ran (.*?)( Failed)?$/); if (m) cmds.push(`$ ${m[1]}${m[2] ? '   # failed' : ''}`) }
+  if (!cmds.length) return <EmptyState isCompact icon={<Icon icon={TermIcon} size="md" />} title="No commands yet" description="Commands the agent runs are listed here. This view is read-only." />
+  return (
+    <div className="fl-pane">
+      <Text type="supporting" color="secondary">Commands the agent ran (read-only)</Text>
+      <CodeBlock code={cmds.join('\n')} language="bash" hasCopyButton size="sm" />
+    </div>
+  )
+}
+
+function BrowserView() {
+  const [url, setUrl] = useState('http://localhost:3000')
+  return (
+    <div className="fl-pane">
+      <TextInput label="Address" isLabelHidden size="sm" value={url} onChange={setUrl} startIcon={GlobeAltIcon} />
+      <EmptyState isCompact icon={<Icon icon={GlobeAltIcon} size="md" />} title="Browser preview is not connected" description="Embedding a running app needs a dev-server proxy, which this build does not have yet." />
+    </div>
+  )
+}
+
+const DEMO_CONTEXT = { used: 219700, limit: 400000, parts: [['Messages', 149300, '#3b82f6'], ['MCP tools', 26600, '#e8743b'], ['System tools', 13400, '#3aa88f'], ['System prompt', 10600, '#d19a2a'], ['Skills', 9900, '#8a8a8a'], ['Memory files', 3600, '#8a8a8a']] }
+const fmtK = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n))
+
+function EnvironmentPopover({ agent }) {
+  const project = agent.demo ? 'gomoku-ai' : agent.status.project
+  const rows = [
+    { icon: ComputerDesktopIcon, label: 'This computer', end: <Badge label="Local" /> },
+    { icon: FolderIcon, label: project || 'No project' },
+    { icon: CodeBracketIcon, label: agent.branch || 'No branch' },
+    { icon: CpuChipIcon, label: agent.modelLabel || 'Model set by the launcher' },
+    { icon: HandRaisedIcon, label: `Mode: ${agent.mode}` },
+  ]
+  const tokens = agent.demo ? DEMO_CONTEXT.used : agent.goal?.tokens ?? null
+  return (
+    <>
+      <Popover placement="bottom" alignment="end" width={340} label="Environment" content={
+        <VStack gap={3} className="fl-env">
+          <Text type="label" weight="semibold">Environment</Text>
+          <VStack gap={1}>
+            {rows.map((r) => (
+              <HStack key={r.label} gap={3} vAlign="center"><Icon icon={r.icon} size="sm" color="secondary" /><Text>{r.label}</Text><span className="fl-spacer" />{r.end}</HStack>
+            ))}
+          </VStack>
+          <Divider />
+          <Text type="label" weight="semibold">Context</Text>
+          {agent.demo ? (
+            <>
+              <HStack><Text>{Math.round((DEMO_CONTEXT.used / DEMO_CONTEXT.limit) * 100)}% used</Text><span className="fl-spacer" /><Text color="secondary">{fmtK(DEMO_CONTEXT.used)} / {fmtK(DEMO_CONTEXT.limit)}</Text></HStack>
+              <ProgressBar label="Context used" isLabelHidden value={DEMO_CONTEXT.used} max={DEMO_CONTEXT.limit} />
+              <VStack gap={1}>
+                {DEMO_CONTEXT.parts.map(([name, n, color]) => (
+                  <HStack key={name} gap={3} vAlign="center"><span className="fl-swatch" style={{ background: color }} /><Text color="secondary">{name}</Text><span className="fl-spacer" /><Text color="secondary">{fmtK(n)}</Text><Text color="secondary" className="fl-pct">{((n / DEMO_CONTEXT.limit) * 100).toFixed(1)}%</Text></HStack>
+                ))}
+              </VStack>
+            </>
+          ) : (
+            <Text color="secondary">{tokens ? `${fmtK(tokens)} tokens used by this goal.` : 'Context usage is not reported for this agent.'}</Text>
+          )}
+        </VStack>
+      }>
+        {(trigger) => <Button label="Environment" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} {...trigger} />}
+      </Popover>
+    </>
+  )
 }
 
 function PanelBar({ agent, view, setView, tabs, setTabs, onClose, onExpand }) {
@@ -385,9 +492,9 @@ function PanelBar({ agent, view, setView, tabs, setTabs, onClose, onExpand }) {
             button={{ label: 'New tab', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={PlusIcon2} size="sm" /> }}
             items={[
               { label: 'Changes', icon: CodeBracketSquareIcon, description: undefined, endContent: <HStack gap={2} vAlign="center">{ch && <><span className="pos">+{ch.added}</span><span className="neg">−{ch.removed}</span></>}<span className="fl-kbd">⇧⌘D</span></HStack>, onClick: () => open('details') },
-              { label: 'Browser', icon: GlobeAltIcon, endContent: <span className="fl-kbd">⇧⌘B</span>, onClick: () => soon('Browser') },
-              { label: 'Files', icon: FolderIcon, endContent: <span className="fl-kbd">⇧⌘F</span>, onClick: () => open('preview') },
-              { label: 'Terminal', icon: TermIcon, endContent: <span className="fl-kbd">⌘J</span>, onClick: () => soon('Terminal') },
+              { label: 'Browser', icon: GlobeAltIcon, endContent: <span className="fl-kbd">⇧⌘B</span>, onClick: () => open('browser') },
+              { label: 'Files', icon: FolderIcon, endContent: <span className="fl-kbd">⇧⌘F</span>, onClick: () => open('files') },
+              { label: 'Terminal', icon: TermIcon, endContent: <span className="fl-kbd">⌘J</span>, onClick: () => open('terminal') },
               { label: 'iOS Simulator', icon: ComputerDesktopIcon, onClick: () => soon('iOS Simulator') },
               { type: 'divider' },
               { label: 'New side chat', icon: ChatBubbleLeftEllipsisIcon, onClick: () => soon('Side chat') },
@@ -412,6 +519,9 @@ function PanelBar({ agent, view, setView, tabs, setTabs, onClose, onExpand }) {
 function Preview({ agent, view }) {
   const doc = agent.doc
   if (view === 'details') return <Details agent={agent} />
+  if (view === 'files') return <FilesView agent={agent} />
+  if (view === 'terminal') return <TerminalView agent={agent} />
+  if (view === 'browser') return <BrowserView />
   return (
     <Section variant="transparent" style={{ flex: 1, overflowY: 'auto' }}>
       {doc ? (
@@ -542,7 +652,7 @@ export function App() {
                 items={[{ label: 'Finder', isDisabled: true }, { label: 'Terminal', isDisabled: true }]}
               />
               <Button label="Share" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ShareIcon} size="sm" />} onClick={() => toast({ body: 'Sharing is not available yet', uniqueID: 'share-task' })} />
-              <Button label="Task outline" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} onClick={() => { setView('details'); setPreviewOpen(true) }} />
+              <EnvironmentPopover agent={agent} />
               <Button label={previewOpen ? 'Hide panel' : 'Show panel'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
             </HStack>
           }
