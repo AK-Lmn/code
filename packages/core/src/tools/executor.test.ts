@@ -180,3 +180,22 @@ describe('Session integration', () => {
     expect(session.tainted).toBe(true)
   })
 })
+
+describe('redaction at the executor boundary', () => {
+  const GHP = `ghp_${'a'.repeat(36)}`
+
+  test('run_command stdout with a token shape is redacted in the outcome', async () => {
+    const leaky = { ...env, runCommand: async () => ({ code: 0, signal: null, stdout: `token=${GHP}\n`, stderr: '', cancelled: false }) }
+    const out = await createExecutor({ env: leaky, state })(call('run_command', { argv: ['ls'] }))
+    expect(out.output).not.toContain(GHP)
+    expect(out.output).toContain('[redacted]')
+    expect(parse(out.output).ok).toBe(true)
+  })
+
+  test('git_read stdout with a token shape is redacted in the outcome', async () => {
+    const leaky = { ...env, repo: root, gitRead: async () => ({ ok: true as const, stdout: `AKIA${'B'.repeat(16)}`, sensitive: [] }) }
+    const out = await createExecutor({ env: leaky, state })(call('git_read', { args: { sub: 'show', revs: ['HEAD:x'] } }))
+    expect(out.output).not.toContain('AKIA')
+    expect(out.output).toContain('[redacted]')
+  })
+})

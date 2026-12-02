@@ -139,3 +139,22 @@ test('does not mutate the caller messages array', async () => {
   await runAgent({ chat, mode: 'ask', execute: async () => '', messages: input, maxSteps: 1 })
   expect(input.length).toBe(1)
 })
+
+test('each tool message is preceded by an assistant message carrying its tool_calls', async () => {
+  const { chat, seen } = scripted([reply('', [call('read_file', 'r1'), call('list_dir', 'r2')]), reply('fin')])
+  await runAgent({ ...base, chat, mode: 'plan', execute: async () => 'ok', maxSteps: 3 })
+  const msgs = seen[1].messages as (Msg & { tool_calls?: { id: string; type: string; function: { name: string; arguments: string } }[] })[]
+  const toolIdx = msgs.map((m, i) => (m.role === 'tool' ? i : -1)).filter((i) => i >= 0)
+  expect(toolIdx.length).toBe(2)
+  for (const i of toolIdx) {
+    let j = i - 1
+    while (msgs[j].role === 'tool') j--
+    expect(msgs[j].role).toBe('assistant')
+    expect(msgs[j].tool_calls?.map((c) => c.id)).toContain(msgs[i].tool_call_id)
+  }
+  const assistant = msgs[toolIdx[0] - 1]
+  expect(assistant.tool_calls).toEqual([
+    { id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{}' } },
+    { id: 'r2', type: 'function', function: { name: 'list_dir', arguments: '{}' } },
+  ])
+})

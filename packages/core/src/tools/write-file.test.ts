@@ -133,3 +133,17 @@ test('rejects non-string input without touching the disk', () => {
   expect(writeFile(ctx, { key: 'tf:c2', path: '', content: 'x' }).ok).toBe(false)
   expect(existsSync(join(root, 'x.txt'))).toBe(false)
 })
+
+test('refuses writes to .git and .github, and writes nothing there', () => {
+  mkdirSync(join(root, '.git'))
+  mkdirSync(join(root, '.github', 'workflows'), { recursive: true })
+  const cfg = writeFile(ctx, { key: 'tg:c1', path: '.git/config', content: '[core]\n\thooksPath = evil\n' })
+  expect(cfg.ok).toBe(false)
+  if (!cfg.ok) expect(cfg.error).toContain('protected')
+  expect(existsSync(join(root, '.git', 'config'))).toBe(false)
+  const ci = writeFile(ctx, { key: 'tg:c2', path: '.github/workflows/x.yml', content: 'on: push\n' })
+  expect(ci.ok).toBe(false)
+  expect(existsSync(join(root, '.github', 'workflows', 'x.yml'))).toBe(false)
+  const nested = writeFile(ctx, { key: 'tg:c3', path: 'sub/.git/HEAD', content: 'ref: x\n' })
+  expect(nested.ok).toBe(false)
+})

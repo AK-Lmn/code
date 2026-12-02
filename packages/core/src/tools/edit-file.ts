@@ -3,7 +3,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { journaledWrite } from '../journal'
 import { resolveInProject } from '../paths'
-import { MAX_CONTENT_BYTES, fail, type ToolCtx, type ToolResult } from './write-file'
+import { MAX_CONTENT_BYTES, fail, protectedRefusal, type ToolCtx, type ToolResult } from './write-file'
 
 export type EditInput = { key: string; path: string; old_string: string; new_string: string }
 
@@ -14,6 +14,8 @@ export function editFile(ctx: ToolCtx, input: EditInput): ToolResult {
   if (typeof newStr !== 'string') return { ok: false, error: 'new_string must be a string' }
   try {
     const real = resolveInProject(ctx.root, path, ctx.dataDir)
+    const refused = protectedRefusal(ctx.root, real)
+    if (refused) return refused
     const text = readUtf8(real)
     if (text === null) return { ok: false, error: `file not found or not a regular file: ${path}` }
 

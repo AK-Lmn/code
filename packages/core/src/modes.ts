@@ -32,7 +32,15 @@ export function schemasFor(mode: Mode, tools: readonly ToolDef[] = TOOLS): ToolS
   return visible.map(({ name, description, parameters }) => ({ name, description, parameters }))
 }
 
-// Execution-sensitive paths are carded in every mode (plan section 6). Input is a project-relative path.
+// Hard-refused at the write boundary (write_file and edit_file) in every mode: .git/** (hooks, config) and
+// root .github/** (CI workflows). Input is a project-relative path. Case-insensitive, like the default APFS volume.
+export function isProtectedPath(rel: string): boolean {
+  const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean).map((s) => s.toLowerCase())
+  return parts.includes('.git') || parts[0] === '.github'
+}
+
+// Execution-sensitive paths: protected paths plus build and dependency config. These are not refused
+// outright. Nothing auto-writes them yet, and canAutoWrite refuses them. Input is a project-relative path.
 const SENSITIVE_BASENAMES = new Set([
   'Makefile', 'package.json', 'package-lock.json', 'bun.lock', 'bun.lockb', 'yarn.lock',
   'pnpm-lock.yaml', '.npmrc', '.envrc', '.gitattributes',
@@ -41,7 +49,7 @@ const SENSITIVE_BASENAMES = new Set([
 export function isExecSensitive(rel: string): boolean {
   const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean)
   const base = parts[parts.length - 1] ?? ''
-  return parts.includes('.git') || parts[0] === '.github' || SENSITIVE_BASENAMES.has(base)
+  return isProtectedPath(rel) || SENSITIVE_BASENAMES.has(base)
 }
 
 // T1-T5: taint is task-scoped and sticky. Only a UI action clears it.

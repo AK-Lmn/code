@@ -38,7 +38,8 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
   for (let step = 1; step <= o.maxSteps; step++) {
     const reply = await o.chat({ messages, tools: specs })
     text = reply.text
-    messages.push({ role: 'assistant', content: reply.text })
+    const assistant: AssistantMsg = { role: 'assistant', content: reply.text, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls.map(wireCall) } : {}) }
+    messages.push(assistant)
     if (reply.toolCalls.length === 0) return { text, stopReason: 'done', steps: step, messages, taint }
 
     for (const call of reply.toolCalls) {
@@ -62,6 +63,15 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
     }
   }
   return { text, stopReason: 'max_steps', steps: o.maxSteps, messages, taint }
+}
+
+// OpenAI wire shape for an assistant turn's tool calls. Every later role 'tool' message
+// refers to one of these ids, so the endpoint requires them to be present (else HTTP 400).
+type WireCall = { id: string; type: 'function'; function: { name: string; arguments: string } }
+type AssistantMsg = Msg & { tool_calls?: WireCall[] }
+
+function wireCall(call: ToolCall): WireCall {
+  return { id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }
 }
 
 function toolMsg(call: ToolCall, content: string): Msg {
