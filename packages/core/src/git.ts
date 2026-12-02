@@ -220,7 +220,8 @@ function runGit(cwd: string, argv: string[], timeoutMs: number): Promise<{ ok: t
       clearTimeout(timer)
       if (size > MAX_OUTPUT) resolve({ ok: false, reason: 'output too large' })
       else if (code === 0) resolve({ ok: true, stdout: Buffer.concat(chunks).toString('utf8') })
-      else resolve({ ok: false, reason: err.trim() || `git exited ${code}` })
+      // git names the repo path in its errors; the model sees the repo as '.', not the host path.
+      else resolve({ ok: false, reason: (err.trim() || `git exited ${code}`).split(cwd).join('.') })
     })
   })
 }

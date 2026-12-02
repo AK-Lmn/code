@@ -9,13 +9,18 @@ export type Dispatch =
   | { kind: 'version' }
   | { kind: 'usage'; error: string }
 
-export const SUBCOMMAND_USAGE = `usage: flisk-code [start] [options]
+export const SUBCOMMAND_USAGE = `usage: flisk-code [start] [dir] [options]
        flisk-code doctor [--port <0-65535>]
        flisk-code version
 
-  start    start the chat server (the default when no command is given)
+  start    start the chat server (the default when no command is given); dir is the project folder
   doctor   check the budget file, the launch port and the key file permissions
   version  print the version from package.json`
+
+/** A word with a path separator, or "." or "..", names a folder rather than a command. */
+export function isPathLike(word: string): boolean {
+  return word.includes('/') || word.includes('\\') || word === '.' || word === '..'
+}
 
 /**
  * Chooses a subcommand from launcher argv (without the runtime and script entries).
@@ -29,6 +34,8 @@ export function dispatch(argv: readonly string[]): Dispatch {
     return { kind: 'start', argv: [...argv] }
   }
   if (first === 'start') return { kind: 'start', argv: rest }
+  // A folder path is not a command word: "./serve" or "/abs/dir" starts the launcher with that folder.
+  if (isPathLike(first)) return { kind: 'start', argv: [...argv] }
   if (first === 'doctor') return { kind: 'doctor', argv: rest }
   if (first === 'version') {
     if (rest.length > 0) return { kind: 'usage', error: `version takes no arguments, got: ${rest[0]}` }

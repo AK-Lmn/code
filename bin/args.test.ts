@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { parseArgs, USAGE } from './args'
+import { checkBaseUrl, parseArgs, parseLaunchArgs, USAGE } from './args'
+import { dispatch } from './subcommands'
 
 const ok = (argv: string[]) => {
   const r = parseArgs(argv)
@@ -67,5 +68,124 @@ describe('parseArgs rejects unknown input', () => {
 describe('USAGE', () => {
   test('documents every supported flag', () => {
     for (const flag of ['--port', '--open', '--help']) expect(USAGE).toContain(flag)
+  })
+})
+
+const launch = (argv: string[], defaultOpen = true, env: Record<string, string | undefined> = {}) =>
+  parseLaunchArgs(argv, { defaultOpen, env })
+const launchOk = (argv: string[], defaultOpen = true, env: Record<string, string | undefined> = {}) => {
+  const r = launch(argv, defaultOpen, env)
+  if (!r.ok) throw new Error(`expected ok, got: ${r.error}`)
+  return r.args
+}
+const launchFail = (argv: string[], env: Record<string, string | undefined> = {}) => {
+  const r = launch(argv, true, env)
+  if (r.ok) throw new Error('expected an error')
+  return r.error
+}
+
+describe('parseLaunchArgs defaults', () => {
+  test('no args: current directory, platform default for open, no overrides', () => {
+    expect(launchOk([])).toEqual({ port: 0, open: true, help: false, dir: null, baseUrl: null, model: null })
+    expect(launchOk([], false).open).toBe(false)
+  })
+  test('--no-open disables the default, --open re-enables it, last one wins', () => {
+    expect(launchOk(['--no-open']).open).toBe(false)
+    expect(launchOk(['--no-open', '--open'], false).open).toBe(true)
+    expect(launchOk(['--open', '--no-open']).open).toBe(false)
+  })
+  test('--open and --no-open take no value', () => {
+    expect(launchFail(['--no-open=yes'])).toBe('--no-open takes no value')
+  })
+})
+
+describe('parseLaunchArgs project directory', () => {
+  test('one positional folder becomes dir, as typed', () => {
+    expect(launchOk(['./proj']).dir).toBe('./proj')
+    expect(launchOk(['--no-open', '/abs/dir']).dir).toBe('/abs/dir')
+  })
+  test('a second positional is rejected', () => {
+    expect(launchFail(['a', 'b'])).toBe('unexpected argument: b')
+  })
+  test('an empty folder argument is rejected', () => {
+    expect(launchFail([''])).toBe('project directory is empty')
+  })
+  test('unknown flags are still rejected', () => {
+    expect(launchFail(['--token', 'x'])).toBe('unexpected argument: --token')
+  })
+  test('launcher folder paths dispatch to start, bare words stay unknown commands', () => {
+    expect(dispatch(['./proj', '--no-open'])).toEqual({ kind: 'start', argv: ['./proj', '--no-open'] })
+    expect(dispatch(['/abs/dir'])).toEqual({ kind: 'start', argv: ['/abs/dir'] })
+    expect(dispatch(['..'])).toEqual({ kind: 'start', argv: ['..'] })
+    expect(dispatch(['proj']).kind).toBe('usage')
+  })
+})
+
+describe('parseLaunchArgs --model', () => {
+  test('accepts a plain model id', () => {
+    expect(launchOk(['--model', 'flisk-wolf-chat']).model).toBe('flisk-wolf-chat')
+    expect(launchOk(['--model=org/model:1.2']).model).toBe('org/model:1.2')
+  })
+  test('rejects a missing value and an id with spaces or quotes', () => {
+    expect(launchFail(['--model'])).toBe('--model needs a value')
+    expect(launchFail(['--model', '--no-open'])).toBe('--model needs a value')
+    expect(launchFail(['--model', 'a b'])).toBe('invalid model: a b')
+  })
+})
+
+describe('parseLaunchArgs --base-url and FLISK_INFERENCE_URL', () => {
+  test('flag wins over the env var, env is used when no flag', () => {
+    const env = { FLISK_INFERENCE_URL: 'https://env.example.com' }
+    expect(launchOk([], true, env).baseUrl).toBe('https://env.example.com')
+    expect(launchOk(['--base-url', 'https://flag.example.com/v1/'], true, env).baseUrl).toBe('https://flag.example.com/v1')
+  })
+  test('neither set gives null, so the server default applies', () => {
+    expect(launchOk([], true, { FLISK_INFERENCE_URL: undefined }).baseUrl).toBeNull()
+  })
+  test('plain http is refused for a remote host, allowed on loopback', () => {
+    expect(launchFail(['--base-url', 'http://example.com'])).toContain('use https')
+    expect(launchOk(['--base-url', 'http://localhost:8080']).baseUrl).toBe('http://localhost:8080')
+    expect(launchOk(['--base-url=http://127.0.0.1:9000']).baseUrl).toBe('http://127.0.0.1:9000')
+  })
+  test('credentials, query and fragment are refused, and the value is not echoed', () => {
+    const r = launchFail(['--base-url', 'https://user:secret@example.com'])
+    expect(r).toContain('no credentials')
+    expect(r).not.toContain('secret')
+    expect(launchFail(['--base-url', 'https://example.com/?key=1'])).toContain('no credentials')
+  })
+  test('a bad env value names the env var and does not echo the value', () => {
+    const r = launchFail([], { FLISK_INFERENCE_URL: 'https://u:p@x.com' })
+    expect(r).toContain('from FLISK_INFERENCE_URL')
+    expect(r).not.toContain('u:p')
+  })
+  test('checkBaseUrl rejects non-URLs and other schemes', () => {
+    expect(checkBaseUrl('not a url').ok).toBe(false)
+    expect(checkBaseUrl('ftp://example.com').ok).toBe(false)
+    expect(checkBaseUrl('https://example.com/api').ok).toBe(true)
+  })
+})
+
+describe('parseLaunchArgs port and help', () => {
+  test('--port uses the same rules as parseArgs', () => {
+    expect(launchOk(['--port', '7777']).port).toBe(7777)
+    expect(launchFail(['--port=65536'])).toContain('invalid port')
+    expect(launchFail(['--port'])).toBe('--port needs a value')
+  })
+  test('-h and --help set help', () => {
+    expect(launchOk(['-h']).help).toBe(true)
+  })
+})
+
+describe('doctor keeps the strict parser', () => {
+  test('parseArgs still rejects a folder and the launch-only flags', () => {
+    expect(fail(['./proj'])).toBe('unexpected argument: ./proj')
+    expect(fail(['--no-open'])).toBe('unexpected argument: --no-open')
+    expect(fail(['--model', 'x'])).toBe('unexpected argument: --model')
+  })
+})
+
+describe('USAGE documents the launch flags', () => {
+  test('lists the new flags and the folder argument', () => {
+    for (const flag of ['--no-open', '--base-url', '--model', 'dir']) expect(USAGE).toContain(flag)
   })
 })

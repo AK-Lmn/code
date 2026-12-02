@@ -20,6 +20,76 @@ export interface AgentOpts {
   tools?: readonly ToolDef[]
   // True when the call's path is a secret path. The caller resolves the path (ADR-103 rule 3), as Session does.
   denyPath?: (call: ToolCall) => boolean
+  // Estimated tokens (chars/4) sent to the model per request. Default DEFAULT_TOKEN_BUDGET.
+  tokenBudget?: number
+}
+
+export const DEFAULT_TOKEN_BUDGET = 100_000
+export const OMITTED_NOTE = '[earlier tool output omitted]'
+
+export const estimateTokens = (m: Msg & { tool_calls?: unknown }): number =>
+  Math.ceil((m.content.length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0)) / 4)
+
+// Fits messages into an estimated token budget for one request. Leading system messages and the
+// first user message are always kept, and so is the last unit. A unit is one message, or an
+// assistant turn with its tool results, so a tool_call is never split from its result. Oldest
+// tool units are dropped first, then other oldest units. One OMITTED_NOTE marks the gap.
+export function fitToBudget(messages: Msg[], budget: number): Msg[] {
+  const total = (ms: Msg[]) => ms.reduce((n, m) => n + estimateTokens(m), 0)
+  if (total(messages) <= budget) return [...messages]
+
+  let head = 0
+  while (head < messages.length && messages[head].role === 'system') head++
+  const firstUser = messages.findIndex((m, i) => i >= head && m.role === 'user')
+  const keepHead = firstUser === -1 ? head : firstUser + 1
+  const headMsgs = messages.slice(0, keepHead)
+
+  // Group the rest into units: an assistant turn with the tool messages that answer it, or one message.
+  const units: { msgs: Msg[]; isTool: boolean }[] = []
+  for (let i = keepHead; i < messages.length; i++) {
+    const m = messages[i] as Msg & { tool_calls?: { id: string }[] }
+    if (m.role === 'assistant' && m.tool_calls?.length) {
+      const ids = new Set(m.tool_calls.map((c) => c.id))
+      const msgs: Msg[] = [m]
+      while (i + 1 < messages.length && messages[i + 1].role === 'tool' && ids.has(messages[i + 1].tool_call_id ?? '')) {
+        msgs.push(messages[++i])
+      }
+      units.push({ msgs, isTool: true })
+    } else {
+      units.push({ msgs: [m], isTool: m.role === 'tool' })
+    }
+  }
+
+  const last = units.length - 1
+  // Drop order: oldest tool units, then the other oldest units. The last unit is never dropped.
+  const order = [...units.keys()].filter((i) => i !== last && units[i].isTool)
+    .concat([...units.keys()].filter((i) => i !== last && !units[i].isTool))
+  const dropped = new Set<number>()
+  const kept = () => [...headMsgs, ...units.filter((_, i) => !dropped.has(i)).flatMap((u) => u.msgs)]
+  for (const i of order) {
+    if (total(kept()) <= budget) break
+    dropped.add(i)
+  }
+  const out: Msg[] = [...headMsgs]
+  let noted = false
+  units.forEach((u, i) => {
+    if (!dropped.has(i)) return void out.push(...u.msgs)
+    if (!noted) out.push({ role: 'user', content: OMITTED_NOTE })
+    noted = true
+  })
+  return total(out) <= budget ? out : shrinkLastToolOutputs(out, new Set(units[last].msgs), budget)
+}
+
+// The last unit alone is over budget (one huge tool result). Cut its tool output to fit the room left after
+// everything else. The assistant tool_call and the tool_call_id stay, so the wire format is still valid.
+function shrinkLastToolOutputs(out: Msg[], tail: Set<Msg>, budget: number): Msg[] {
+  const isTailTool = (m: Msg) => tail.has(m) && m.role === 'tool'
+  const tools = out.filter(isTailTool)
+  const otherTokens = out.reduce((n, m) => n + (isTailTool(m) ? 0 : estimateTokens(m)), 0)
+  const room = Math.max(0, budget - otherTokens)
+  // Token estimate of a cut message is ceil(len/4), so each share is kept 4 chars under its exact allowance.
+  const perTool = Math.max(0, Math.floor((room * 4) / Math.max(1, tools.length)) - 4)
+  return out.map((m) => (isTailTool(m) && m.content.length > perTool ? { ...m, content: m.content.slice(0, perTool) } : m))
 }
 
 export interface AgentResult {
@@ -38,7 +108,7 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
   let text = ''
 
   for (let step = 1; step <= o.maxSteps; step++) {
-    const reply = await o.chat({ messages, tools: specs })
+    const reply = await o.chat({ messages: fitToBudget(messages, o.tokenBudget ?? DEFAULT_TOKEN_BUDGET), tools: specs })
     text = reply.text
     const assistant: AssistantMsg = { role: 'assistant', content: reply.text, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls.map(wireCall) } : {}) }
     messages.push(assistant)

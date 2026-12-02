@@ -14,7 +14,11 @@ const SHAPES: RegExp[] = [
   /ghp_[A-Za-z0-9]{20,}/g,
   /AKIA[0-9A-Z]{16}/g,
   /fi-[A-Za-z0-9_-]{16,}/g,
+  /\bsk[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}/g, // OpenAI, Anthropic and Stripe style secret keys
 ]
+
+// NAME=value and NAME: value pairs whose name says it holds a secret (_PASS, so DB_PASS matches and passage does not). The name stays, the value becomes the marker.
+const SECRET_ASSIGN = /(\b[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|_PASS|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)[A-Za-z0-9_]*["']?\s*[=:]\s*["']?)[^\s"'&,;]{6,}/gi
 
 const BEARER = /(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*/gi
 
@@ -39,6 +43,7 @@ function keyPattern(knownKeys: readonly string[]): RegExp | null {
 function redactOnce(text: string, keys: RegExp | null): string {
   let out = keys ? text.replace(keys, MARKER) : text
   for (const shape of SHAPES) out = out.replace(shape, MARKER)
+  out = out.replace(SECRET_ASSIGN, (_m, head: string) => head + MARKER)
   return out.replace(BEARER, (_m, prefix: string) => prefix + MARKER)
 }
 

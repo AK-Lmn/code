@@ -10,11 +10,17 @@ export interface LaunchArgs {
 
 export type ParseResult = { ok: true; args: LaunchArgs } | { ok: false; error: string }
 
-export const USAGE = `usage: flisk-code [--port <0-65535>] [--open] [--help]
+export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-open] [--base-url <url>] [--model <id>] [--help]
 
-  --port <n>   bind 127.0.0.1 on port n; 0 (default) picks a free port per launch
-  --open       open the launch URL in the default browser
-  --help       print this message`
+  dir               project folder the agent may read and write (default: current directory)
+  --port <n>        bind 127.0.0.1 on port n; 0 (default) picks a free port per launch
+  --open            open the launch link in the default browser (default on macOS and Linux)
+  --no-open         print the launch link only; do not open a browser
+  --base-url <url>  inference endpoint, https (or http on localhost); env FLISK_INFERENCE_URL
+  --model <id>      model id to request from the inference endpoint
+  --help            print this message
+
+The launch link is one-time. It is printed to this terminal only.`
 
 const PORT_RE = /^(0|[1-9]\d{0,4})$/
 
@@ -47,6 +53,105 @@ export function parseArgs(argv: readonly string[]): ParseResult {
     } else {
       return { ok: false, error: `unexpected argument: ${arg}` }
     }
+  }
+  return { ok: true, args: out }
+}
+
+export interface LaunchOptions {
+  port: number
+  /** Open the launch link in a browser. Defaults to the platform default; --open and --no-open override it. */
+  open: boolean
+  help: boolean
+  /** Project folder as typed, or null for the working directory. */
+  dir: string | null
+  /** Inference endpoint: --base-url, else FLISK_INFERENCE_URL, else null (the server default). */
+  baseUrl: string | null
+  /** Model id, or null for the server default. */
+  model: string | null
+}
+
+export type LaunchParseResult = { ok: true; args: LaunchOptions } | { ok: false; error: string }
+
+export interface LaunchEnv {
+  defaultOpen: boolean
+  /** Only FLISK_INFERENCE_URL is read. */
+  env?: { FLISK_INFERENCE_URL?: string | undefined }
+}
+
+const MODEL_RE = /^[A-Za-z0-9._:/-]{1,100}$/
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/**
+ * The inference endpoint receives the provider key, so it must be https, or http on a loopback host.
+ * Credentials, query strings and fragments are refused. The error never echoes the value.
+ */
+export function checkBaseUrl(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return { ok: false, error: 'invalid base URL (expected https://host[/path])' }
+  }
+  if (u.username !== '' || u.password !== '' || u.search !== '' || u.hash !== '') {
+    return { ok: false, error: 'invalid base URL: no credentials, query or fragment' }
+  }
+  const local = LOOPBACK.has(u.hostname)
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) {
+    return { ok: false, error: 'invalid base URL: use https, or http on localhost only' }
+  }
+  return { ok: true, value: `${u.origin}${u.pathname.replace(/\/+$/, '')}` }
+}
+
+/**
+ * Parses `flisk-code` start argv: the start flags plus --no-open, --base-url, --model and one optional
+ * project directory. Doctor keeps the stricter parseArgs above. Pure: the platform default and the env come in.
+ */
+export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): LaunchParseResult {
+  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null }
+  let baseUrlFlag: string | null = null
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1
+    const name = eq === -1 ? arg : arg.slice(0, eq)
+    const inline = eq === -1 ? undefined : arg.slice(eq + 1)
+    const isValueFlag = name === '--port' || name === '--base-url' || name === '--model'
+    if (!isValueFlag && !arg.startsWith('-')) {
+      if (arg === '') return { ok: false, error: 'project directory is empty' }
+      if (out.dir !== null) return { ok: false, error: `unexpected argument: ${arg}` }
+      out.dir = arg
+      continue
+    }
+    if (name === '--open' || name === '--no-open' || name === '--help' || name === '-h') {
+      if (inline !== undefined) return { ok: false, error: `${name} takes no value` }
+      if (name === '--open' || name === '--no-open') out.open = name === '--open'
+      else out.help = true
+      continue
+    }
+    if (!isValueFlag) return { ok: false, error: `unexpected argument: ${arg}` }
+    let value = inline
+    if (value === undefined) {
+      const next = argv[i + 1]
+      if (next === undefined || next.startsWith('--')) return { ok: false, error: `${name} needs a value` }
+      value = next
+      i++
+    }
+    if (value === '') return { ok: false, error: `${name} needs a value` }
+    if (name === '--port') {
+      const r = parsePort(value)
+      if (!r.ok) return r
+      out.port = r.args.port
+    } else if (name === '--base-url') {
+      baseUrlFlag = value
+    } else {
+      if (!MODEL_RE.test(value)) return { ok: false, error: `invalid model: ${value}` }
+      out.model = value
+    }
+  }
+  const raw = baseUrlFlag ?? launch.env?.FLISK_INFERENCE_URL ?? null
+  if (raw !== null) {
+    const r = checkBaseUrl(raw)
+    if (!r.ok) return { ok: false, error: baseUrlFlag !== null ? r.error : `${r.error} (from FLISK_INFERENCE_URL)` }
+    out.baseUrl = r.value
   }
   return { ok: true, args: out }
 }

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 // Pre-image journal for write_file and edit_file, and the append-only decision log (ADR-118).
 // Both live in the app data dir. Only this module writes them; tools never get a handle.
@@ -13,6 +13,7 @@ export type Entry = {
   postHash: string | null // null until the write is known to have landed
   intendedHash: string | undefined // sha of the data the write was going to put in place (absent when the caller did not give it)
   seq?: number // write order within the app journal (absent on older entries); undo sorts by this, not by mtime
+  dirs?: string[] // directories this write had to create, deepest first; undo removes them when they are empty
   conflict?: true // recover found neither the pre-image nor the intended post-image: never restore
 }
 
@@ -38,10 +39,13 @@ const hashFile = (path: string) => {
 }
 
 // Tmp file in the target's own dir, then rename: rename is atomic on one filesystem.
+// An existing file keeps its permission bits: the tmp file is chmod'ed to match before the rename.
 export function writeAtomic(path: string, data: Buffer | string): void {
   const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`
   try {
+    const mode = existsSync(path) ? statSync(path).mode & 0o7777 : undefined
     writeFileSync(tmp, data)
+    if (mode !== undefined) chmodSync(tmp, mode)
     renameSync(tmp, path)
   } catch (e) {
     rmSync(tmp, { force: true })
@@ -74,6 +78,16 @@ function nextSeq(dir: string): number {
 
 // Step 1 of a journaled write: the pre-image and the intended post-image hash are on disk before the target is touched.
 // Without `intended`, recover can only tell "never landed" (file still the pre-image) from "anything else" (conflict).
+// Directories missing above path, deepest first. They are created by the write and removed again by undo.
+function missingDirs(path: string): string[] {
+  const out: string[] = []
+  for (let cur = dirname(path); !existsSync(cur); cur = dirname(cur)) {
+    out.push(cur)
+    if (dirname(cur) === cur) break
+  }
+  return out
+}
+
 export function beginWrite(dir: string, key: string, path: string, intended?: Buffer | string): Entry {
   if (readBytes(entryFile(dir, key))) throw new Error(`journal already has an entry for ${key}`)
   const before = readBytes(path)
@@ -81,6 +95,7 @@ export function beginWrite(dir: string, key: string, path: string, intended?: Bu
     key,
     path,
     seq: nextSeq(dir),
+    dirs: missingDirs(path),
     preHash: before ? sha(before) : null,
     preImage: before ? before.toString('base64') : '',
     postHash: null,
@@ -101,6 +116,7 @@ export function endWrite(dir: string, key: string): Entry {
 // The write path used by write_file and edit_file: journal, write atomically, record post-image.
 export function journaledWrite(dir: string, key: string, path: string, data: Buffer | string): void {
   beginWrite(dir, key, path, data)
+  mkdirSync(dirname(path), { recursive: true })
   writeAtomic(path, data)
   endWrite(dir, key)
 }
@@ -111,8 +127,16 @@ export function undo(dir: string, key: string): void {
   if (e.conflict) throw new UndoRefused(`${e.path} changed since the write`)
   if (e.postHash === null) throw new UndoRefused(`write ${key} did not complete; run recover() first`)
   if (hashFile(e.path) !== e.postHash) throw new UndoRefused(`${e.path} changed since the write`)
-  if (e.preHash === null) rmSync(e.path, { force: true })
-  else writeAtomic(e.path, Buffer.from(e.preImage, 'base64'))
+  if (e.preHash === null) {
+    rmSync(e.path, { force: true })
+    for (const d of e.dirs ?? []) {
+      try {
+        rmdirSync(d) // only succeeds on an empty directory; a directory the user filled in stays
+      } catch {
+        break
+      }
+    }
+  } else writeAtomic(e.path, Buffer.from(e.preImage, 'base64'))
   rmSync(entryFile(dir, key), { force: true })
 }
 

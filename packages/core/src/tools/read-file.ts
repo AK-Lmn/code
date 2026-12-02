@@ -36,6 +36,7 @@ export interface ReadFileOk {
   text: string
   bytes: number
   truncated: boolean
+  binary?: true // set when the bytes contain NUL: text is withheld instead of decoded garbage
 }
 
 export type ReadFileResult = ReadFileOk | ToolFailure
@@ -60,7 +61,7 @@ export function relPath(root: string, real: string): string {
 
 // Reads at most maxBytes from an already-contained real path. Refuses anything that is not a regular file.
 // O_NONBLOCK makes open() on a FIFO return at once instead of waiting for a writer; fstat then refuses it.
-export function readCapped(real: string, maxBytes: number): { text: string; bytes: number; truncated: boolean } {
+export function readCapped(real: string, maxBytes: number): { text: string; bytes: number; truncated: boolean; binary: boolean } {
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
   const fd = openSync(real, flags)
   try {
@@ -74,7 +75,10 @@ export function readCapped(real: string, maxBytes: number): { text: string; byte
       if (n === 0) break
       off += n
     }
-    return { text: buf.subarray(0, off).toString('utf8'), bytes: st.size, truncated: st.size > maxBytes }
+    const got = buf.subarray(0, off)
+    // A NUL byte marks binary content (the same test git uses). Decoding it as UTF-8 would hand the model U+FFFD noise.
+    const binary = got.includes(0)
+    return { text: binary ? '' : got.toString('utf8'), bytes: st.size, truncated: st.size > maxBytes, binary }
   } finally {
     closeSync(fd)
   }
@@ -87,7 +91,14 @@ export function readFileTool(root: string, target: string, opts: ReadFileOptions
     if (!Number.isFinite(maxBytes) || maxBytes < 0) throw new ToolError('invalid', 'maxBytes must be a non-negative number')
     const real = resolveInProject(root, target, opts.appDataDir)
     const r = readCapped(real, Math.floor(maxBytes))
-    return { ok: true, path: relPath(root, real), text: redact(r.text), bytes: r.bytes, truncated: r.truncated }
+    return {
+      ok: true,
+      path: relPath(root, real),
+      text: redact(r.text),
+      bytes: r.bytes,
+      truncated: r.truncated,
+      ...(r.binary ? { binary: true as const } : {}),
+    }
   } catch (e) {
     return toFailure(e)
   }

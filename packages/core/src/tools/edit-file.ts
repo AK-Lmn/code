@@ -3,6 +3,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { journaledWrite } from '../journal'
 import { resolveInProject } from '../paths'
+import { relPath } from './read-file'
 import { MAX_CONTENT_BYTES, fail, protectedRefusal, type ToolCtx, type ToolResult } from './write-file'
 
 export type EditInput = { key: string; path: string; old_string: string; new_string: string }
@@ -33,7 +34,7 @@ export function editFile(ctx: ToolCtx, input: EditInput): ToolResult {
       return { ok: false, error: `result is ${bytes} bytes; the cap is ${MAX_CONTENT_BYTES}. Nothing written` }
     }
     journaledWrite(ctx.dataDir, input.key, real, next)
-    return { ok: true, path: real, bytes }
+    return { ok: true, path: relPath(ctx.root, real), bytes }
   } catch (e) {
     return fail(e)
   }

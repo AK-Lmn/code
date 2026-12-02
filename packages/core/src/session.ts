@@ -117,6 +117,11 @@ export class Session {
     this._messages.push(msg)
   }
 
+  // Rolls the transcript back to `length` entries. Used when a turn fails, so the failed message is not shown as sent.
+  truncate(length: number): void {
+    this._messages.length = Math.max(0, Math.min(length, this._messages.length))
+  }
+
   get tainted(): boolean {
     return this.taint.tainted
   }

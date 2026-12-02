@@ -121,6 +121,8 @@ export function validateCommand(argv: unknown, root: string, cwd?: string): Verd
   if (name === 'sed' && args.some(isSedScriptFlag)) return deny('sed -e and -f take scripts that can run commands')
   if (name === 'sed' && SED_E_CMD.test(args.find((a) => !a.startsWith('-')) ?? '')) return deny('sed e command runs a shell command')
   if (name === 'make' && args.some(isMakeCodeArg)) return deny('make -f, -C, --eval and $( run other makefiles or code')
+  // git_read is read-only by intent: --output would make git write a file anywhere the process can reach.
+  if (name === 'git' && args.some((a) => a === '--output' || a.startsWith('--output='))) return deny('git --output writes a file')
   return { ok: true }
 }
 

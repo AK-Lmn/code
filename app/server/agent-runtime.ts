@@ -100,21 +100,34 @@ export class TaskAgent implements AgentSession {
   }
 
   private async runOnce(): Promise<void> {
+    const snapshot = [...this.history]
     this.history.push(...this.pendingUser.splice(0))
     const before = this.history.length
-    const result = await runAgent({
-      chat: this.o.chat,
-      mode: this.session.mode,
-      execute: async (call) => (await this.exec({ id: call.id, name: call.name, args: call.args as Record<string, unknown> })).output,
-      approve: (call) => this.awaitApproval(call),
-      messages: [...this.history],
-      maxSteps: this.o.maxSteps ?? 6,
-      tools: TOOLS,
-    })
+    let result: Awaited<ReturnType<typeof runAgent>>
+    try {
+      result = await runAgent({
+        chat: this.o.chat,
+        mode: this.session.mode,
+        execute: async (call) => (await this.exec({ id: call.id, name: call.name, args: call.args as Record<string, unknown> })).output,
+        approve: (call) => this.awaitApproval(call),
+        messages: [...this.history],
+        maxSteps: this.o.maxSteps ?? 6,
+        tools: TOOLS,
+      })
+    } catch (err) {
+      // A failed turn leaves no trace in the model history; the caller rolls back the transcript.
+      this.history = snapshot
+      throw err
+    }
     this.history = result.messages
     // runAgent starts each turn CLEAN, so result.taint only reflects this turn. Keep a taint from an earlier turn.
     if (result.taint.tainted) this.taint = result.taint
     for (const m of result.messages.slice(before)) this.session.append({ role: m.role, content: m.content })
+  }
+
+  // Rolls the transcript back after a failed turn (routes-agent.ts). History was already restored by runOnce.
+  truncate(length: number): void {
+    this.session.truncate(length)
   }
 
   // Mints an approval on the approval origin and polls its status until a decision or expiry.

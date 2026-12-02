@@ -94,3 +94,10 @@ describe('readVersion', () => {
     expect(readVersion(fake('5'), '/repo/package.json').ok).toBe(false)
   })
 })
+
+describe('dispatch start with dir and new flags', () => {
+  test('dir, --no-open, --base-url and --model pass through to start', () => {
+    const argv = ['proj', '--no-open', '--base-url', 'http://localhost:1', '--model', 'm']
+    expect(dispatch(['start', ...argv])).toEqual({ kind: 'start', argv })
+  })
+})

@@ -1,0 +1,116 @@
+# Quickstart
+
+This page takes you from a clone to a running agent on your machine. Read [known limits](known-limits.md) too: the browser UI has a launch gap that you will hit on the first run.
+
+## 1. Requirements
+
+- **Bun.** The repo does not pin a Bun version. Check yours with `bun --version`. Bun 1.4.5 is the version the test suite was last run with.
+- **Node.js.** Only for `node scripts/check-budget.mjs` and `node scripts/m0-gates.mjs`. The launcher itself runs on Bun.
+- macOS or Linux. The `--open` flag uses `open` on macOS and `xdg-open` on Linux and prints the URL elsewhere.
+
+## 2. Install
+
+There is no install step for the runtime: flisk-code has zero runtime dependencies. Clone the repository and work from its root:
+
+```sh
+cd /path/to/flisk-code
+bun test
+```
+
+`bun test` runs the suite with Bun's built-in runner. It should report 0 failures.
+
+## 3. Check the budget and the repo
+
+```sh
+node scripts/check-budget.mjs   # counts source, test and lockfile metrics against budget/budget.json
+bun bin/flisk-code.ts doctor    # budget file, launch port (0 means a free port per launch), key file mode
+```
+
+`doctor` exits 0 when all three checks pass and 1 otherwise. It reads only; it never starts a server or sends a request to the provider.
+
+## 4. Launch
+
+The agent works in the folder you run the launcher from, so start it inside your project:
+
+```sh
+cd /path/to/your/project
+bun /path/to/flisk-code/bin/flisk-code.ts          # same as ... start
+```
+
+The launcher listens on `127.0.0.1` on a free port chosen at launch. Use `--port <0-65535>` to pick a port, and `--open` to open the URL in your browser. Stop it with Ctrl-C.
+
+The launcher does not accept a project directory argument. Any extra word is an error (`unexpected argument`), so `cd` first.
+
+**Current gap:** the URL the launcher prints returns `403`, and the page cannot load its data from that link. The browser UI needs a one-time launch token in the URL fragment, and the launcher does not print it yet. See [known limits](known-limits.md#launch-link). Until that is fixed, the browser UI cannot be used from the printed link.
+
+## 5. Get an inference key and save it
+
+flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, model `flisk-wolf-chat`). You need a key from your flisk-inference account. This repo does not cover how to get one.
+
+Save the key in one of these ways:
+
+- **Key screen.** On first run the UI shows a paste screen. Paste the key and save. The server writes it to `~/.flisk-code/key` with mode 0600 and never returns it.
+- **File.** Write the key to `~/.flisk-code/key` yourself, with `chmod 600`. `doctor` reports a FAIL for a file with wider permissions, and the server refuses to read it.
+
+Key rules: 8 to 200 characters from letters, digits, `_`, `.` and `-`. Anything else is refused as an invalid key.
+
+**There is no environment variable.** `FLISK_INFERENCE_KEY` is not read by the app. It only changes the report text of `scripts/m0-gates.mjs`.
+
+Check the key file with:
+
+```sh
+bun bin/flisk-code.ts doctor   # key: "no key file stored yet", or "key file mode is 600"
+```
+
+## 6. Readiness checks
+
+Run these in order. Each one is a real command in this repo.
+
+| Check | Command | What a green result means |
+|---|---|---|
+| Unit and integration tests | `bun test` | 0 failures. Skips are reported as `todo`. |
+| Budget caps | `node scripts/check-budget.mjs` | Every metric is `ok`. Exit 0. |
+| Launcher doctor | `bun bin/flisk-code.ts doctor` | Budget, port and key file checks are `ok`. Exit 0. |
+| M0 gates report | `node scripts/m0-gates.mjs` | Shows `T` (tests), `G2`, `G3`, `G4` as PASS. `G1` is BLOCKED without `FLISK_INFERENCE_KEY`, and with it set `G1` reports FAIL because the spike runner is not wired in. `G5` (owner decisions) is always BLOCKED. A FAIL exits 1. |
+
+`bun bin/flisk-code.ts version` currently exits 1 with `no version field in package.json`. That is expected until `package.json` gets a `version` field.
+
+There is no smoke script. `bin/smoke.ts` and its `--mock` flag do not exist in this repo. Use the table above instead.
+
+## 7. Permission modes
+
+The composer has two modes. The default is **Plan**.
+
+| Mode | Reads | Writes (`write_file`, `edit_file`, `git_write`, `web_fetch`) | Shell (`run_command`) |
+|---|---|---|---|
+| Plan (default) | run automatically | denied | denied |
+| Ask | run automatically | each call waits for an approval card | each call waits for an approval card |
+
+Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`. The **Autonomous** mode is not offered, because ADR-115 is not decided.
+
+## 8. Approvals
+
+In Ask mode, each write or shell call stops and shows a card. The card shows the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`.
+
+- An approval is single-use and expires after 10 minutes.
+- Decisions are made on a second loopback origin with its own secret (ADR-105). The UI only lists pending cards.
+- The launcher does not print the approval origin URL yet, so the approval page is not reachable from the CLI output. See [known limits](known-limits.md#approval-page).
+
+## 9. Undo
+
+File writes made by a task are recorded in a pre-image journal under the app data directory (`~/.flisk-code`). Undo works per task:
+
+- `GET /api/undo?task=<id>` lists the files a task changed, with added and removed line counts.
+- `POST /api/undo` with `{"task": "<id>"}` restores the files to their state before the task.
+
+If undo cannot restore the files cleanly, it refuses and returns `409` with a `reason`. Undo covers recorded file writes only, not shell commands or web fetches.
+
+## 10. Stop
+
+Press Ctrl-C in the launcher terminal. It stops the server and exits 0.
+
+## Next steps
+
+- [Known limits](known-limits.md): what flisk-code does not do yet compared with Claude Code.
+- [Architecture](architecture.md) and [runbook](runbook.md) for operators.
+- [SECURITY.md](../SECURITY.md) for the reporting process and the residual risks.
