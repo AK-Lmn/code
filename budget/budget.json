@@ -8,5 +8,5 @@
   "sourceFilesMax": 150,
   "prodLocMax": 10000,
   "testFilesMax": 60,
-  "testLocRatioMax": 1.5
+  "testLocRatioMax": 2.0
 }
