@@ -43,3 +43,22 @@ This is a code boundary inside one process, not a process boundary. The residual
 - Separate OS process for the approval UI and minter now. Deferred, not rejected. It is the stronger boundary, but it adds IPC and packaging work before M2, and the plan's M3 sandbox decision (ADR-119) is the natural place to choose it.
 - Cookie-based approval on the second origin. Rejected: cookies are not port-scoped, so the approval server must ignore all cookies; a nonce header with a fragment secret is used instead.
 - Permitting CORS for the approval origin. Rejected: any cross-origin page could then approve.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Implemented**
+- Second origin with its own secret: `app/server/approval.ts` (`startApprovalServer`, `hostname: '127.0.0.1'`, separate port, per-launch `secret`).
+- Only minter: `mint()` in `approval.ts`. 128-bit ids (`randomBytes(16)`), SHA-256 over canonical JSON, 10-minute TTL (`APPROVAL_TTL_MS`), single use.
+- Routes: only `POST /approve` and `POST /deny`. Other methods get 405, other paths 404. Checks: exact Host, exact Origin, Fetch-Metadata, `application/json` (415 otherwise), nonce header and body nonce (timing-safe), 404 unknown, 410 expired, 409 replay, 409 stale payload. No CORS header is sent. Cookies are ignored.
+- Static boundary (test d): `packages/core/src/minter.test.ts` (only `approval.ts` references the minter; `packages/core` never imports `app/`; negative fixture). This is a regex scanner. There is no dependency-cruiser config.
+- Tests (pass): `app/server/approval.test.ts`. Mapping: (a) "a page on another localhost port cannot approve"; (b) "stale payloadSha256 is rejected"; (c) "replay of a decided id is rejected". Test (d) is in `minter.test.ts`.
+
+**Not yet implemented**
+- Test (e), the exact served CSP on the approval origin: no test in `approval.test.ts` checks the `content-security-policy` header. The header exists in `approval.ts`.
+- The approval UI page: no page reads the fragment secret, calls `history.replaceState`, or renders card text from server records.
+- Wiring: `packages/core/src/loop.ts` takes an injected `approve` callback. Nothing connects it to `startApprovalServer`.
+- Cookie exchange (ADR-121 D3) exists as `cookieExchange` in `approval.ts`, but the chat server (`app/server/index.ts`) does not use it; it uses a bearer token.
+
+**Blocking items:** approval UI, loop-to-approval wiring, test (e), owner acceptance of the code-boundary residual (plan section 13, item 4). M2 exit needs (a) to (e) green.

@@ -43,3 +43,10 @@ Review items R0.11 (data egress to third-party routers), R1.12 (egress and routi
 - Per-key fallback control in the gateway. Rejected for now: the plan records that per-key values need code (flisk-inference), so this is not available in MVP.
 - Client-side detection by latency or response shape. Rejected: unreliable and not a disclosure. PR6 is the reliable signal.
 - Ship with fallback on and disclose it. Rejected: disclosure does not stop prompts reaching third-party routers, and the plan's default is fallback off.
+
+## Zachman WHY note
+
+- **Business driver:** users must know where their prompts and code go, and which model answered. A quiet third-party fallback breaks that trust and the disclosure promise.
+- **Risk avoided:** full prompts sent to third-party routers (OpenRouter, OpenAI) without the user's knowledge, and silent model changes.
+- **Why now:** M1 exit requires the first-run disclosure, and the gateway fallback behaviour was found by code review of flisk-inference, so the client needs an explicit no-fallback stance now.
+- **Cost accepted:** availability drops during gateway outages, and chat users lose the OpenAI and OpenRouter paths once the operator unsets the global keys. The owner accepts that cost.

@@ -36,3 +36,10 @@ Three facts shape the decision. First, a hostname can resolve to a public addres
 - Allow private ranges and rely on the card alone. Rejected: a steered model could read the metadata service or LAN hosts, and the user may approve without noticing the address.
 - Use a headless browser (Playwright) to fetch pages. Not chosen: it would add a second test driver and a large dependency, and ADR-122 would need owner acceptance. The plan keeps Vitest only.
 - Drop web_fetch from the MVP entirely. Kept as the cut line instead (plan section 13, cut line 3), so the decision stays reversible at M3.
+
+## Zachman WHY note
+
+- **Business driver:** let the agent read web pages for research without turning the user's machine into a probe target for injected pages.
+- **Risk avoided:** server-side request forgery and DNS rebinding that would reach loopback, cloud metadata (169.254.169.254) or LAN hosts, and exfiltration through GET query strings.
+- **Why now:** web_fetch lands in M3; the v0.3 review item R1.7 (no target deny list) had to be closed before the tool exists.
+- **Trade-off the owner accepts:** legitimate local-network reads are blocked; the cut line (plan section 13, cut line 3) keeps the feature reversible at M3.

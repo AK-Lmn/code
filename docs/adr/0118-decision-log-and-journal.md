@@ -46,3 +46,10 @@ The app data dir also holds the paste-key, task JSON and the journal. Section 6 
 - **Store the journal in a system temp dir.** Rejected. Temp dirs are cleared by the OS and are not per user, so undo could silently fail after reboot.
 - **Defer the log to M3.** Rejected. v0.3 did this and was contradicted by the M2 approval gate (section 16). Writes and run_command need an audit trail at M2.
 - **Use SQLite instead of JSON lines.** Not chosen for MVP. It adds a native module, which section 11 forbids. JSON lines need no native dependency.
+
+## Zachman WHY note
+
+- **Business driver:** every action the agent takes on the user's machine must be explainable after the fact, and every file write must be undoable.
+- **Risk avoided:** an unaccountable agent (no record of who approved what) and undo that silently fails after a reboot or after the file changed.
+- **Why now:** approvals and run_command arrive in M2, so the audit trail and journal must arrive with them; v0.3 deferred the log to M3, which the M2 approval gate contradicted.
+- **Limit:** a main-process write boundary and append-only lines give a reviewable record, not tamper evidence. Tamper evidence is left to the M3 sandbox decision.

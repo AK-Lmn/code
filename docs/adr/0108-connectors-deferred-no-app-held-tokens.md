@@ -44,3 +44,16 @@ The v0.3 ADR-108 is replaced by the section 17 row in v0.4 (section 17 closing n
 - Owner (section 13): is a flisk-inference-side connector proxy in scope for M5, or do connectors hold tokens in the app? This decides the M5 storage model.
 - The plan refers to an "M5" milestone in sections 3, 12 and 14, but section 4 lists only M0 to M4. The M5 scope, exit gate and week count are undefined and need to be added before this ADR can be accepted.
 - The exact M5 gate condition is not written in the plan; the status column says only "M5 gate". The gate must name the tests that prove no connector token reaches the UI, logs or model context.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Status: not yet implemented, by design (deferred to M5).**
+- Verified absent: no connector, gateway or broker code, and no connectors folder in the tree. `app/server/index.ts` holds only the paste-key path. `packages/core` holds no connector tokens.
+- The MVP holds one credential (the paste-key, ADR-106), so this ADR's "no app-held connector tokens" rule holds today.
+
+**Blocking items (for M5)**
+- The plan lists only M0 to M4 in section 4. The M5 scope, exit gate and week count are undefined.
+- A follow-up ADR must define connector token storage before any connector code is written.
+- Owner decision: a flisk-inference-side connector proxy, or tokens held by the app (plan section 13, item 5).

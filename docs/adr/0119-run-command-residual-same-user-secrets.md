@@ -37,3 +37,10 @@ Plan section 6 and section 14 record this as residual risk R1.5, R4.2 and R1.8. 
 - **Refuse all `run_command` until M3.** Rejected for the plan's sequencing: the agent cannot run the project's test command before M3 under this cut (plan section 13 cut lines). Accepting the residual for an approved, visible command was judged the lesser cost.
 - **Full access mode with no approval.** Dropped in the plan (not before a sandbox ADR). Not an option for M2.
 - **Record the residual without a deadline.** Rejected: it would let M3 pass without a recorded decision. The sandbox decision is a named M3 gate.
+
+## Zachman WHY note
+
+- **Business driver:** the agent must run the user's commands, but the product must not quietly expose the user's credentials and app data to model context while doing so.
+- **Risk avoided:** an approved command reading `~/.ssh`, `~/.config/gh`, `~/.npmrc` or the app data dir, and rewriting the decision log or journal.
+- **Why now:** M2 needs `run_command` to be useful, and a sandbox cannot land in time for M2. This ADR makes the gap explicit rather than hidden.
+- **Decision the owner must make:** at M3 exit, either fund an OS sandbox (sandbox-exec or bubblewrap) or record a written acceptance of the exposure. Silence is not an option, and no run_command use is marketed as safe for untrusted repositories until then.

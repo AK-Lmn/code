@@ -36,3 +36,24 @@ Two choices are open in the plan's stack. The runtime could be Node LTS or Bun, 
 
 ## Current deviation (2026-12-02)
 The M0 skeleton runs on Bun (`bun test`, `Bun.serve`) because the local pnpm/Node shim was broken and CI uses `oven-sh/setup-bun`. This contradicts the Decision above. Before M0 exit, either migrate server and tests to Node LTS plus Vitest, or supersede this ADR and record Bun as the runtime. Tracked as an open item; the budget check allows one test runner either way.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Status: not implemented as decided. The tree runs on Bun, which this ADR rejects.** The "Current deviation" note above records this.
+
+**What the tree does instead**
+- Root `package.json`: `"test": "bun test"` and `"dev": "bun app/server/index.ts"`.
+- Server: `app/server/index.ts` and `app/server/approval.ts` call `Bun.serve`.
+- Tests: every test file imports `bun:test`. No Vitest config or dependency exists.
+- CI: `.github/workflows/ci.yml` runs on ubuntu and macOS with `oven-sh/setup-bun@v2` and `bun test`.
+- No Node LTS version is pinned anywhere in the tree.
+
+**Not yet implemented**
+- Node LTS runtime and Vitest runner (the Decision).
+- Node SEA packaging (M4).
+- The ADR-122 slot for a second runner: not created.
+- A budget check that fails on a `bun` lockfile or `bunfig.toml`: not present.
+
+**Blocking item:** owner chooses either to migrate the server and tests to Node LTS plus Vitest, or to supersede this ADR and record Bun as the runtime. The M0 exit depends on that choice.

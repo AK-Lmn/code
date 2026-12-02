@@ -40,3 +40,10 @@ Milestone M0-M4 exit gates do not depend on skills. The owner has not chosen a s
 - **Reuse the `flisk-skills` install script in MVP.** Rejected. Section 15 already excludes it, and its trust model is not reviewed for a local agent with write and run tools.
 - **Drop skills permanently.** Rejected for now. The parity table defers rather than drops, so the owner keeps the M5 option.
 - **Treat repo instruction files as skills by convention.** Rejected. It would let any checked-out repository inject instructions into the agent without an approval step.
+
+## Zachman WHY note
+
+- **Business driver:** keep the MVP (M0-M4) small so the lean local agent ships its core loop (task sidebar, transcript, read tools, Git panel, Goal panel, composer) without a new trust surface.
+- **Risk avoided:** skills would add model-visible instructions and possibly executable content from outside the app, before taint (ADR-115), approvals (ADR-105) and the decision log (ADR-118) cover them.
+- **Why now:** no skill format or trust model exists in plan v0.4, so any build now would be guesswork. The M5 decision is the point where the owner defines what skills mean.
+- **Cost if ignored:** unreviewed third-party or repo-supplied instructions reach the model, and parity expectations go unmet, which the docs must state plainly.

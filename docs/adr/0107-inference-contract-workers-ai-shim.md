@@ -44,3 +44,29 @@ The plan's G1 spike (M0) measures time-to-first-token, inter-chunk gaps and the 
 - **Enable prompt caching.** Rejected. The shim has no `cache_control` support, so caching would add client complexity with no server effect.
 - **Lower `AGENT_DAILY_LIMIT` per key.** Rejected. The value is global and lowering it cuts all users (plan section 16).
 - **Ship a client-side token ledger as cost control.** Rejected. A local ledger is not reliable across devices, so it is labelled a UX guardrail instead.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Implemented (client side)**
+- Whole-reply client: `packages/core/src/provider.ts` (`chat`). No streaming, no `cache_control`.
+- `max_tokens` clamped to 1 to 1024 (`MAX_TOKENS_CAP`). Also `clampMaxTokens` in `packages/core/src/policy.ts`.
+- A reply with `finish_reason: 'length'` and tool calls is rejected, not run (`inference reply truncated; tool calls rejected`).
+- Egress check: `checkBaseUrl` in `policy.ts` (https only, exact allowlisted host, no credentials, default port). `provider.ts` sets `redirect: 'error'`.
+- Local budget object (`newBudget`, `charge`, `remaining`) in `policy.ts`. It is not wired into the server.
+- Tests (pass): `packages/core/src/provider.test.ts`, `packages/core/src/policy.test.ts`.
+
+**Deviations from the ADR text**
+- The endpoint is `/v1/chat/completions` (OpenAI-compatible), not `/v1/messages`. The plan and this ADR say `/v1/messages`.
+- The truncation signal is `finish_reason: 'length'`, not `stop_reason: max_tokens`.
+
+**Not yet implemented**
+- G1 spike (M0): no spike script, no 10 scripted tasks, no time-to-first-token or inter-chunk measurement, no cassette or drift check, no `max_tokens` truncation check against the live API. Owner thresholds are not in the repo (plan section 13, item 11).
+- Named fallback model: the code has only a default model name, `flisk-wolf-chat`, in `app/server/index.ts`. The fallback is not defined (plan section 13, item 6).
+- Local self-cap of 300 requests per day: not implemented.
+- `count_tokens` pre-flight: not implemented.
+- Image cap (newest 4): not applicable yet, since no image input exists.
+- PR1 to PR6 in flisk-inference: filed or live status not checked. This repo cannot show it.
+
+**Blocking items:** G1 spike and owner thresholds; PR1 and PR2 live in flisk-inference; owner decision on PR5.

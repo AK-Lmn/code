@@ -30,3 +30,10 @@ flisk-sh/code runs a Node HTTP server on 127.0.0.1 and opens the chat UI in the 
 - **Bearer header from the page on every request.** Rejected for MVP. The browser EventSource API cannot set headers, so SSE would need a second mechanism. A cookie covers both SSE and mutations.
 - **Origin check only, with no Host check.** Rejected. A DNS-rebinding page sends a same-origin request with its own Host, so Origin alone does not stop the attack on read routes.
 - **Electron or Tauri shell with no HTTP server.** Rejected by ADR-101 for M0 to M4. The browser-based design is the reason this ADR is needed.
+
+## Zachman WHY note
+
+- **Business driver:** the local chat UI must be usable from a browser without becoming a tool any website can drive while the user is logged in to it.
+- **Risk avoided:** DNS-rebinding pages reaching the loopback server as same-origin, cross-origin mutating requests, and the launch token leaking through URLs, logs or history.
+- **Why now:** M0 is the skeleton; the hostile-origin suite (gate G2) has to pass before any route exists, so later routes inherit the checks.
+- **Accepted residual:** a same-user process on the machine is not stopped by Host and Origin checks. This matches the same-user exposure in ADR-106.

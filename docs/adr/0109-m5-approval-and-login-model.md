@@ -42,3 +42,21 @@ Both sit on the second loopback origin defined in ADR-105. ADR-105 and the minte
 - **Let the approval UI hold a long-lived token instead of the minter.** Rejected. It would break the minter-only-in-approval-route rule and the ADR-105 origin split.
 - **Use an OS keychain for M5 tokens.** Rejected for now. Section 11 forbids native modules. Revisit only with a separate ADR.
 - **Drop the GET pending listing.** Not decided. It may be needed for the UI to show pending cards after reload. Listed as an open question for the M5 gate.
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Status: not yet implemented (M5). The live gaps are present in code.**
+
+**Live gaps in the approval surface**
+- The approve route exists: `POST /approve` and `POST /deny` in `app/server/approval.ts`, with the nonce and origin checks of ADR-105.
+- GET pending listing: not implemented. `approval.ts` has no GET route. `status(id)` is an internal function, not an endpoint, so pending cards cannot be listed after a reload. Any other path returns 404.
+- Test (c), replay, covers the approve route (`app/server/approval.test.ts`). The ADR-105 tests (a) to (e) are not all green (test e is missing).
+
+**Not implemented (M5)**
+- No sign-in, device flow, PKCE or sign-in screen. Nothing in M0 to M4 depends on them, which matches Decision 1.
+- No M5 token storage.
+- ADR-024 is not cited anywhere in `packages/` or `app/`.
+
+**Blocking items:** connectors and login owners sign-off (section 17 gate). The gap list is still open (the plan does not enumerate it). The GET pending decision is open: keep it, or drop it.

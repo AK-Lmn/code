@@ -66,3 +66,24 @@ git_write, web_fetch in M3). Plan mode exposes only R schemas (ADR-104).
 - More tool classes (separate exec and fetch): rejected for MVP. The
   decision depends on mode and sensitivity, not on finer class names.
 - Accept the model's claim that a write was approved: rejected (T5).
+
+## Implementation
+
+Checked 2026-12-02 by reading the tree (no git run).
+
+**Implemented**
+- Pure gate: `packages/core/src/gate.ts` (`gate`, `gateCall`). No IO. Unknown classes and any `denyResult` return `deny`. Tainted non-read calls never return `auto`.
+- Mode matrix and taint: `packages/core/src/modes.ts` (`decideCall`, `finalDecision`, `afterResult`, `clearTaint`, `canAutoWrite`, which is not wired).
+- Path containment and symlink rejection: `packages/core/src/paths.ts` (rejects `..` escapes, symlinks that point out, dangling symlinks, app-data paths and secret paths).
+- Tests: `packages/core/src/core.test.ts`, `packages/core/src/matrix.test.ts` (oracle over mode x class x taint x secret path), `packages/core/src/modes.test.ts`, `packages/core/src/paths.test.ts`. These pass.
+
+**Deviation from Decision text**
+- The signature is `gateCall(call, mode, taint, denyResult)`, not `gate(call, mode, taintState, resolvedPath, denyResult)`. `gate.ts` takes a boolean taint, while `modes.ts` uses a `TaintState` object. The path is not a gate argument.
+
+**Not yet implemented**
+- Rule 3 (loop resolves the path and looks up the deny list before the gate): `packages/core/src/loop.ts` calls `decideCall` with no path and no deny-list lookup.
+- Rule 4 (loop opens the file and passes a descriptor; tools never reopen by path, `O_NOFOLLOW`): no tool implementations exist. `packages/core/src/tools/registry.ts` and `modes.ts` only declare schemas.
+- Test that tools accept a descriptor, not a path: absent.
+- Open item O-1 (symlinked intermediate directories on macOS and Linux): partly covered by `paths.test.ts`, not closed.
+
+**Blocking items:** loop wiring of the resolver and deny list, and the M1/M2 tool implementations that take a descriptor.

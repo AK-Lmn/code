@@ -14,7 +14,7 @@ export interface Deps {
 
 const HEADERS = {
   'x-frame-options': 'DENY',
-  'content-security-policy': "default-src 'self'; frame-ancestors 'none'; img-src 'self'",
+  'content-security-policy': "default-src 'self'; script-src 'self'; img-src 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'",
   'cache-control': 'no-store',
 }
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: HEADERS })
@@ -50,7 +50,9 @@ export function start(port = 0, deps: Deps = {}) {
         if (pathname === '/') return new Response('flisk-code', { headers: HEADERS })
         return json({ error: 'not found' }, 404)
       } catch (e) {
-        return json({ error: (e as Error).message }, 400)
+        let msg = (e as Error).message
+        try { msg = redact(msg, loadKey(keyPath)) } catch { msg = 'error' }
+        return json({ error: msg }, 400)
       }
     },
   })
@@ -60,5 +62,6 @@ export function start(port = 0, deps: Deps = {}) {
 
 if (import.meta.main) {
   const s = start(7777)
-  console.log(`flisk-code on ${s.url}  token: ${s.token}`)
+  // The launch token is never printed. Open the URL with the token in the fragment (#<token>) once; it is consumed on first use.
+  console.log(`flisk-code on ${s.url}  (launch token issued; not printed; one-time, in the URL fragment)`)
 }
