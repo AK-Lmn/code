@@ -414,7 +414,7 @@ function paintGitView(v) {
     box.replaceChildren(el('p', { class: 'small' }, v.title), el('p', { class: 'muted small' }, v.error))
     return
   }
-  box.replaceChildren(
+  box.replaceChildren(...[
     el(
       'div',
       { class: 'git-row' },
@@ -450,7 +450,7 @@ function paintGitView(v) {
     ),
     v.commitDraft ? el('pre', { class: 'git-draft' }, v.commitDraft) : null,
     v.sensitive.length ? el('p', { class: 'muted small' }, `Sensitive: ${v.sensitive.join(', ')}`) : null,
-  )
+  ].filter(Boolean))
 }
 
 // Change counts default to 0 when the summary leaves them out, so the card never prints "undefined".
