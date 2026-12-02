@@ -16,8 +16,10 @@
   --chip: #232323;
   --chip-border: #2f2f2f;
   --text: #e6e6e6;
-  --text-soft: #cfcfcf;
-  --muted: #8a8a8a;
+  --text-soft: #c2c2c2;
+  --selected: #2a2a2a;
+  --radius: 0.75rem;
+  --muted: #7d7d7d;
   --border: #2a2a2a;
   --hairline: #262626;
   --field-border: #333333;
@@ -167,7 +169,7 @@ button:disabled {
   align-self: flex-end;
   max-width: 85%;
   background: var(--surface);
-  border-radius: 1rem;
+  border-radius: var(--radius);
   padding: 0.75rem 1rem;
 }
 
@@ -348,7 +350,7 @@ button:disabled {
   margin: 0 auto 1.25rem;
   background: var(--surface);
   border: 1px solid var(--field-border);
-  border-radius: 1.5rem;
+  border-radius: var(--radius);
   padding: 1rem 1.125rem 0.75rem;
   display: flex;
   flex-direction: column;
@@ -464,12 +466,12 @@ button:disabled {
 .card {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 1.5rem;
-  padding: 1.5rem;
+  border-radius: var(--radius);
+  padding: 1.25rem;
 }
 
 .card-title {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.625rem;
   font-size: 0.9375rem;
   font-weight: 500;
   color: var(--muted);
@@ -557,7 +559,7 @@ button:disabled {
   align-items: flex-start;
   gap: 0.75rem;
   background: var(--raised);
-  border-radius: 1rem;
+  border-radius: var(--radius);
   padding: 1rem;
   margin-top: 0.5rem;
 }
@@ -654,7 +656,7 @@ progress {
   gap: 0.25rem;
   padding: 0.75rem 1rem;
   border: 1px solid var(--border);
-  border-radius: 1rem;
+  border-radius: var(--radius);
   background: #1a1a1a;
   font-size: 0.875rem;
 }
@@ -729,7 +731,7 @@ progress {
 .result {
   margin-top: 0.75rem;
   padding: 0.75rem 1rem;
-  border-radius: 1rem;
+  border-radius: var(--radius);
   background: var(--surface);
   font-size: 0.875rem;
 }
@@ -740,4 +742,42 @@ progress {
 
 .result p {
   margin: 0.25rem 0 0;
+}
+
+/* Rules for classes panels.js emits (contract): changes card, file list, unknown file kind, task and goal states */
+.changes-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.file-type.kind-file {
+  background: #3a3a3a;
+  color: #e6e6e6;
+}
+
+.task-item.state-idle {
+  color: var(--text-soft);
+}
+
+.task-item.state-running .task-time {
+  color: var(--accent);
+}
+
+.task-item.state-done .task-time {
+  color: var(--ok);
+}
+
+.task-item.state-stopped .task-time {
+  color: var(--warn);
+}
+
+.goal-state.tone-idle {
+  color: var(--muted);
 }

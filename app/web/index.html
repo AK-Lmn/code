@@ -142,32 +142,28 @@
           </form>
         </main>
 
-        <!-- Right panel: git tools, goal, approvals, changes -->
+        <!-- Right panel: git tools (approvals and changes folded in), goal -->
         <aside class="side-panels" aria-label="Task details">
           <section class="card git-card" aria-labelledby="git-title">
             <h2 id="git-title" class="card-title">Git tools</h2>
             <div id="git-panel"></div>
-          </section>
-
-          <section class="card goal-section" aria-labelledby="goal-title">
-            <h2 id="goal-title" class="card-title">Goal</h2>
-            <div id="goal-panel"></div>
-          </section>
-
-          <section class="card" aria-labelledby="approvals-title">
-            <h2 id="approvals-title" class="card-title">Approvals</h2>
+            <hr class="hairline" />
+            <h3 class="sub-heading">Approvals</h3>
             <p class="muted small">Decide approvals on the approval page. This page only shows them.</p>
             <div id="approval-cards" class="cards"></div>
-          </section>
-
-          <section class="card changes-section" aria-labelledby="changes-title">
-            <h2 id="changes-title" class="card-title">Changes</h2>
+            <hr class="hairline" />
+            <h3 class="sub-heading">Changes</h3>
             <div id="change-summary"></div>
             <button id="undo-button" type="button" class="danger undo-btn" hidden>
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo" /></svg>
               <span>Undo changes</span>
             </button>
             <div id="undo-result"></div>
+          </section>
+
+          <section class="card goal-section" aria-labelledby="goal-title">
+            <h2 id="goal-title" class="card-title">Goal</h2>
+            <div id="goal-panel"></div>
           </section>
         </aside>
       </div>

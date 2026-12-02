@@ -171,7 +171,12 @@ function paintTopbar() {
 }
 
 export function renderTasks(tasks, activeId) {
-  const rows = sidebarTasks(tasks, activeId)
+  // Ids reach the page as strings (data-id), so compare as strings: 5 and '5' are the same task.
+  const key = activeId == null ? null : String(activeId)
+  const rows = sidebarTasks(
+    tasks.map((t) => ({ ...t, id: String(t.id) })),
+    key,
+  )
   const projectOf = new Map(tasks.map((t) => [String(t.id), projectName(t)]))
   const groups = new Map()
   for (const row of rows) {
@@ -310,6 +315,16 @@ export function renderGit(git) {
   )
 }
 
+// Change counts default to 0 when the summary leaves them out, so the card never prints "undefined".
+const count = (n) => Number(n) || 0
+
+// A card without a usable expiry says so instead of printing NaN.
+function approvalExpiry(c) {
+  if (c.expired) return 'Expired'
+  if (!Number.isFinite(c.remainingMs)) return 'Expiry unknown'
+  return `Expires in ${Math.ceil(c.remainingMs / 1000)} s`
+}
+
 export function renderApprovals(pending) {
   const cards = approvalCards(pending, Date.now())
   const box = $('approval-cards')
@@ -324,7 +339,7 @@ export function renderApprovals(pending) {
         { class: c.expired ? 'approval expired' : 'approval' },
         el('strong', {}, c.title),
         el('code', {}, c.summary),
-        el('span', { class: 'muted small' }, c.expired ? 'Expired' : `Expires in ${Math.ceil(c.remainingMs / 1000)} s`),
+        el('span', { class: 'muted small' }, approvalExpiry(c)),
         el('span', { class: 'muted small' }, 'Decide on the approval page.'),
       ),
     ),
@@ -351,23 +366,24 @@ export function renderChanges(summary) {
         'div',
         { class: 'changes-head' },
         el('span', { class: 'changes-title' }, card.title),
-        el('span', { class: 'stat-add' }, `+${card.added}`),
-        el('span', { class: 'stat-del' }, `-${card.removed}`),
+        el('span', { class: 'stat-add' }, `+${count(card.added)}`),
+        el('span', { class: 'stat-del' }, `-${count(card.removed)}`),
         undo,
       ),
       el(
         'ul',
         { class: 'file-list changes-list' },
         card.files.map((f) =>
-          el('li', { class: 'change-row' }, fileChip(f.path), el('span', { class: 'stat-add' }, `+${f.added}`), el('span', { class: 'stat-del' }, `-${f.removed}`)),
+          el('li', { class: 'change-row' }, fileChip(f.path), el('span', { class: 'stat-add' }, `+${count(f.added)}`), el('span', { class: 'stat-del' }, `-${count(f.removed)}`)),
         ),
       ),
     ),
   )
 }
 
+// Only the two outcomes the server reports get a card; any other status is not shown as "refused".
 export function renderUndoResult(result) {
-  const card = undoCard(result)
+  const card = result && ['undone', 'refused'].includes(result.status) ? undoCard(result) : null
   $('undo-result').replaceChildren(
     ...(card
       ? [

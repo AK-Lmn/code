@@ -30,13 +30,13 @@ const state = { tasks: [], activeId: null, git: null, busy: false }
 
 async function refreshTasks() {
   state.tasks = await listTasks(fetchImpl)
-  if (state.activeId && !state.tasks.some((t) => t.id === state.activeId)) state.activeId = null
+  if (state.activeId && !state.tasks.some((t) => String(t.id) === state.activeId)) state.activeId = null
   renderTasks(state.tasks, state.activeId)
 }
 
 // Loads the active task's transcript, approvals, changes and goal in one pass.
 async function refreshActive() {
-  const task = state.tasks.find((t) => t.id === state.activeId)
+  const task = state.tasks.find((t) => String(t.id) === state.activeId)
   $('active-title').textContent = task ? task.title || 'Untitled task' : 'No task selected'
   renderGoal(task?.goal)
   renderGit(state.git)
@@ -70,8 +70,9 @@ async function refreshAll() {
 }
 
 function selectTask(id) {
-  if (id !== state.activeId) renderUndoResult(null)
-  state.activeId = id
+  const next = id == null ? null : String(id)
+  if (next !== state.activeId) renderUndoResult(null)
+  state.activeId = next
 }
 
 function wire() {
