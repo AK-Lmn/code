@@ -50,3 +50,16 @@ test('session exchange sets an HttpOnly SameSite=Strict cookie that unlocks /api
   const again = await fetch(`${s.url}/session`, { method: 'POST', headers: { origin: s.url, 'content-type': 'application/json' }, body: JSON.stringify({ token: s.session.launchToken }) })
   expect(again.status).toBe(403)
 })
+
+test('every module the page imports is in the static allowlist', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs')
+  const { FILES } = await import('./static')
+  const web = new URL('../web/', import.meta.url)
+  const missing: string[] = []
+  for (const f of readdirSync(web).filter((n) => n.endsWith('.js'))) {
+    for (const m of readFileSync(new URL(f, web), 'utf8').matchAll(/from '\.\/([\w.-]+\.js)'/g)) {
+      if (!FILES.has(`/${m[1]}`)) missing.push(`${f} -> ${m[1]}`)
+    }
+  }
+  expect(missing).toEqual([])
+})
