@@ -4241,12 +4241,13 @@ body { background: var(--color-background-body); }
 .fl-main [role="toolbar"] { height: 37px; min-height: 37px; padding-block: 0; flex-wrap: nowrap; }
 .fl-main [role="toolbar"] > div:first-child { flex: 1 1 0; min-width: 0; overflow: hidden; }
 .fl-main [role="toolbar"] > div:nth-child(2) { flex: none; }
-.fl-main > div:first-child > div:first-child { padding: 0; height: 37px; }
-.fl-main > div:first-child > div:first-child [role="toolbar"] { position: relative; top: -8px; }
 .fl-topleft { flex-wrap: nowrap; min-width: 0; }
 .fl-topleft > * { flex: none; }
 .fl-topleft > .fl-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 700; }
-.fl-preview .fl-panelbar { position: relative; top: -8px; margin-bottom: -8px; }
+/* Both header rows share one geometry: 38px tall (37 + 1px divider), toolbar flush inside */
+.fl-main > div:first-child > div:first-child, .fl-preview .fl-panelbar { box-sizing: border-box; height: 38px; min-height: 38px; flex: none; padding: 0; margin: 0; overflow: hidden; }
+.fl-main > div:first-child > div:first-child > *, .fl-preview .fl-panelbar > * { padding-block: 0 !important; height: 38px; box-sizing: border-box; }
+.fl-main [role="toolbar"] { position: static; top: 0; margin: 0; height: 37px; }
 .fl-panelbar [role="tab"], .fl-panelbar nav a, .fl-panelbar nav button { font-size: 11px; }
 .fl-panelbar [aria-selected="true"], .fl-panelbar [aria-current] { border: 1px solid var(--color-border-emphasized); border-radius: 8px; background: var(--color-background-surface); }
 
