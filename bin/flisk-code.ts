@@ -1,10 +1,11 @@
 // flisk-code launcher: starts the chat server on 127.0.0.1 with a per-launch port.
-// The bearer token from start() is never printed or logged. The browser opens only with --open.
+// The bearer token from start() is never printed or logged. The one-time launch link is printed to this terminal
+// and opened in the browser unless --no-open is passed (default on macOS and Linux).
 // Subcommands: start (the default), doctor, version. See bin/subcommands.ts.
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { start } from '../app/server/index'
-import { parseArgs, USAGE } from './args'
+import { USAGE, parseLaunchArgs } from './args'
 import { EXIT, SUBCOMMAND_USAGE, dispatch, readVersion } from './subcommands'
 import { exitCodeFor, formatReport, parseDoctorArgs, realDoctorDeps, runDoctor } from './doctor'
 import { bootRestore, bootSummary, defaultAppDataDir } from '../packages/core/src/session-boot'
@@ -23,25 +24,42 @@ function openBrowser(url: string): void {
 }
 
 function launch(argv: string[]): void {
-  const parsed = parseArgs(argv)
+  const parsed = parseLaunchArgs(argv, {
+    defaultOpen: process.platform === 'darwin' || process.platform === 'linux',
+    env: { FLISK_INFERENCE_URL: process.env.FLISK_INFERENCE_URL },
+  })
   if (!parsed.ok) {
     console.error(parsed.error)
     console.error(USAGE)
     process.exit(EXIT.usage)
   }
-  if (parsed.args.help) {
+  const opts = parsed.args
+  if (opts.help) {
     console.log(USAGE)
     return
   }
-  const { port, open } = parsed.args
+  const projectRoot = resolve(opts.dir ?? process.cwd())
+  if (!statSync(projectRoot, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`not a project folder: ${opts.dir ?? projectRoot}`)
+    console.error(USAGE)
+    process.exit(EXIT.usage)
+  }
   // Restore saved sessions before the server starts. Logs counts only; corrupt files are quarantined.
   console.log(bootSummary(bootRestore(defaultAppDataDir())))
-  // start() returns { server, token, url }. Only url is used here; token stays in memory.
-  const s = start(port)
+  // start() returns { server, token, url, session }. The bearer token stays in memory. The launch link carries
+  // the one-time session token in its fragment, the only place the server expects it.
+  const s = start(opts.port, {
+    projectRoot,
+    baseUrl: opts.baseUrl ?? undefined,
+    model: opts.model ?? undefined,
+  })
   const url = s.url
+  const link = `${url}/index.html#${s.session.launchToken ?? ''}`
   console.log(`flisk-code listening on ${url}`)
-  console.log(`open ${url}/ in your browser to continue`)
-  if (open) openBrowser(`${url}/`)
+  console.log(`project: ${projectRoot}`)
+  console.log(`one-time launch link (works once; printed to this terminal only): ${link}`)
+  if (opts.open) openBrowser(link)
+  else console.log('open the launch link above in your browser to continue')
   const stop = () => {
     s.server.stop(true)
     process.exit(0)

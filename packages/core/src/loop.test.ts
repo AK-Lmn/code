@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { runAgent, type ChatFn } from './loop'
+import { OMITTED_NOTE, fitToBudget, runAgent, type ChatFn } from './loop'
 import type { Msg, Reply, ToolCall } from './provider'
 
 const reply = (text: string, toolCalls: ToolCall[] = []): Reply => ({ text, toolCalls, model: 'fake' })
@@ -245,4 +245,40 @@ test('a read under .git still runs (the .git rule covers writes and shell only)'
   const { chat } = scripted([reply('', [pathCall('read_file', '.git/config')]), reply('fin')])
   await runAgent({ ...base, chat, mode: 'plan', execute: async () => { executed++; return '[core]' }, maxSteps: 3 })
   expect(executed).toBe(1)
+})
+
+// Token budget (chars/4): the model sees a trimmed view, the result keeps the full history.
+const big = 'x'.repeat(400) // 100 tokens
+const toolPair = (id: string): Msg[] => [
+  { role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: 'read_file', arguments: '{}' } }] } as Msg,
+  { role: 'tool', content: big, tool_call_id: id },
+]
+
+test('fitToBudget keeps system, first user and last unit, drops oldest tool results, one note', () => {
+  const msgs: Msg[] = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'task' },
+    ...toolPair('a'), ...toolPair('b'), ...toolPair('c'),
+    { role: 'assistant', content: 'latest' },
+  ]
+  const out = fitToBudget(msgs, 260)
+  expect(out.map((m) => m.role)).toEqual(['system', 'user', 'user', 'assistant', 'tool', 'assistant', 'tool', 'assistant'])
+  expect(out.filter((m) => m.content === OMITTED_NOTE).length).toBe(1)
+  expect(out.at(-1)!.content).toBe('latest')
+  expect(out.filter((m) => m.role === 'tool').map((m) => m.tool_call_id)).toEqual(['b', 'c'])
+})
+
+test('fitToBudget returns the messages unchanged when under budget', () => {
+  const msgs: Msg[] = [{ role: 'user', content: 'hi' }, ...toolPair('a')]
+  expect(fitToBudget(msgs, 1000)).toEqual(msgs)
+})
+
+test('runAgent sends the trimmed view to chat but returns the full history', async () => {
+  const { chat, seen } = scripted([reply('', [call('read_file', 'r1')]), reply('', [call('read_file', 'r2')]), reply('fin')])
+  const r = await runAgent({
+    ...base, chat, mode: 'plan', execute: async () => big, tokenBudget: 200, maxSteps: 4,
+  })
+  expect(seen[2].messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'tool'])
+  expect(seen[2].messages[1].content).toBe(OMITTED_NOTE)
+  expect(r.messages.filter((m) => m.role === 'tool').length).toBe(2)
 })

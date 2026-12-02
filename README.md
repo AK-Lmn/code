@@ -1,26 +1,24 @@
 # flisk-code
 
-flisk-code is a lean, local coding agent for flisk-sh. It runs on your machine, works in one project folder you choose, and talks to a single model provider (flisk-inference). It has a task sidebar, a transcript, read tools, a read-only Git panel, a goal panel, and a composer with a permission mode.
-
-Status: early milestone work (M0 to M1). The launcher, the loopback server, the permission gate and the budget check exist. The agent routes and the second approval origin are still being wired. See the plan for what is in scope.
+flisk-code is a lean, local coding agent for flisk-sh. It runs on your machine, works in one project folder (the folder you start it from), and talks to one model provider, flisk-inference. It has a task sidebar, a transcript, read tools, a read-only Git panel, and a composer with a permission mode.
 
 Runtime: Bun and TypeScript. There are zero runtime dependencies.
 
-## Quickstart
+Status: early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps, including a launch link the browser cannot use yet, are listed in [docs/known-limits.md](docs/known-limits.md).
 
-Requires Bun. Run these from the repository root.
+## Quick start
+
+Requires Bun. Full steps are in [docs/quickstart.md](docs/quickstart.md).
 
 ```sh
 bun test                        # run the test suite (bun:test)
 node scripts/check-budget.mjs   # check the budget caps in budget/budget.json
 bun bin/flisk-code.ts start     # start the local server on 127.0.0.1 (start is the default command)
 bun bin/flisk-code.ts doctor    # check the budget file, the launch port and the key file permissions
-bun bin/flisk-code.ts version   # print the version from package.json
+bun bin/flisk-code.ts version   # print the version from package.json (exits 1 until package.json has a version field)
 ```
 
-Useful flags for `start`: `--port <0-65535>` (default 0, a free port per launch) and `--open` (open the launch URL in your browser). The bearer token is never printed or logged.
-
-Note: `package.json` has no `version` field yet, so `version` currently exits with status 1 and reports that the field is missing.
+The agent works in the directory you run the launcher from. The launcher does not take a directory argument yet.
 
 ## Security model
 
@@ -30,10 +28,12 @@ Note: `package.json` has no `version` field yet, so `version` currently exits wi
 - **Secrets deny list.** File access checks every segment of the resolved path against a secret-path deny list, and output is redacted on a best-effort basis. Source: `packages/core/src/paths.ts`, `packages/core/src/redact.ts`. Decision: [ADR-117](docs/adr/0117-secrets-path-deny-list-redaction-residual.md).
 - **Key file 0600.** The provider key is stored in one file, written atomically with mode 0600, and refused when its permissions are too open. The key is sent only by the provider client and is never returned by the server or shown in the UI. Source: `packages/core/src/keystore.ts`. Decision: [ADR-106](docs/adr/0106-paste-key-in-0600-file.md).
 - **No tokens in logs.** The launcher never prints or logs the bearer token, and the launch URL carries no token. Source: `bin/flisk-code.ts`.
-- **Known residual.** Approved commands can still reach same-user secrets until an OS sandbox exists. See [ADR-119](docs/adr/0119-run-command-residual-same-user-secrets.md).
+- **Known residual.** Approved commands can still reach same-user secrets until an OS sandbox exists. See [ADR-119](docs/adr/0119-run-command-residual-same-user-secrets.md) and [SECURITY.md](SECURITY.md).
 
 ## Documentation
 
+- [Quickstart](docs/quickstart.md): install, launch, key, readiness checks, permission modes, approvals and undo.
+- [Known limits](docs/known-limits.md): what is not supported yet compared with Claude Code, and the security residuals.
 - [Plan v0.4](docs/plans/code-plan-v0.4.md): scope, budgets, milestones and open owner decisions.
 - [Architecture](docs/architecture.md): module map, data flow and invariants.
 - [ADR index](docs/adr/README.md): status, implementing files and tests for each decision.

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, statSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chat, MAX_TOKENS_CAP } from './provider'
+import { chat, chatStream, DEFAULT_MAX_TOKENS, InferenceError, MAX_TOKENS_CAP } from './provider'
 import { checkResponseModel } from './policy'
 import { loadKey, redact, saveKey } from './keystore'
 
@@ -71,4 +71,57 @@ test('a reply that omits its model is not reported as the requested model', asyn
   const r = await chat({ baseUrl: 'https://x', key: 'k-12345678', model: 'flisk-wolf-chat', messages: [], fetch: fake(200, { choices: [{ message: { content: 'hi' } }] }) })
   expect(r.model).not.toBe('flisk-wolf-chat')
   expect(checkResponseModel('flisk-wolf-chat', r.model).ok).toBe(false)
+})
+const base = { baseUrl: 'https://x', key: 'k-12345678', model: 'm', messages: [] as never[], random: () => 0, sleep: async (_ms: number) => {} }
+const sequence = (...replies: [number, unknown][]) => {
+  const calls = { n: 0 }
+  const f = (async () => { const [s, j] = replies[Math.min(calls.n++, replies.length - 1)]; return new Response(JSON.stringify(j), { status: s }) }) as unknown as typeof fetch
+  return { f, calls }
+}
+test('caps are 8192 and the default is 4096', async () => {
+  expect(MAX_TOKENS_CAP).toBe(8192)
+  expect(DEFAULT_MAX_TOKENS).toBe(4096)
+  const seen: any = {}
+  await chat({ ...base, fetch: fake(200, { choices: [{ message: {} }] }, seen) })
+  expect(seen.body.max_tokens).toBe(4096)
+})
+test('retries 429 and 5xx with jittered exponential backoff, then succeeds', async () => {
+  const waits: number[] = []
+  const s = sequence([429, {}], [503, {}], [200, { choices: [{ message: { content: 'done' } }] }])
+  const r = await chat({ ...base, fetch: s.f, sleep: async (ms) => { waits.push(ms) } })
+  expect(r.text).toBe('done')
+  expect(s.calls.n).toBe(3)
+  expect(waits).toEqual([125, 250]) // random() = 0 gives the lower jitter bound
+})
+test('typed errors: retryable kinds use 3 attempts, auth and other 4xx fail at once, no key in messages', async () => {
+  for (const [status, kind, calls] of [[429, 'rate-limit', 3], [503, 'server', 3], [400, 'client', 1], [403, 'auth', 1]] as const) {
+    const s = sequence([status, { error: 'k-12345678' }])
+    const e = await chat({ ...base, fetch: s.f }).catch((x) => x)
+    expect(e).toBeInstanceOf(InferenceError)
+    expect(e.kind).toBe(kind)
+    expect(e.status).toBe(status)
+    expect(e.message).not.toContain('k-12345678')
+    expect(s.calls.n).toBe(calls)
+  }
+})
+test('network errors retry, then surface as a typed error without the key', async () => {
+  let n = 0
+  const f = (async () => { n++; throw new Error('connect to k-12345678 failed') }) as unknown as typeof fetch
+  const e = await chat({ ...base, fetch: f }).catch((x) => x)
+  expect(e.kind).toBe('network')
+  expect(e.message).not.toContain('k-12345678')
+  expect(n).toBe(3)
+})
+test('chatStream yields text deltas across split chunks and stops at [DONE]', async () => {
+  const sse = 'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\ndata: {"choices":[{"delta":{"content":"Hel"}}]}\n\ndata: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: [DONE]\n\ndata: {"choices":[{"delta":{"content":"no"}}]}\n'
+  const seen: any = {}
+  const f = (async (_u: any, init: any) => {
+    seen.body = JSON.parse(init.body)
+    const body = new ReadableStream({ start(c) { for (const ch of sse) c.enqueue(new TextEncoder().encode(ch)); c.close() } })
+    return new Response(body, { status: 200 })
+  }) as unknown as typeof fetch
+  const out: string[] = []
+  for await (const d of chatStream({ ...base, fetch: f })) out.push(d)
+  expect(out.join('')).toBe('Hello')
+  expect(seen.body.stream).toBe(true)
 })
