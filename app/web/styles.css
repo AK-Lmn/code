@@ -112,12 +112,16 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 46px 6.5px 15px;
+  padding: 14px 6.5px 15px;
   gap: 0;
 }
 
 /* Window traffic lights, drawn as one dot plus two box-shadow copies (centres x 35, 54, 73; y 30.5) */
-.sidebar::before {
+body.demo .sidebar {
+  padding-top: 46px;
+}
+
+body.demo .sidebar::before {
   content: "";
   position: absolute;
   left: 21.5px;

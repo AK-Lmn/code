@@ -236,6 +236,7 @@ async function showServerModel() {
     const r = await call(fetchImpl, '/api/status')
     const option = $('model')?.options[0]
     if (r?.ok && option && typeof r.body?.model === 'string') option.value = option.textContent = r.body.model
+    if (r?.ok && typeof r.body?.project === 'string') $('project-name').textContent = r.body.project
   } catch {
     // Keep the default label when the status call fails.
   }

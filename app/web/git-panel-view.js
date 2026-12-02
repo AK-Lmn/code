@@ -58,12 +58,24 @@ export function syncText(ahead, behind) {
   return parts.join(', ')
 }
 
+export const NOT_REPO_TEXT = 'Not a git repository'
+export const NOT_REPO_HINT = 'Changes are still tracked and can be undone'
+export const GIT_UNAVAILABLE_TEXT = 'Git status is unavailable'
+
+// Maps raw git stderr to short human text. Never returns the raw reason.
+export function friendlyGitError(reason) {
+  const r = text(reason).toLowerCase()
+  if (r.includes('not a git repository')) return { error: NOT_REPO_TEXT, hint: NOT_REPO_HINT }
+  if (r.includes('dubious ownership') || r.includes('permission denied')) return { error: 'Git cannot read this folder', hint: '' }
+  return { error: GIT_UNAVAILABLE_TEXT, hint: '' }
+}
+
 // Builds the whole panel. Accepts the core result as-is, including the failure shape.
 export function buildGitPanelView(data) {
   if (!data || data.ok !== true) {
     return {
       title: GIT_PANEL_TITLE,
-      error: text(data?.reason) || 'Git status is unavailable',
+      ...(({ error, hint }) => ({ error, hint }))(friendlyGitError(data?.reason)),
       branchLabel: '',
       syncLabel: '',
       summary: '',

@@ -493,7 +493,7 @@ function paintGitView(v) {
   topbar.branch = v.error ? null : v.branchLabel || null
   paintTopbar()
   if (v.error) {
-    box.replaceChildren(el('p', { class: 'small' }, v.title), el('p', { class: 'muted small' }, v.error))
+    box.replaceChildren(el('p', { class: 'small' }, v.title), el('p', { class: 'muted small' }, v.error), ...(v.hint ? [el('p', { class: 'muted small' }, v.hint)] : []))
     return
   }
   box.replaceChildren(...[
