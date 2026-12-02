@@ -8,6 +8,7 @@ import {
   goalCard,
   gitPanel,
   sidebarTasks,
+  transcriptKey,
   transcriptRows,
   truncate,
   undoCard,
@@ -193,6 +194,25 @@ function paintTopbar() {
   chips.replaceChildren(el('div', { class: 'topbar-chip-group' }, left), right)
 }
 
+// Last rendered keys. A refresh that changes nothing returns early, so focused controls and
+// screen-reader position inside the list and transcript are not torn down every tick.
+let lastTranscriptKey = undefined
+const lastKeys = new Map()
+
+// True when this panel already shows `key` inside `box`. Keys are per container, so a new container always renders.
+function unchanged(name, box, key) {
+  const prev = lastKeys.get(name)
+  if (prev && prev.box === box && prev.key === key) return true
+  lastKeys.set(name, { box, key })
+  return false
+}
+
+// The data-id of the task button that holds focus inside the list, or null.
+function focusedTaskId(box) {
+  const active = document.activeElement
+  return active && box.contains(active) ? active.getAttribute('data-id') : null
+}
+
 // flags is { [id]: {pinned, archived} } from the tasks-meta sidecar. Pinned rows sort first, archived rows stay hidden.
 export function renderTasks(tasks, activeId, flags = {}) {
   // Ids reach the page as strings (data-id), so compare as strings: 5 and '5' are the same task.
@@ -223,16 +243,32 @@ export function renderTasks(tasks, activeId, flags = {}) {
     if (!groups.has(name)) groups.set(name, [])
     groups.get(name).push(row)
   }
-  $('task-list').replaceChildren(
-    ...[...groups].map(([name, groupRows]) =>
-      el(
-        'li',
-        { class: 'project-group' },
-        el('div', { class: 'project-row' }, icon('folder', 'icon project-icon'), el('span', { class: 'project-name' }, name)),
-        el('ul', { class: 'project-tasks' }, groupRows.map(taskRow)),
-      ),
-    ),
+  const box = $('task-list')
+  // Equal painted content means nothing to rebuild; skipping keeps a focused row focused across ticks.
+  const shown = JSON.stringify(
+    [...groups].map(([name, groupRows]) => [
+      name,
+      groupRows.map((r) => [r.id, r.title, r.state, r.stateLabel, r.active, r.pinned, relativeTime(r.time)]),
+    ]),
   )
+  if (!unchanged('tasks', box, shown)) {
+    const focusedId = focusedTaskId(box)
+    box.replaceChildren(
+      ...[...groups].map(([name, groupRows]) =>
+        el(
+          'li',
+          { class: 'project-group' },
+          el('div', { class: 'project-row' }, icon('folder', 'icon project-icon'), el('span', { class: 'project-name' }, name)),
+          el('ul', { class: 'project-tasks' }, groupRows.map(taskRow)),
+        ),
+      ),
+    )
+    // Rebuilding drops focus to body; give it back to the row for the same task.
+    if (focusedId != null) {
+      const again = [...box.querySelectorAll('button[data-id]')].find((b) => b.getAttribute('data-id') === focusedId)
+      again?.focus()
+    }
+  }
   setStatus('sidebar-status', rows.length === 0 ? 'No tasks yet.' : '')
 
   const active = tasks.find((t) => String(t.id) === String(activeId))
@@ -240,6 +276,7 @@ export function renderTasks(tasks, activeId, flags = {}) {
   topbar.project = active ? projectOf.get(String(active.id)) : null
   paintTopbar()
 }
+
 
 // One collapsible block per run of tool steps. groupSteps splits the run by category; a sub-label only shows
 // when there is more than one category, so a single-category run keeps the plain list.
@@ -264,25 +301,70 @@ function stepsBlock(row) {
   )
 }
 
+// #transcript is the aria-live="polite" container, so a render must not rebuild it. Row nodes are kept between
+// renders: a new row is appended, and a changed row is updated in place. Screen readers then announce only the
+// new or changed text, not the whole conversation again.
+let transcriptBox = null
+let transcriptEntries = [] // { key, sig, node } in DOM order
+
+function rowNode(row) {
+  if (row.kind === 'steps') return stepsBlock(row)
+  return el(
+    'div',
+    { class: row.role === 'user' ? 'message user' : 'message' },
+    el('div', { class: 'message-label' }, row.label),
+    el('div', { class: 'message-text' }, richNodes(row.text, 'prose')),
+  )
+}
+
+// Swaps a row for a freshly built node in the same spot, so its place in the transcript is kept.
+function replaceRowNode(entry, row) {
+  const fresh = rowNode(row)
+  // A steps group keeps its node (and its open/closed state) and only takes the new content.
+  if (entry.node.tagName?.toLowerCase() === 'details' && fresh.tagName?.toLowerCase() === 'details') {
+    entry.node.replaceChildren(...[...fresh.children])
+    return
+  }
+  entry.node.replaceWith(fresh)
+  entry.node = fresh
+}
+
 export function renderTranscript(messages, hasTask) {
   const box = $('transcript')
+  const key = hasTask ? transcriptKey(messages) : null
+  if (key === lastTranscriptKey) return
+  lastTranscriptKey = key
+  if (box !== transcriptBox) {
+    transcriptBox = box
+    transcriptEntries = []
+  }
   if (!hasTask) {
+    transcriptEntries = []
     box.replaceChildren(el('p', { class: 'muted' }, 'Start a task to see its transcript.'))
     return
   }
   const rows = transcriptRows(messages)
-  box.replaceChildren(
-    ...rows.map((row) => {
-      if (row.kind === 'steps') return stepsBlock(row)
-      return el(
-        'div',
-        { class: row.role === 'user' ? 'message user' : 'message' },
-        el('div', { class: 'message-label' }, row.label),
-        el('div', { class: 'message-text' }, richNodes(row.text, 'prose')),
-      )
-    }),
-  )
-  if (rows.length === 0) box.append(el('p', { class: 'muted' }, 'No messages yet.'))
+  if (rows.length === 0) {
+    transcriptEntries = []
+    box.replaceChildren(el('p', { class: 'muted' }, 'No messages yet.'))
+    return
+  }
+  const previous = new Map(transcriptEntries.map((e) => [e.key, e]))
+  const next = rows.map((row) => {
+    const sig = JSON.stringify(row)
+    const old = previous.get(row.key)
+    if (!old) return { key: row.key, sig, node: rowNode(row) }
+    if (old.sig !== sig) {
+      replaceRowNode(old, row)
+      old.sig = sig
+    }
+    return old
+  })
+  const kept = Array.from(box.children)
+  const prefixKept = kept.length <= next.length && kept.every((node, i) => node === next[i].node)
+  transcriptEntries = next
+  if (prefixKept) box.append(...next.slice(kept.length).map((e) => e.node))
+  else box.replaceChildren(...next.map((e) => e.node))
 }
 
 // Goal card (#goal-panel) and Progress card (#progress-panel). The checklist lives in the Progress card.
@@ -466,6 +548,7 @@ function approvalExpiry(c) {
 export function renderApprovals(pending) {
   const cards = approvalCards(pending, Date.now())
   const box = $('approval-cards')
+  if (unchanged('approvals', box, JSON.stringify(cards.map((c) => [c.id, c.title, c.summary, c.expired, Math.ceil(c.remainingMs / 1000)])))) return
   if (cards.length === 0) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'Nothing waiting for approval.'))
     return
@@ -494,6 +577,7 @@ export function renderChanges(summary) {
   undo.hidden = !card || card.empty
   if (!undo.querySelector('svg')) undo.prepend(icon('undo', 'icon undo-icon'))
   const box = $('change-summary')
+  if (unchanged('changes', box, JSON.stringify(card))) return
   if (!card) {
     box.replaceChildren(el('p', { class: 'muted small' }, 'No changes recorded.'), undo)
     return

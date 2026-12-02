@@ -35,12 +35,13 @@ export function toTask(summary) {
   }
 }
 
-// Approval rows from GET /api/approvals are { id, tool, expiresAt, status }. The server does not
-// return arguments, so args stay empty and the card shows the tool name only.
+// Approval rows from GET /api/approvals are { id, tool, args, payloadSha256, expiresAt, status }.
+// The card shows the exact arguments so the user sees what they are asked to allow.
 export function toApproval(row) {
+  const args = row?.args && typeof row.args === 'object' ? row.args : {}
   return {
     id: String(row?.id ?? ''),
-    call: { name: String(row?.tool ?? 'unknown'), args: {} },
+    call: { name: String(row?.tool ?? 'unknown'), args },
     expiresAt: Number(row?.expiresAt) || 0,
   }
 }

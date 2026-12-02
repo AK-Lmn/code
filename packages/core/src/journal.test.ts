@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -55,7 +55,7 @@ test('the pre-image is journaled before the target changes', () => {
   const { app, file } = setup()
   const path = file('b.txt')
   writeFileSync(path, 'before')
-  const entry = beginWrite(app, 'task:3', path)
+  const entry = beginWrite(app, 'task:3', path, 'after')
   expect(entry.preHash).not.toBeNull()
   expect(Buffer.from(entry.preImage, 'base64').toString()).toBe('before')
   writeAtomic(path, 'after')
@@ -78,15 +78,15 @@ test('a journal key cannot be reused, so a pre-image is never overwritten', () =
   const { app, file } = setup()
   const path = file('d.txt')
   writeFileSync(path, 'x')
-  beginWrite(app, 'task:5', path)
-  expect(() => beginWrite(app, 'task:5', path)).toThrow(/already has an entry/)
+  beginWrite(app, 'task:5', path, 'y')
+  expect(() => beginWrite(app, 'task:5', path, 'y')).toThrow(/already has an entry/)
 })
 
 test('kill before the rename: recover drops the entry and the target is unchanged', () => {
   const { app, file } = setup()
   const path = file('e.txt')
   writeFileSync(path, 'keep')
-  beginWrite(app, 'task:6', path)
+  beginWrite(app, 'task:6', path, 'new')
   writeFileSync(`${path}.dead.tmp`, 'half written') // simulated crash mid-write
   expect(recover(app)).toEqual(['task:6'])
   expect(readFileSync(path, 'utf8')).toBe('keep')
@@ -97,7 +97,7 @@ test('kill after the rename but before endWrite: recover settles it and undo sti
   const { app, file } = setup()
   const path = file('f.txt')
   writeFileSync(path, 'old')
-  beginWrite(app, 'task:7', path)
+  beginWrite(app, 'task:7', path, 'new')
   writeAtomic(path, 'new')
   expect(recover(app)).toEqual(['task:7'])
   expect(() => undo(app, 'task:7')).not.toThrow()
@@ -108,9 +108,20 @@ test('undo refuses an entry whose write never completed', () => {
   const { app, file } = setup()
   const path = file('g.txt')
   writeFileSync(path, 'old')
-  beginWrite(app, 'task:8', path)
+  beginWrite(app, 'task:8', path, 'new')
   writeAtomic(path, 'new')
   expect(() => undo(app, 'task:8')).toThrow(UndoRefused)
+})
+
+test('crash before the write lands, then a user edit: recover does not adopt the edit, undo refuses and keeps it', () => {
+  const { app, file } = setup()
+  const path = file('i.txt')
+  writeFileSync(path, 'ORIGINAL')
+  beginWrite(app, 'task:10', path, 'AGENT')
+  writeFileSync(path, 'USER EDIT') // the agent's write never landed; someone else edits the file
+  expect(recover(app)).toEqual(['task:10'])
+  expect(() => undo(app, 'task:10')).toThrow(/changed since the write/)
+  expect(readFileSync(path, 'utf8')).toBe('USER EDIT')
 })
 
 test('recover leaves completed entries alone and is idempotent', () => {
@@ -199,4 +210,98 @@ test('decision log: a missing directory is created and an empty log reads as []'
   appendDecision(nested, 'taint.cleared', { by: 'user' })
   expect(readDecisions(nested).length).toBe(1)
   rmSync(nested, { recursive: true, force: true })
+})
+
+test('decision log: a torn final line from a crash does not block later appends', () => {
+  const { app } = setup()
+  appendDecision(app, 'mode.changed', { to: 'plan' })
+  appendFileSync(join(app, 'decisions.jsonl'), '{"seq":2,"ts":') // crash mid-append
+  const next = appendDecision(app, 'mode.changed', { to: 'ask' })
+  expect(next.seq).toBe(2)
+  const lines = readDecisions(app)
+  expect(lines.map((l) => l.seq)).toEqual([1, 2])
+  expect(lines[1].payload).toEqual({ to: 'ask' })
+})
+
+test('decision log: after a torn line, later appends stay parseable and the fragment is gone', () => {
+  const { app } = setup()
+  appendDecision(app, 'mode.changed', { to: 'plan' })
+  appendFileSync(join(app, 'decisions.jsonl'), '{"seq":2,"ts":"2026')
+  appendDecision(app, 'mode.changed', { to: 'ask' })
+  appendDecision(app, 'mode.changed', { to: 'plan' })
+  expect(readDecisions(app).map((l) => l.seq)).toEqual([1, 2, 3])
+  expect(readFileSync(join(app, 'decisions.jsonl'), 'utf8').includes('2026{')).toBe(false)
+})
+
+test('decision log: a complete final line missing its newline is kept and the next record starts on a new line', () => {
+  const { app } = setup()
+  appendDecision(app, 'mode.changed', { to: 'plan' })
+  const file = join(app, 'decisions.jsonl')
+  writeFileSync(file, readFileSync(file, 'utf8').trimEnd()) // crash after the JSON, before the newline
+  const next = appendDecision(app, 'mode.changed', { to: 'ask' })
+  expect(next.seq).toBe(2)
+  expect(readDecisions(app).map((l) => l.seq)).toEqual([1, 2])
+})
+
+// Rewrites one decisions.jsonl line in place (test helper for tamper cases).
+const tamper = (app: string, index: number, edit: (line: Record<string, unknown>) => void) => {
+  const file = join(app, 'decisions.jsonl')
+  const lines = readFileSync(file, 'utf8').trimEnd().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)
+  edit(lines[index])
+  writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`)
+}
+
+const threeDecisions = () => {
+  const { app } = setup()
+  appendDecision(app, 'approval.decided', { approvalId: 'ap1', decision: 'approved' })
+  appendDecision(app, 'mode.changed', { to: 'plan' })
+  appendDecision(app, 'mode.changed', { to: 'ask' })
+  return app
+}
+
+test('decision log: an untouched log reads back without error', () => {
+  expect(readDecisions(threeDecisions()).length).toBe(3)
+})
+
+test('decision log: changing a line type is detected on read', () => {
+  const app = threeDecisions()
+  tamper(app, 0, (l) => { l.type = 'mode.changed' })
+  expect(() => readDecisions(app)).toThrow()
+})
+
+test('decision log: changing a line timestamp is detected on read', () => {
+  const app = threeDecisions()
+  tamper(app, 1, (l) => { l.ts = '2001-01-01T00:00:00.000Z' })
+  expect(() => readDecisions(app)).toThrow()
+})
+
+test('decision log: a rewritten payload with a recomputed payloadSha256 is detected on read', () => {
+  const app = threeDecisions()
+  tamper(app, 0, (l) => {
+    l.payload = { approvalId: 'ap1', decision: 'denied' }
+    l.payloadSha256 = payloadSha256({ approvalId: 'ap1', decision: 'denied' })
+  })
+  expect(() => readDecisions(app)).toThrow()
+})
+
+test('decision log: a payload that does not match its payloadSha256 is detected on read', () => {
+  const app = threeDecisions()
+  tamper(app, 2, (l) => { l.payload = { to: 'plan' } })
+  expect(() => readDecisions(app)).toThrow()
+})
+
+test('decision log: reordered lines are detected on read', () => {
+  const app = threeDecisions()
+  const file = join(app, 'decisions.jsonl')
+  const lines = readFileSync(file, 'utf8').trimEnd().split('\n')
+  writeFileSync(file, `${[lines[1], lines[0], lines[2]].join('\n')}\n`)
+  expect(() => readDecisions(app)).toThrow()
+})
+
+test('decision log: a deleted middle line is detected on read', () => {
+  const app = threeDecisions()
+  const file = join(app, 'decisions.jsonl')
+  const lines = readFileSync(file, 'utf8').trimEnd().split('\n')
+  writeFileSync(file, `${[lines[0], lines[2]].join('\n')}\n`)
+  expect(() => readDecisions(app)).toThrow()
 })

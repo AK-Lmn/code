@@ -83,8 +83,15 @@ export function startApprovalServer(opts: ApprovalOpts) {
   const ttlMs = opts.ttlMs ?? APPROVAL_TTL_MS
   const records = new Map<string, Entry>()
 
+  // Drop records once they have been expired for one more TTL. Decided records keep their 409 until then.
+  function sweep(): void {
+    const t = now()
+    for (const [id, r] of records) if (t >= r.expiresAt + ttlMs) records.delete(id)
+  }
+
   // The only place approval ids are minted: 128 bits, bound to the canonical payload hash.
   function mint(payload: unknown): { approvalId: string; payloadSha256: string } {
+    sweep()
     const approvalId = randomBytes(16).toString('hex')
     const payloadSha256 = payloadHash(payload)
     records.set(approvalId, { payloadSha256, expiresAt: now() + ttlMs, state: 'pending' })
@@ -138,7 +145,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   })
   // Port 0 asks the OS for a free port; the Origin check reads opts.port on every request, so record it.
   if (opts.port === 0) opts.port = server.port as number
-  return { server, url: `http://127.0.0.1:${server.port}`, mint, status }
+  return { server, url: `http://127.0.0.1:${server.port}`, mint, status, recordCount: () => records.size }
 }
 
 /** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */

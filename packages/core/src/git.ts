@@ -3,7 +3,7 @@
 // repo-controlled execution, and a refusal when the repo's own config sets an execution key.
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { childEnv } from './env'
 import { isSecretPath as pathsIsSecret } from './paths'
 
@@ -29,7 +29,9 @@ const SUBS: Record<string, SubSpec> = {
 // Never allowed, named so the error says why (G3).
 const REFUSED = new Set(['-c', '-C', '--config-env', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--output', '--ext-diff', '--textconv'])
 // Forced on every call (G1). -c keys are set by the wrapper, never by the model.
-const GUARD = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.untrackedCache=false', '-c', 'diff.external=']
+// gpg.* and log/show showSignature run the configured gpg program on signed commits (repo code).
+const GUARD = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.untrackedCache=false', '-c', 'diff.external=',
+  '-c', 'log.showSignature=false', '-c', 'show.showSignature=false', '-c', 'gpg.program=', '-c', 'gpg.openpgp.program=', '-c', 'gpg.x509.program=', '-c', 'gpg.ssh.program=']
 const DIFFLIKE = new Set(['diff', 'show', 'log'])
 const GIT_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
 const REV = /^[\w./~^@{}:-]{1,200}$/
@@ -42,6 +44,15 @@ export const isSecretPath = (p: string): boolean => {
   const lower = p.toLowerCase()
   return pathsIsSecret(p) || pathsIsSecret(lower) || EXTRA_SECRET.test(lower)
 }
+
+// Pathspec excludes for the deny list above. Appended to every diff, show and log so the patch of a
+// tracked secret file is dropped. Case-insensitive, to match isSecretPath.
+const SECRET_EXCLUDE_GLOBS = [
+  '**/.env*', '**/.env*/**', '**/*.pem', '**/id_rsa*', '**/id_ed25519*', '**/id_ecdsa*', '**/credentials*',
+  '**/*.key', '**/*.p12', '**/*.pfx', '**/.ssh/**', '**/.aws/**', '**/.netrc', '**/.npmrc',
+  '**/.config/gh/**', '**/Library/Keychains/**',
+]
+const SECRET_EXCLUDES = SECRET_EXCLUDE_GLOBS.map((g) => `:(exclude,glob,icase)${g}`)
 
 // Glob characters: a wildcard pathspec cannot be matched against the deny list, so it is refused.
 const WILDCARD = /[*?[\\]/
@@ -88,8 +99,8 @@ export function buildArgv(call: ReadCall, secret = isSecretPath): { ok: true; ar
   if (paths.length && !spec.paths) return { ok: false, reason: `${call.sub} takes no paths` }
   for (const rev of revs) {
     if (!REV.test(rev) || rev.startsWith('-')) return { ok: false, reason: `bad revision: ${rev}` }
-    const colon = rev.indexOf(':')
-    if (colon >= 0 && secret(rev.slice(colon + 1))) return { ok: false, reason: 'refused: secret path' }
+    // Every colon-separated tail is a candidate path: 'HEAD:p' and the index form ':<stage>:p' (or ':p').
+    if (rev.split(':').slice(1).some((part) => secret(part))) return { ok: false, reason: 'refused: secret path' }
   }
   for (const p of paths) {
     if (!p || p.startsWith('-') || p.includes('\0')) return { ok: false, reason: `bad path: ${p}` }
@@ -99,10 +110,13 @@ export function buildArgv(call: ReadCall, secret = isSecretPath): { ok: true; ar
     if (secret(p) || secret(name)) return { ok: false, reason: 'refused: secret path' }
   }
   const argv = [...GUARD, call.sub]
-  if (DIFFLIKE.has(call.sub)) argv.push('--no-ext-diff', '--no-textconv')
+  const difflike = DIFFLIKE.has(call.sub)
+  if (difflike) argv.push('--no-ext-diff', '--no-textconv')
   argv.push(...flags)
   if (revs.length) argv.push('--end-of-options', ...revs)
-  if (paths.length) argv.push('--', ...paths)
+  // Patch output is always pathspec-limited, so a secret file is never printed, even with no path given.
+  if (difflike) argv.push('--', ...paths, ...SECRET_EXCLUDES)
+  else if (paths.length) argv.push('--', ...paths)
   return { ok: true, argv }
 }
 
@@ -125,8 +139,11 @@ export function configRefusals(text: string): string[] {
     const kv = /^([A-Za-z][\w-]*)\s*(=|$)/.exec(line)
     if (!kv) continue
     const key = kv[1].toLowerCase()
+    const val = kv[2] === '=' ? line.slice(line.indexOf('=') + 1).trim().toLowerCase() : 'true'
     if (sec === 'core' && CORE_BAD.has(key)) out.push(`core.${key}`)
     if (sec === 'diff' && sub !== null && (key === 'textconv' || key === 'command')) out.push(`diff.${sub}.${key}`)
+    if (sec === 'gpg' && key === 'program') out.push(sub === null ? 'gpg.program' : `gpg.${sub}.program`)
+    if ((sec === 'log' || sec === 'show') && key === 'showsignature' && !['false', 'no', 'off', '0', ''].includes(val)) out.push(`${sec}.showSignature`)
   }
   return out
 }
@@ -144,6 +161,23 @@ function commonGitDir(repo: string): string | null {
   return existsSync(commondir) ? resolve(gitdir, readFileSync(commondir, 'utf8').trim()) : gitdir
 }
 
+// Per-worktree config git reads when extensions.worktreeConfig is set: config.worktree in the common
+// dir (main worktree) and in each worktrees/<name>/ admin dir (linked worktrees). Read unconditionally,
+// so leaving the extension unset cannot hide a filter or fsmonitor key from the scan (G2).
+function worktreeConfigFiles(gitDir: string): string[] {
+  const files: string[] = []
+  const own = join(gitDir, 'config.worktree')
+  if (existsSync(own)) files.push(own)
+  const wts = join(gitDir, 'worktrees')
+  if (existsSync(wts)) {
+    for (const name of readdirSync(wts)) {
+      const f = join(wts, name, 'config.worktree')
+      if (existsSync(f)) files.push(f)
+    }
+  }
+  return files
+}
+
 // Reads the repo config (refusals) and lists execution-sensitive paths for a card (G2, section 10).
 export function scanRepo(repo: string): Scan {
   const refuse: string[] = []
@@ -155,6 +189,10 @@ export function scanRepo(repo: string): Scan {
   if (existsSync(cfg)) {
     sensitive.push('.git/config')
     refuse.push(...configRefusals(readFileSync(cfg, 'utf8')))
+  }
+  for (const f of worktreeConfigFiles(gitDir)) {
+    sensitive.push(`.git/${relative(gitDir, f)}`)
+    refuse.push(...configRefusals(readFileSync(f, 'utf8')))
   }
   if (existsSync(join(repo, '.gitattributes'))) sensitive.push('.gitattributes')
   const hooks = join(gitDir, 'hooks')

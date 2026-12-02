@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { REGISTRY, resolve } from './catalog'
 import { schemasFor } from './schema'
+import { TOOLS } from '../modes'
 
 const names = (s: { name: string }[]) => s.map((t) => t.name)
 const W_NAMES = ['write_file', 'edit_file', 'run_command', 'git_write', 'web_fetch']
@@ -41,4 +42,12 @@ test('a custom registry with a write tool keeps it out of plan schemas', () => {
     ['write_x', { name: 'write_x', cls: 'write' as const, description: 'w', parameters: {} }],
   ])
   expect(names(schemasFor('plan', custom))).toEqual(['read_x'])
+})
+
+test('modes TOOLS and catalog REGISTRY agree on tool names', () => {
+  expect([...REGISTRY.keys()]).toEqual(TOOLS.map((t) => t.name))
+})
+
+test('every modes TOOLS entry resolves in REGISTRY with the same class', () => {
+  for (const t of TOOLS) expect(resolve(t.name)?.cls).toBe(t.cls)
 })

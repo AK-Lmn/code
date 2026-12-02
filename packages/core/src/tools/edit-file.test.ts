@@ -138,6 +138,16 @@ test('refuses a result over the size cap and writes nothing', () => {
   expect(read('grow.txt')).toBe(small)
 })
 
+test('refuses a file over the input cap before reading it, and writes nothing', () => {
+  // A 2 MiB file with a small edit: the old code read and UTF-8 round-tripped the whole file before any cap check.
+  const big = 'MARK' + 'y'.repeat(2 * 1024 * 1024)
+  put('huge.txt', big)
+  const res = editFile(ctx, { key: 'e16:c1', path: 'huge.txt', old_string: 'MARK', new_string: 'mark' })
+  expect(res.ok).toBe(false)
+  if (!res.ok) expect(res.error).toContain('too large to edit')
+  expect(read('huge.txt')).toBe(big)
+})
+
 test('refuses a file that is not valid UTF-8 and leaves it unchanged', () => {
   const bytes = Buffer.from([0x61, 0xff, 0xfe, 0x61])
   writeFileSync(join(root, 'bin.dat'), bytes)

@@ -8,6 +8,8 @@ import {
   goalCard,
   plural,
   sidebarTasks,
+  taskListKey,
+  transcriptKey,
   transcriptRows,
   truncate,
   undoCard,
@@ -250,5 +252,34 @@ describe('goalCard', () => {
 
   test('no goal gives null', () => {
     expect(goalCard(null)).toBeNull()
+  })
+})
+
+describe('render signatures (skip re-rendering unchanged lists)', () => {
+  const tasks = [
+    { id: 't1', title: 'First', state: 'idle', updatedAt: 1 },
+    { id: 't2', title: 'Second', state: 'running', updatedAt: 2 },
+  ]
+
+  test('taskListKey is identical for unchanged input and changes on any visible change', () => {
+    const base = taskListKey(tasks, 't1')
+    expect(taskListKey(structuredClone(tasks), 't1')).toBe(base)
+    expect(taskListKey(tasks, 't2')).not.toBe(base)
+    expect(taskListKey([{ ...tasks[0], state: 'done' }, tasks[1]], 't1')).not.toBe(base)
+    expect(taskListKey([{ ...tasks[0], title: 'Renamed' }, tasks[1]], 't1')).not.toBe(base)
+    expect(taskListKey([tasks[0]], 't1')).not.toBe(base)
+  })
+
+  test('transcriptKey is stable for unchanged messages and changes when a message is added or edited', () => {
+    const messages = [
+      { role: 'user', content: 'hi' },
+      { role: 'tool', content: 'ran ls' },
+      { role: 'assistant', content: 'done' },
+    ]
+    const base = transcriptKey(messages)
+    expect(transcriptKey(structuredClone(messages))).toBe(base)
+    expect(transcriptKey([...messages, { role: 'assistant', content: 'more' }])).not.toBe(base)
+    expect(transcriptKey([messages[0], messages[1], { role: 'assistant', content: 'done!' }])).not.toBe(base)
+    expect(transcriptKey([])).not.toBe(base)
   })
 })

@@ -83,6 +83,17 @@ export function transcriptRows(messages = []) {
   return rows
 }
 
+// Cheap keys for skipping re-renders: equal keys mean the rendered DOM would be identical.
+export function taskListKey(tasks = [], activeId = null) {
+  return JSON.stringify(sidebarTasks(tasks, activeId).map((t) => [t.id, t.title, t.state, t.active]))
+}
+
+export function transcriptKey(messages = []) {
+  return JSON.stringify(
+    transcriptRows(messages).map((r) => (r.kind === 'steps' ? [r.key, r.items.map((i) => [i.key, i.text])] : [r.key, r.role, r.text])),
+  )
+}
+
 // Short, human-readable summary of a tool call's arguments. Known keys win over raw JSON.
 export function argsSummary(args = {}) {
   const a = args ?? {}

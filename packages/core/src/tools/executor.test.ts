@@ -198,4 +198,31 @@ describe('redaction at the executor boundary', () => {
     expect(out.output).not.toContain('AKIA')
     expect(out.output).toContain('[redacted]')
   })
+
+  test('a tool output echoing the stored paste key is masked (ADR-117)', async () => {
+    const PASTE = 'pastekey-ABCDEF123456'
+    const leaky = { ...env, runCommand: async () => ({ code: 0, signal: null, stdout: `key=${PASTE}\n`, stderr: '', cancelled: false }) }
+    const out = await createExecutor({ env: leaky, state, knownKeys: () => [PASTE] })(call('run_command', { argv: ['ls'] }))
+    expect(out.output).not.toContain(PASTE)
+    expect(out.output).toContain('[redacted]')
+  })
+
+  test('the stored key is read on every call, so a key saved later is masked', async () => {
+    const PASTE = 'latekey-ZYXWVU987654'
+    const leaky = { ...env, runCommand: async () => ({ code: 0, signal: null, stdout: PASTE, stderr: '', cancelled: false }) }
+    let keys: string[] = []
+    const dyn = createExecutor({ env: leaky, state, knownKeys: () => keys })
+    expect((await dyn(call('run_command', { argv: ['ls'] }))).output).toContain(PASTE)
+    keys = [PASTE]
+    expect((await dyn(call('run_command', { argv: ['ls'] }, 'c2'))).output).not.toContain(PASTE)
+  })
+
+  test('a known key that is a substring of the marker fails closed without leaking output or key text', async () => {
+    const leaky = { ...env, runCommand: async () => ({ code: 0, signal: null, stdout: 'secret-output', stderr: '', cancelled: false }) }
+    const out = await createExecutor({ env: leaky, state, knownKeys: () => ['act'] })(call('run_command', { argv: ['ls'] }))
+    expect(parse(out.output).ok).toBe(false)
+    expect(parse(out.output).error).toBe('redaction failed')
+    expect(out.output).not.toContain('secret-output')
+    expect(out.output).not.toContain('substring')
+  })
 })

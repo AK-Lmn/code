@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { createGoal, start } from '../../packages/core/src/goal'
 import type { PendingApproval } from '../../packages/core/src/session'
+import { approvalPayload } from './agent-runtime'
+import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes } from './routes-agent'
 
 // In-process fakes only: no network, no filesystem, no executor.
@@ -186,7 +188,35 @@ describe('/api/approvals', () => {
       expiresAt: 123,
     })
     const body = (await (await call('/api/approvals?task=task-1')).json()) as { approvals: unknown[] }
-    expect(body.approvals).toEqual([{ id: 'known', tool: 'write_file', expiresAt: 123, status: 'pending' }])
+    expect(body.approvals).toEqual([{ id: 'known', tool: 'write_file', args: {}, payloadSha256: payloadHash(approvalPayload('task-1', { name: 'write_file', args: {} })), expiresAt: 123, status: 'pending' }])
+  })
+
+  test('GET rows expose the arguments and the payload hash the approve page must echo', async () => {
+    const { call, sessions } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const args = { path: 'notes.txt', content: 'hello\n' }
+    sessions.get('task-1')!.pendingList.push({
+      id: 'known',
+      call: { id: 'c1', name: 'write_file', args },
+      expiresAt: 123,
+    })
+    const body = (await (await call('/api/approvals?task=task-1')).json()) as {
+      approvals: { args: unknown; payloadSha256: string }[]
+    }
+    expect(body.approvals[0].args).toEqual(args)
+    expect(body.approvals[0].payloadSha256).toBe(payloadHash(approvalPayload('task-1', { name: 'write_file', args })))
+  })
+
+  test('GET rows carry exactly the ADR-109 Decision 6 fields, no more', async () => {
+    const { call, sessions } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    sessions.get('task-1')!.pendingList.push({
+      id: 'known',
+      call: { id: 'c1', name: 'write_file', args: {} },
+      expiresAt: 123,
+    })
+    const body = (await (await call('/api/approvals?task=task-1')).json()) as { approvals: Record<string, unknown>[] }
+    expect(Object.keys(body.approvals[0]).sort()).toEqual(['args', 'expiresAt', 'id', 'payloadSha256', 'status', 'tool'])
   })
 
   test('POST is refused: decisions happen on the approval origin, not here', async () => {

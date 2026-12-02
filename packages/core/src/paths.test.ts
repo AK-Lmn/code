@@ -168,3 +168,79 @@ test('paths redact is the unified redact: masks truncated PEM and Bearer tokens'
   const sample = 'a ghp_' + 'a'.repeat(36) + ' b -----BEGIN RSA PRIVATE KEY-----\nxx'
   expect(redact(sample)).toBe(unifiedRedact(sample))
 })
+
+test('isSecretPath covers common credential stores (ADR-117 gap)', () => {
+  const home = '/Users/someone'
+  for (const p of [
+    `${home}/.git-credentials`,
+    `${home}/.pgpass`,
+    `${home}/.gnupg/private-keys-v1.d/abc.key`,
+    `${home}/.kube/config`,
+    `${home}/.azure/accessTokens.json`,
+    `${home}/.docker/config.json`,
+    `${home}/.config/gcloud/credentials.db`,
+    `${home}/.GIT-CREDENTIALS`,
+    `${home}/.PgPass`,
+    `${home}/.GnuPG/pubring.kbx`,
+    `${home}/.Kube/Config`,
+    `${home}/.Azure/msal_token_cache.json`,
+    `${home}/.Docker/CONFIG.json`,
+    `${home}/.Config/GCloud/access_tokens.db`,
+  ]) {
+    expect(isSecretPath(p)).toBe(true)
+  }
+})
+
+test('isSecretPath keeps near-miss names for the new entries allowed', () => {
+  const home = '/Users/someone'
+  for (const p of [
+    `${home}/.docker/daemon.json`,
+    `${home}/.config/other/config.json`,
+    `${home}/.config/gcloud-notes.md`,
+    `${home}/git-credentials.md`,
+    `${home}/project/kube/config.yaml`,
+  ]) {
+    expect(isSecretPath(p)).toBe(false)
+  }
+})
+
+test('isSecretPath covers plaintext credential files and key containers', () => {
+  const home = '/Users/someone'
+  for (const p of [
+    `${home}/.pypirc`,
+    `${home}/.htpasswd`,
+    `${home}/.my.cnf`,
+    `${home}/.dockercfg`,
+    `${home}/.s3cfg`,
+    `/repo/keys/id_dsa`,
+    `/repo/keys/id_ecdsa`,
+    `/repo/keys/id_ed25519`,
+    `/repo/certs/client.key`,
+    `/repo/certs/client.p12`,
+    `/repo/certs/client.pfx`,
+    `/repo/certs/app.jks`,
+    `/repo/certs/app.keystore`,
+    `/repo/certs/CLIENT.P12`,
+  ]) {
+    expect(isSecretPath(p)).toBe(true)
+  }
+})
+
+test('rejects reads under the repo .git directory (credentials live in .git/config)', () => {
+  const gitDir = join(root, '.git')
+  mkdirSync(gitDir, { recursive: true })
+  writeFileSync(join(gitDir, 'config'), '[remote "origin"]\n\turl = https://deploy:Hunter2pass@git.example.com/x.git\n')
+  expect(codeOf(() => resolveInProject(root, '.git/config'))).toBe('secret')
+  expect(codeOf(() => resolveInProject(root, '.GIT/config'))).toBe('secret')
+  expect(codeOf(() => resolveInProject(root, '.git'))).toBe('secret')
+  mkdirSync(join(root, 'pkg', '.git'), { recursive: true })
+  writeFileSync(join(root, 'pkg', '.git', 'config'), 'x')
+  expect(codeOf(() => resolveInProject(root, 'pkg/.git/config'))).toBe('secret')
+})
+
+test('.git rule is relative to the root, and near-miss names stay readable', () => {
+  mkdirSync(join(root, '.github', 'workflows'), { recursive: true })
+  writeFileSync(join(root, '.github', 'workflows', 'check.yml'), 'x')
+  expect(codeOf(() => resolveInProject(root, '.github/workflows/check.yml'))).toBeUndefined()
+  expect(codeOf(() => resolveInProject(root, 'docs/git-notes.md'))).toBeUndefined()
+})

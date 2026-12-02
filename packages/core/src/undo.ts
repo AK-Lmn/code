@@ -48,7 +48,7 @@ export function lineDiff(before: string, after: string): { added: number; remove
   return { added: b.length - common, removed: a.length - common }
 }
 
-// Entries for one task, newest first (by journal file mtime, which endWrite rewrites on each write).
+// Entries for one task, newest first: by write seq, with journal file mtime only as the tie-break for older entries.
 function entriesFor(dir: string, task: string): Entry[] {
   const root = jdir(dir)
   if (!existsSync(root)) return []
@@ -59,7 +59,7 @@ function entriesFor(dir: string, task: string): Entry[] {
     const e = JSON.parse(readFileSync(file, 'utf8')) as Entry
     if (e.key.startsWith(`${task}:`)) found.push({ e, mtime: statSync(file).mtimeMs })
   }
-  return found.sort((x, y) => y.mtime - x.mtime).map((x) => x.e)
+  return found.sort((x, y) => (y.e.seq ?? 0) - (x.e.seq ?? 0) || y.mtime - x.mtime).map((x) => x.e)
 }
 
 const preBytes = (e: Entry): Buffer | null => (e.preHash === null ? null : Buffer.from(e.preImage, 'base64'))
@@ -101,9 +101,9 @@ function precheck(entries: Entry[]): string | null {
   return null
 }
 
-// Summary of what a task changed, measured from its oldest pre-image to the current file. Restores nothing.
+// Summary of what a task changed, measured from its oldest pre-image to the current file. Read-only: it does not
+// call recover(), so an in-flight write from another caller keeps its journal entry until its endWrite runs.
 export function listChanges(dir: string, task: string): ChangeSummary {
-  recover(dir)
   return summarize(task, entriesFor(dir, task))
 }
 

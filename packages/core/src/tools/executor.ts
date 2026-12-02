@@ -22,6 +22,9 @@ export interface ExecutorOptions {
   readonly tools?: readonly ToolDef[]
   // Optional output hook (backlog 7), applied to every outcome.output. Absent: behaviour is unchanged.
   readonly truncate?: (output: string) => string
+  // Exact secret values to mask in every outcome (the stored paste key, ADR-114 point 7). Read on every call,
+  // so a key saved after the executor was built is masked too.
+  readonly knownKeys?: () => readonly string[]
 }
 
 const fail = (error: string): ToolOutcome => ({ output: JSON.stringify({ ok: false, error }) })
@@ -32,7 +35,17 @@ function argsOf(raw: unknown): ToolArgs {
 
 // One redaction path for every tool (ADR-117): applied to the whole serialized outcome, so success and error JSON
 // are both masked whichever adapter produced them. Token shapes hold no quotes or backslashes, so the JSON stays valid.
-const scrub = (o: ToolOutcome): ToolOutcome => ({ ...o, output: redact(o.output) })
+// If redaction throws (an unsafe known key), fail closed: the unredacted output is never returned.
+const scrub = (o: ToolOutcome, keys: readonly string[]): ToolOutcome => {
+  try {
+    return { ...o, output: redact(o.output, keys) }
+  } catch {
+    return { output: JSON.stringify({ ok: false, error: 'redaction failed' }), ...(o.outsideRoot === true ? { outsideRoot: true } : {}) }
+  }
+}
+
+// Empty strings are dropped: redact rejects an empty known key, and an empty stored key means no key.
+const liveKeys = (opts: ExecutorOptions): readonly string[] => (opts.knownKeys?.() ?? []).filter((k) => k.length > 0)
 
 function dispatch(opts: ExecutorOptions): Executor {
   const tools = opts.tools ?? TOOLS
@@ -58,7 +71,7 @@ function dispatch(opts: ExecutorOptions): Executor {
     }
   }
 
-  return async (call: ToolCall): Promise<ToolOutcome> => scrub(await run(call))
+  return async (call: ToolCall): Promise<ToolOutcome> => scrub(await run(call), liveKeys(opts))
 }
 
 export function createExecutor(opts: ExecutorOptions): Executor {
