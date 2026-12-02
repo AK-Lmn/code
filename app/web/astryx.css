@@ -4314,3 +4314,9 @@ nav[aria-label="Side navigation"] button[aria-expanded] { color: var(--color-tex
 .fl-panelbar [role="toolbar"] > div:first-child > div { min-width: 0; flex-wrap: nowrap; }
 .fl-panelbar nav { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .fl-panelbar [role="toolbar"] > div:first-child > div > :not(nav) { flex: none; }
+.fl-preview .fl-details { flex: none; height: auto; max-height: calc(100% - 20px); align-self: stretch; margin: 8px 12px 12px; border: 1px solid var(--color-border); border-radius: 16px; background: var(--color-background-surface); }
+.fl-changes .fl-undo { color: var(--color-text-secondary); font-weight: 500; }
+nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-weight: 500; }
+.astryx-side-nav-section > div:first-child [id$="-title"] { font-size: 11px; font-weight: 500; color: var(--color-text-secondary); }
+.fl-changes > :first-child, .fl-changes > :not(:first-child) span:not(.fl-pos):not(.fl-neg):not(.astryx-badge *) { font-weight: 600; }
+.fl-title { font-weight: 600; }
