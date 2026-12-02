@@ -71,7 +71,7 @@ export function useAgent() {
       const active = activeRef.current === DEMO_ACTIVE_ID
       setMessages(active ? DEMO_MESSAGES[DEMO_ACTIVE_ID] : [])
       setChanges(active ? DEMO_CHANGES : null)
-      setGit(buildGitPanelView({ ok: true, branch: DEMO_BRANCH_CHIP, files: DEMO_GIT.changes.map((c) => { const f = DEMO_CHANGES.files.find((x) => x.path === c.path); return { path: c.path, status: 'modified', added: f?.added, deleted: f?.removed } }), totals: { added: DEMO_CHANGES.added, deleted: DEMO_CHANGES.removed } }))
+      setGit(buildGitPanelView({ ok: true, branch: DEMO_GIT.branch, files: DEMO_GIT.changes.map((c) => { const f = DEMO_CHANGES.files.find((x) => x.path === c.path); return { path: c.path, status: 'modified', added: f?.added, deleted: f?.removed } }), totals: { added: DEMO_CHANGES.added, deleted: DEMO_CHANGES.removed } }))
       return
     }
     if (busy.current) {
