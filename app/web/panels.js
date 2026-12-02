@@ -405,7 +405,7 @@ export function renderGit(git) {
 }
 
 // Paints the buildGitPanelView output with the same restyled rows. The view has no commit list, so the
-// commit row shows the sync state instead.
+// commit row reads the latest subject from the raw git data when present, else the sync state.
 function paintGitView(v) {
   const box = $('git-panel')
   topbar.branch = v.error ? null : v.branchLabel || null
@@ -438,8 +438,8 @@ function paintGitView(v) {
       'div',
       { class: 'git-row' },
       icon('commit', 'icon git-icon'),
-      el('span', { class: 'git-label' }, 'Sync'),
-      el('span', { class: 'git-trail muted' }, v.syncLabel || 'Level with upstream'),
+      el('span', { class: 'git-label' }, 'Commit'),
+      el('span', { class: 'git-trail muted' }, lastGit?.commits?.[0]?.subject || v.syncLabel || 'Level with upstream'),
     ),
     el('hr', { class: 'hairline' }),
     el('p', { class: 'muted small' }, v.empty ? v.emptyText : v.summary),

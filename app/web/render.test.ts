@@ -337,6 +337,40 @@ describe('git tools rows', () => {
   })
 })
 
+describe('git tools commit row and duplicate heading', () => {
+  const view = {
+    title: 'Git',
+    error: null,
+    branchLabel: 'main',
+    syncLabel: '2 ahead',
+    summary: '',
+    empty: true,
+    emptyText: 'Clean',
+    rows: [],
+    commitDraft: '',
+    sensitive: [],
+  }
+
+  test('the third git row is labelled Commit and shows the latest subject, else the sync state', () => {
+    renderChanges(null)
+    renderGit(view)
+    let rows = qa(panel('git-panel'), 'div.git-row')
+    expect(q(rows[2], '.git-label').textContent).toBe('Commit')
+    expect(q(rows[2], '.git-trail').textContent).toBe('2 ahead')
+
+    renderGit({ ...view, commits: [{ hash: 'abc', subject: 'fix: trust links' }] })
+    rows = qa(panel('git-panel'), 'div.git-row')
+    expect(q(rows[2], '.git-label').textContent).toBe('Commit')
+    expect(q(rows[2], '.git-trail').textContent).toBe('fix: trust links')
+  })
+
+  test('the Git tools card has no duplicate Changes heading; the files-changed card keeps its id', () => {
+    const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8')
+    expect(html).not.toMatch(/<h3 class="sub-heading">Changes<\/h3>/)
+    expect(html).toMatch(/<div id="change-summary">/)
+  })
+})
+
 describe('shared rendering contract', () => {
   test('every icon points at a symbol in the index.html sprite and the checklist strikes done items', () => {
     const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8')
