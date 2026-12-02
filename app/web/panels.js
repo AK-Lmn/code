@@ -117,8 +117,13 @@ function activityLine(text) {
 }
 
 // Project name for the sidebar group. Tasks carry no project yet, so they fall into one "Tasks" group.
+let serverProject = ''
+export function setProjectName(name) {
+  serverProject = typeof name === 'string' ? name.trim() : ''
+}
+
 function projectName(task) {
-  return typeof task?.project === 'string' && task.project.trim() !== '' ? task.project.trim() : 'Tasks'
+  return typeof task?.project === 'string' && task.project.trim() !== '' ? task.project.trim() : serverProject || 'Tasks'
 }
 
 function taskRow(t) {
@@ -144,6 +149,7 @@ function taskRow(t) {
         'span',
         { class: 'task-trail' },
         relativeTime(t.time) !== '' ? el('span', { class: 'task-age muted small' }, relativeTime(t.time)) : null,
+        el('span', { class: 'task-half', 'aria-hidden': 'true' }),
         icon('archive-up', 'icon task-archive'),
       ),
     ),
@@ -263,7 +269,7 @@ export function renderTasks(tasks, activeId, flags = {}) {
         el(
           'li',
           { class: 'project-group' },
-          el('div', { class: 'project-row' }, icon('folder', 'icon project-icon'), el('span', { class: 'project-name' }, name)),
+          el('div', { class: 'project-row' }, icon('folder-open', 'icon project-icon'), el('span', { class: 'project-name' }, name)),
           el('ul', { class: 'project-tasks' }, groupRows.map(taskRow)),
         ),
       ),
@@ -285,11 +291,16 @@ export function renderTasks(tasks, activeId, flags = {}) {
 
 // One collapsible block per run of tool steps. groupSteps splits the run by category; a sub-label only shows
 // when there is more than one category, so a single-category run keeps the plain list.
+// The "Worked for" header of a turn that opens with prose; see renderTranscript.
+function workedHeader(row) {
+  return el('div', { class: 'steps-summary worked-lead' }, row.label, icon('chevron', 'icon chevron'))
+}
+
 function stepsBlock(row) {
   const groups = groupSteps([row])
   return el(
     'details',
-    { class: 'steps', open: true },
+    { class: row.folded ? 'steps worked-folded' : 'steps', open: true },
     el('summary', { class: 'steps-summary' }, row.label, icon('chevron', 'icon chevron')),
     el(
       'div',
@@ -355,6 +366,21 @@ export function renderTranscript(messages, hasTask) {
     return
   }
   const previous = new Map(transcriptEntries.map((e) => [e.key, e]))
+  // Reference: a turn that opens with prose shows its "Worked for" header above that prose, not under it.
+  // The header is its own entry; the steps block it summarises keeps its body and drops its own summary row.
+  const lead = rows.length > 1 && rows[0].kind === 'message' && rows[0].role === 'assistant' && rows[1].kind === 'steps' ? rows[1] : null
+  if (lead) lead.folded = true
+  const leadKey = lead ? `worked-${lead.key}` : null
+  const leadOld = leadKey ? previous.get(leadKey) : null
+  let leadEntry = null
+  if (lead && !leadOld) leadEntry = { key: leadKey, sig: lead.label, node: workedHeader(lead) }
+  else if (lead && leadOld.sig !== lead.label) {
+    const fresh = workedHeader(lead)
+    leadOld.node.replaceWith(fresh)
+    leadOld.node = fresh
+    leadOld.sig = lead.label
+    leadEntry = leadOld
+  } else if (lead) leadEntry = leadOld
   const next = rows.map((row) => {
     const sig = JSON.stringify(row)
     const old = previous.get(row.key)
@@ -365,6 +391,7 @@ export function renderTranscript(messages, hasTask) {
     }
     return old
   })
+  if (leadEntry) next.unshift(leadEntry)
   const kept = Array.from(box.children)
   const prefixKept = kept.length <= next.length && kept.every((node, i) => node === next[i].node)
   transcriptEntries = next
@@ -492,7 +519,7 @@ function paintGitView(v) {
   topbar.branch = v.error ? null : v.branchLabel || null
   paintTopbar()
   if (v.error) {
-    box.replaceChildren(el('p', { class: 'small' }, v.title), el('p', { class: 'muted small' }, v.error))
+    box.replaceChildren(el('p', { class: 'small' }, v.title), el('p', { class: 'muted small' }, v.error), ...(v.hint ? [el('p', { class: 'muted small' }, v.hint)] : []))
     return
   }
   box.replaceChildren(...[

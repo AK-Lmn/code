@@ -5,8 +5,9 @@
 export const GOAL_BUDGET = { unit: 'steps', ceiling: 20 }
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, detail) {
     super(message)
+    this.detail = detail
     this.name = 'ApiError'
     this.status = status
   }
@@ -61,7 +62,7 @@ export async function call(fetchImpl, url, init = {}) {
 
 // Throws ApiError on HTTP errors and on a 2xx whose body did not parse as JSON (call sets body to null).
 function must(result) {
-  if (!result.ok) throw new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status)
+  if (!result.ok) throw new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status, result.body?.detail)
   if (result.body === null || typeof result.body !== 'object') {
     throw new ApiError('invalid JSON response', result.status)
   }
@@ -109,4 +110,13 @@ export async function undoTask(fetchImpl, taskId) {
   const r = await call(fetchImpl, '/api/undo', { method: 'POST', body: JSON.stringify({ task: taskId }) })
   if (r.body && typeof r.body === 'object' && 'status' in r.body) return r.body
   throw new ApiError(r.body?.error ?? `HTTP ${r.status}`, r.status)
+}
+
+// Short human reason for a failed message or turn, shown in the composer status line. Never includes keys or bodies.
+export function describeTurnError(err) {
+  if (err?.name !== 'ApiError' || err.status !== 502) return err?.message ?? String(err)
+  const s = err.detail?.status
+  if (s === 402) return 'The model provider refused the request (402: out of credits). Check your key balance.'
+  if (s === 429) return '429: rate limit or daily quota used up, try again later.'
+  return 'The model request failed, try again.'
 }

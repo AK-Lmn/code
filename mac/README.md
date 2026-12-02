@@ -1,0 +1,17 @@
+# Flisk Code (macOS)
+
+A native window around the local flisk-code server. The app starts `flisk-code --no-open <project>`, reads the
+one-time launch link from its output and loads it in the window. The approvals page (ADR-105) opens only in your
+default browser, from **Flisk Code, Open approvals**; it never loads in the chat window.
+
+    ./mac/build.sh && open "mac/build/Flisk Code.app"     # dev build: needs swiftc and Bun; runs this checkout
+
+Drag the app to /Applications to keep it. `./mac/build.sh --release` builds a universal app (Apple Silicon and Intel)
+with flisk-code compiled in (no Bun needed) and zips it to `mac/build/Flisk-Code-macOS.zip`.
+
+Menu: Choose Project Folder (remembered), Provider settings (base URL, model, key file; the key file defaults to
+`~/.flisk-code/key`, else `~/.flisk-code/openrouter-key`), Restart, Quit. Quitting stops the server.
+
+Signing and notarization: set `FLISK_CODE_SIGN_IDENTITY` to a "Developer ID Application: ..." identity for
+`build.sh --release`, then run `mac/notarize.sh` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
+Without an identity the app is ad-hoc signed and macOS blocks it after a browser download.

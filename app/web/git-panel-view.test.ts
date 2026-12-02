@@ -114,7 +114,7 @@ describe('buildGitPanelView', () => {
   test('a failed panel carries the reason as an error and no rows', () => {
     const v = buildGitPanelView({ ok: false, reason: 'status: not a git repository', sensitive: ['.git/config'] })
     expect(v).toMatchObject({
-      error: 'status: not a git repository',
+      error: 'Not a git repository',
       empty: true,
       rows: [],
       commitDraft: '',
@@ -205,7 +205,7 @@ describe('refreshGitPanel', () => {
     const rendered: any[] = []
     await refreshGitPanel(fakeFetch(500, { error: 'git panel unavailable' }), (v: unknown) => rendered.push(v))
     expect(rendered).toHaveLength(1)
-    expect(rendered[0].error).toBe('git panel unavailable')
+    expect(rendered[0].error).toBe('Git status is unavailable')
     expect(rendered[0].rows).toEqual([])
   })
 
@@ -215,7 +215,7 @@ describe('refreshGitPanel', () => {
       throw new Error('offline')
     }) as unknown as typeof fetch
     await refreshGitPanel(broken, (v: unknown) => rendered.push(v))
-    expect(rendered[0].error).toBe('offline')
+    expect(rendered[0].error).toBe('Git status is unavailable')
   })
 
   test('an ok false body from the core keeps its reason and sensitive list', async () => {
@@ -224,7 +224,7 @@ describe('refreshGitPanel', () => {
       fakeFetch(200, { ok: false, reason: 'status: not a git repository', sensitive: ['.git/hooks/pre-commit'] }),
       (v: unknown) => rendered.push(v),
     )
-    expect(rendered[0].error).toBe('status: not a git repository')
+    expect(rendered[0].error).toBe('Not a git repository')
     expect(rendered[0].sensitive).toEqual(['.git/hooks/pre-commit'])
   })
 })
@@ -246,7 +246,7 @@ describe('mountGitPanel', () => {
     const rendered: any[] = []
     const refresh = mountGitPanel(fakeFetch(500, { error: 'git panel unavailable' }), (v: unknown) => rendered.push(v))
     await refresh()
-    expect(rendered[0].error).toBe('git panel unavailable')
+    expect(rendered[0].error).toBe('Git status is unavailable')
   })
 
   test('the refresh function resolves to the view it rendered', async () => {
@@ -254,4 +254,14 @@ describe('mountGitPanel', () => {
     expect(view.emptyText).toBe(CLEAN_TEXT)
   })
 })
+})
+
+test('git errors map to friendly text, never raw stderr', () => {
+  const raw = 'status: fatal: not a git repository (or any of the parent directories): .git'
+  const v = buildGitPanelView({ ok: false, reason: raw, sensitive: [] })
+  expect(v.error).toBe('Not a git repository')
+  expect(v.hint).toBe('Changes are still tracked and can be undone')
+  const o = buildGitPanelView({ ok: false, reason: 'boom: fatal: weird', sensitive: [] })
+  expect(o.error).toBe('Git status is unavailable')
+  expect(JSON.stringify(o)).not.toContain('weird')
 })

@@ -112,18 +112,22 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 46px 6.5px 15px;
+  padding: 14px 6.5px 15px;
   gap: 0;
 }
 
 /* Window traffic lights, drawn as one dot plus two box-shadow copies (centres x 35, 54, 73; y 30.5) */
-.sidebar::before {
+body.demo .sidebar {
+  padding-top: 46px;
+}
+
+body.demo .sidebar::before {
   content: "";
   position: absolute;
-  left: 22.5px;
-  top: 20px;
-  width: 10px;
-  height: 10px;
+  left: 21.5px;
+  top: 19px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: #ff5f57;
   box-shadow: 19px 0 0 #febc2e, 38px 0 0 #28c840;
@@ -134,10 +138,17 @@ body {
   display: none;
 }
 
+/* Nav rows start at x 7 (reference), 7px left of the sidebar content edge; icon at 15, label at 34 */
 .side-nav {
   display: flex;
   flex-direction: column;
   gap: 0;
+  margin: 0 4px 0 -7px;
+}
+
+.side-nav .nav-row {
+  padding: 0 8.5px 0 8.3px;
+  font-size: 10.8px;
 }
 
 .nav-row {
@@ -236,8 +247,8 @@ body {
   align-items: center;
   justify-content: space-between;
   height: 18px;
-  margin: 15px 0 0;
-  padding: 0 3.5px 0 7px;
+  margin: 15px 0 0 -7px;
+  padding: 0 7.5px 0 7.2px;
 }
 
 .section-label {
@@ -249,8 +260,8 @@ body {
 }
 
 .tasks-head .icon-btn {
-  width: 18px;
-  height: 18px;
+  width: 19px;
+  height: 19px;
   border-color: #303030;
   color: #a3a3a3;
 }
@@ -262,6 +273,19 @@ body {
 
 .sidebar > #sidebar-status:empty {
   display: none;
+}
+
+/* Empty sidebar: "No tasks yet." sits 16px under the Tasks heading, 10px type, flush with the heading's edge */
+.sidebar > #sidebar-status:not(:empty) {
+  margin: 16px 0 0 -3px;
+  font-size: 10px;
+}
+
+/* No-task placeholders in the right and centre panels: "No goal / No checklist / No changes" are 10px, the transcript hint stays 12px */
+#goal-panel > .muted,
+#progress-panel > .muted,
+#change-summary > .muted {
+  font-size: 10px;
 }
 
 .task-list {
@@ -288,17 +312,17 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 25px;
-  min-height: 25px;
+  height: 27px;
+  min-height: 27px;
   padding: 0 8px 0 7.75px;
   color: var(--text-soft);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
 }
 
 .project-icon {
-  width: 13.5px;
-  height: 13.5px;
+  width: 16px;
+  height: 16px;
   color: #9a9a9a;
 }
 
@@ -312,7 +336,7 @@ body {
 
 .project-tasks {
   list-style: none;
-  margin: 0;
+  margin: 3px 0 0;
   padding: 0;
 }
 
@@ -324,23 +348,23 @@ body {
 
 .task-item {
   width: 100%;
-  height: 25px;
-  min-height: 25px;
-  margin: 0 0 1.75px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0 0 2px;
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 3px;
-  padding: 0 5px 0 11px;
+  column-gap: 7px;
+  padding: 0 5px 0 14px;
   border-radius: 11px;
   background: transparent;
   color: #ececec;
-  font-size: 11px;
+  font-size: 12px;
   text-align: left;
 }
 
 .task-item:hover {
-  background: #242424;
+  background: #2a2a2a;
 }
 
 .task-item.active {
@@ -386,7 +410,7 @@ body {
 
 .task-title {
   min-width: 0;
-  max-width: 133px;
+  max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -484,7 +508,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px 0 13.5px;
+  padding: 0 10px 2px 13.5px;
   border-bottom: 1px solid #262626;
   min-width: 0;
   margin-right: -252px;
@@ -504,7 +528,20 @@ body {
 .topbar-nav .icon-button {
   width: 18px;
   height: 18px;
+  padding: 0;
   color: var(--muted);
+}
+
+.topbar-nav .icon-button .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  overflow: visible;
+}
+
+/* Real app (no fake traffic lights): the nav buttons own a clean row above the nav list */
+body:not(.demo) .sidebar {
+  padding-top: 38px;
 }
 
 .topbar-title {
@@ -515,7 +552,7 @@ body {
 
 .task-heading {
   margin: 0;
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 600;
   color: #e4e4e4;
   overflow: hidden;
@@ -568,12 +605,21 @@ body {
   background: #2b2b2b;
   border: 1px solid #383838;
   border-radius: 999px;
-  line-height: 16px;
+  line-height: 18px;
+  height: 20px;
+  font-size: 9.5px;
+  padding: 0 4px 0 5px;
+}
+
+/* Branch chip: wider left inset, icon 10px, chevron set off by 5px (reference top bar) */
+.chip.branch-chip {
+  gap: 5px;
+  padding: 0 8px 0 10px;
 }
 
 .chip.branch-chip .icon {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
 }
 
 .chip.chip-round {
@@ -592,7 +638,7 @@ body {
 
 .topbar-actions {
   gap: 8.5px;
-  margin-right: 1px;
+  margin-right: -3.5px;
 }
 
 .topbar-actions .icon-button {
@@ -601,7 +647,11 @@ body {
 }
 
 .topbar-actions .open-in {
-  width: 38.5px;
+  width: 40px;
+  height: 22px;
+  padding: 0 6px;
+  border-color: #393939;
+  border-radius: 11px;
   margin-right: -1.5px;
 }
 
@@ -629,7 +679,7 @@ body {
 .transcript {
   width: 100%;
   max-width: none;
-  padding: 40px 0 16px 12.5px;
+  padding: 43px 0 16px 12.5px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -646,6 +696,13 @@ body {
 
 .topbar .task-heading {
   font-weight: 600;
+  font-size: 9.5px;
+}
+
+/* Reference top bar: the "..." overflow chip is a 20px round button, 6px from the branch chip */
+.topbar-chips .chip-round {
+  width: 20px;
+  margin-left: 3px;
 }
 
 .chip,
@@ -660,7 +717,7 @@ body {
 
 .task-item.active {
   background: #2a2a2a;
-  color: var(--text);
+  color: #f5f5f5;
   border-radius: 12px;
 }
 
@@ -673,6 +730,10 @@ body {
 .message-label {
   font-size: 10px;
   line-height: 15px;
+}
+
+.message-text {
+  color: #eeeeee;
 }
 
 /* Composer: rounded box, 506px wide, flush against the right column */
@@ -797,6 +858,11 @@ body {
   height: 8px;
 }
 
+/* Reference row: the mode pill sits 3px further from the add button (ref x 43 vs 40 css px) */
+.composer-add + .select-pill {
+  margin-left: 3px;
+}
+
 /* Backend warning and composer status are not part of the reference row */
 #backend-badge,
 #composer-status {
@@ -846,6 +912,10 @@ body {
 
 .side-panels .git-card .card-title {
   font-size: 9.5px;
+  /* Pixel pass 10 (right panel header): reference "Git tools" title is regular weight, lifted 1px onto the card top */
+  font-weight: 400;
+  margin-top: -1px;
+  color: #9a9a9a;
 }
 
 .side-panels .git-row {
@@ -857,6 +927,17 @@ body {
 .side-panels .git-row .stat-add,
 .side-panels .git-row .stat-del {
   font-size: 10px;
+}
+
+/* Pixel pass r2-13: reference git rows use light icons and no dividers between rows (only the hairline above Goal) */
+.side-panels .git-card .git-icon,
+.side-panels .git-card .git-chevron {
+  color: #bdbdbd;
+  opacity: 1;
+}
+
+.side-panels .git-card #git-panel .git-row + .git-row {
+  border-top: 0;
 }
 
 /* Narrow windows: drop the right column, then tighten the sidebar */
@@ -920,6 +1001,7 @@ body {
 .transcript-panel {
   flex-direction: column;
   align-items: stretch;
+  background: transparent;
 }
 
 #change-summary {
@@ -930,7 +1012,8 @@ body {
 
 #change-summary .changes-card {
   gap: 0;
-  padding: 12px 14px 4px;
+  padding: 0;
+  overflow: hidden;
   background: #1c1c1c;
   border: 1px solid #2e2e2e;
   border-radius: 12px;
@@ -938,13 +1021,23 @@ body {
 
 #change-summary .changes-head {
   gap: 0 8px;
-  padding-bottom: 10px;
-  font-size: 10px;
+  height: 40px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  align-items: center;
+  background: #272727;
+  font-size: 13px;
 }
 
 #change-summary .changes-title {
-  font-size: 10px;
-  color: #d6d6d6;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e6e6e6;
+}
+
+#change-summary .changes-head .stat-add,
+#change-summary .changes-head .stat-del {
+  font-size: 13px;
 }
 
 #change-summary .undo-btn {
@@ -952,16 +1045,21 @@ body {
   height: auto;
   margin: 0 0 0 auto;
   padding: 0;
-  gap: 4px;
+  gap: 6px;
   background: transparent;
   color: #9a9a9a;
-  font-size: 10px;
-  font-weight: 400;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+#change-summary .undo-btn .undo-icon {
+  width: 14px;
+  height: 14px;
 }
 
 #change-summary .undo-btn:hover:not(:disabled) {
   background: transparent;
-  color: #d6d6d6;
+  color: #e6e6e6;
 }
 
 #change-summary .changes-list {
@@ -969,8 +1067,11 @@ body {
 }
 
 #change-summary .change-row {
-  padding: 7px 0;
-  font-size: 10px;
+  height: 40px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  align-items: center;
+  font-size: 13px;
 }
 
 /* Reference 20: the Goal card title runs at card text size and wraps to the full goal (no ellipsis) */
@@ -1026,6 +1127,76 @@ body.demo progress {
 }
 
 .steps {
-  padding-bottom: 6px;
-  border-bottom-color: #262626;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* Pixel pass r2: tool runs carry no "N step" summary row, chevron or hairline, matching the reference */
+.steps-summary {
+  display: none;
+}
+
+/* The turn's "Worked for" header sits above its opening prose; the steps block under it hides its own summary */
+.steps-summary.worked-lead {
+  display: flex;
+}
+
+.worked-folded > .steps-summary {
+  display: none;
+}
+
+/* Pixel pass 4 (right card): Goal block sits 2-3px higher, matching the reference hairline and title rows */
+.side-panels .goal-section {
+  margin-top: -1px;
+}
+
+.side-panels .goal-section .goal-card {
+  margin-top: -2px;
+}
+
+/* Language pill and dropdown (sidebar footer, next to the gear; menu opens upward) */
+.topbar { position: relative; }
+.lang-switch { position: relative; flex: none; margin-left: auto; }
+.lang-pill {
+  display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; background: transparent;
+  color: #d4d4d4; font: inherit; font-size: 10px; font-weight: 500; cursor: pointer;
+}
+.lang-pill:hover { background: rgba(255, 255, 255, 0.06); }
+.lang-pill .icon { width: 11px; height: 11px; }
+.lang-menu {
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 50; min-width: 150px; margin: 0; padding: 4px;
+  list-style: none; background: #2a2a2a; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.lang-menu[hidden] { display: none; }
+.lang-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px;
+  border-radius: 6px; font-size: 13px; color: #e4e4e4; cursor: pointer; outline: none;
+}
+.lang-item:hover, .lang-item:focus-visible { background: rgba(255, 255, 255, 0.08); }
+.lang-item .icon { width: 14px; height: 14px; color: #4ade80; }
+
+/* Transcript pixel pass (ref 2/3): lighter verb, bright file names, 10px activity text, wider block gap */
+.activity-line {
+  font-size: 10px;
+}
+
+.activity-verb {
+  font-weight: 500;
+  color: #8a8a8a;
+}
+
+.activity-line .file-chip {
+  color: #ececec;
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.activity-detail .inline-code.command {
+  color: #6f6f6f;
+}
+
+.transcript {
+  gap: 14px;
 }

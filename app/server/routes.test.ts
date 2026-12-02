@@ -18,7 +18,7 @@ const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
 
 test('status reports no key, chat refuses without one', async () => {
-  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, model: 'flisk-wolf-chat' })
+  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, model: 'flisk-wolf-chat', project: expect.any(String) })
   expect((await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
 })
 test('PUT key stores it without echoing; chat uses it and redacts it from output', async () => {
@@ -184,4 +184,21 @@ test('a real repo with one modified and one untracked file, through the git_read
   expect(a).toMatchObject({ status: 'modified', added: 1, deleted: 0 })
   expect(b).toMatchObject({ status: 'untracked', untracked: true })
 })
+})
+test('status reports the project folder basename only', async () => {
+  const b = (await (await call('/api/status', 'GET')).json()) as { project: string }
+  expect(b.project).not.toContain('/')
+  expect(b.project.length).toBeGreaterThan(0)
+})
+test('/api/git follows projectRoot, not the process cwd', async () => {
+  const mk = () => mkdtempSync(join(tmpdir(), 'proj-'))
+  const repo = mk()
+  Bun.spawnSync(['git', 'init', '-q', '-b', 'master'], { cwd: repo })
+  writeFileSync(join(repo, 'add.ts'), 'x\n')
+  for (const [dir, check] of [[repo, (b: any) => { expect(b.branch).toBe('master'); expect(b.files.map((f: any) => f.path)).toContain('add.ts') }], [mk(), (b: any) => expect(b.ok).toBe(false)]] as const) {
+    const p = start(0, { keyPath, fetch: fakeFetch, projectRoot: dir })
+    try {
+      check(await (await fetch(p.url + '/api/git', { headers: { authorization: `Bearer ${p.token}`, origin: p.url } })).json())
+    } finally { p.server.stop(true) }
+  }
 })

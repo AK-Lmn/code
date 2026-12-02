@@ -1,0 +1,209 @@
+// Flisk Code: a native macOS window around the local flisk-code server (loopback, one-time launch link).
+import AppKit
+import WebKit
+
+// BAKED_REPO_DIR is replaced by build.sh (dev builds run `bun bin/flisk-code.ts` from this checkout).
+let bakedRepoDir = "__BAKED_REPO_DIR__"
+let defaults = UserDefaults.standard
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+  var window: NSWindow!
+  var web: WKWebView!
+  var server: Process?
+  var approvals: URL?
+  var approvalsItem: NSMenuItem!
+  var generation = 0  // a restart bumps it so the old child's late output is ignored
+
+  var project: String { defaults.string(forKey: "projectDir") ?? NSHomeDirectory() }
+
+  func applicationDidFinishLaunching(_ n: Notification) {
+    NSApp.appearance = NSAppearance(named: .darkAqua)
+    buildMenu(); buildWindow()
+    if defaults.string(forKey: "projectDir") == nil { chooseProject() } else { startServer() }
+  }
+
+  // MARK: server
+  func keyFile() -> String? {
+    let fm = FileManager.default, home = NSHomeDirectory()
+    if let custom = defaults.string(forKey: "keyFile"), !custom.isEmpty { return (custom as NSString).expandingTildeInPath }
+    for name in [".flisk-code/key", ".flisk-code/openrouter-key"] where fm.fileExists(atPath: "\(home)/\(name)") { return "\(home)/\(name)" }
+    return nil
+  }
+
+  func startServer() {
+    stopServer()
+    generation += 1
+    let gen = generation
+    approvals = nil; approvalsItem?.isEnabled = false
+    web.loadHTMLString(page("Starting Flisk Code…", ""), baseURL: nil)
+    var args = ["--no-open", project]
+    if let u = defaults.string(forKey: "baseURL"), !u.isEmpty { args += ["--base-url", u] }
+    if let m = defaults.string(forKey: "model"), !m.isEmpty { args += ["--model", m] }
+    if let k = keyFile() { args += ["--key-file", k] }
+    let home = NSHomeDirectory()
+    var env = ProcessInfo.processInfo.environment
+    // Apps start with a bare PATH; add where git, bun and the agent CLIs usually live.
+    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin:\(home)/.bun/bin:\(home)/.npm-global/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
+    let p = Process()
+    if let bundled = Bundle.main.url(forResource: "flisk-code", withExtension: nil) {
+      p.executableURL = bundled; p.arguments = args
+    } else {
+      p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+      p.arguments = ["bun", "bin/flisk-code.ts"] + args
+      p.currentDirectoryURL = URL(fileURLWithPath: bakedRepoDir)
+    }
+    p.environment = env
+    let out = Pipe(); p.standardOutput = out; p.standardError = out
+    var buffer = "", seen = ""
+    out.fileHandleForReading.readabilityHandler = { [weak self] h in
+      let data = h.availableData
+      if data.isEmpty { h.readabilityHandler = nil; return }
+      let text = String(data: data, encoding: .utf8) ?? ""
+      seen += text; if seen.count > 4000 { seen = String(seen.suffix(4000)) }
+      buffer += text
+      while let nl = buffer.firstIndex(of: "\n") {
+        let line = String(buffer[buffer.startIndex..<nl]); buffer.removeSubrange(buffer.startIndex...nl)
+        DispatchQueue.main.async { self?.handle(line: line, gen: gen) }
+      }
+    }
+    p.terminationHandler = { [weak self] proc in
+      DispatchQueue.main.async {
+        guard let self, self.generation == gen, self.web.url?.host != "127.0.0.1" else { return }
+        self.web.loadHTMLString(self.page("Flisk Code stopped", "<pre class=e>\(self.esc(seen))</pre><p>Exit status \(proc.terminationStatus). Use Flisk Code, Restart.</p>"), baseURL: nil)
+      }
+    }
+    do { try p.run(); server = p } catch {
+      web.loadHTMLString(page("Could not start Flisk Code", "<pre class=e>\(esc(error.localizedDescription))</pre><p>A dev build needs Bun on PATH.</p>"), baseURL: nil)
+    }
+  }
+
+  /** The launch link opens in the webview; the approvals link never does (ADR-105): it goes to the default browser. */
+  func handle(line: String, gen: Int) {
+    guard gen == generation else { return }
+    if let r = line.range(of: #"http://127\.0\.0\.1:\d+/index\.html#\S+"#, options: .regularExpression), web.url?.host != "127.0.0.1" {
+      if let u = URL(string: String(line[r])) { web.load(URLRequest(url: u)) }
+    } else if line.hasPrefix("approvals: ") {
+      let token = line.dropFirst("approvals: ".count).split(separator: " ").first.map(String.init) ?? ""
+      if let u = URL(string: token), u.host == "127.0.0.1" { approvals = u; approvalsItem?.isEnabled = true }
+    }
+  }
+
+  func stopServer() {
+    if let s = server, s.isRunning { s.terminate(); s.waitUntilExit() }
+    server = nil
+  }
+
+  func applicationWillTerminate(_ n: Notification) { generation += 1; stopServer() }
+
+  func esc(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
+
+  func page(_ title: String, _ body: String) -> String {
+    """
+    <html><body style="background:#0b0b12;color:#e5e7eb;font:15px -apple-system;padding:64px 48px;max-width:720px">
+    <style>pre,code{background:#16161f;border-radius:6px;padding:2px 6px}pre{padding:12px;white-space:pre-wrap}.e{color:#fca5a5}</style>
+    <h2>\(title)</h2>\(body)</body></html>
+    """
+  }
+
+  // MARK: actions
+  @objc func chooseProject() {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false
+    panel.prompt = "Choose"; panel.message = "Choose the project folder for Flisk Code"
+    NSApp.activate(ignoringOtherApps: true)
+    if panel.runModal() == .OK, let u = panel.url { defaults.set(u.path, forKey: "projectDir") }
+    if defaults.string(forKey: "projectDir") != nil { startServer() }
+  }
+
+  @objc func openApprovals() { if let u = approvals { NSWorkspace.shared.open(u) } }
+
+  @objc func restart() { startServer() }
+
+  @objc func providerSettings() {
+    let alert = NSAlert()
+    alert.messageText = "Provider settings"
+    alert.informativeText = "Leave a field empty for the default. The key file defaults to ~/.flisk-code/key, else ~/.flisk-code/openrouter-key."
+    func field(_ label: String, _ key: String, _ y: CGFloat) -> NSTextField {
+      let l = NSTextField(labelWithString: label); l.frame = NSRect(x: 0, y: y + 3, width: 80, height: 18)
+      let f = NSTextField(frame: NSRect(x: 84, y: y, width: 300, height: 24)); f.stringValue = defaults.string(forKey: key) ?? ""
+      f.placeholderString = key == "baseURL" ? "https://..." : key == "model" ? "model id" : "~/.flisk-code/key"
+      container.addSubview(l); container.addSubview(f); return f
+    }
+    let container = NSView(frame: NSRect(x: 0, y: 0, width: 390, height: 92))
+    let base = field("Base URL", "baseURL", 62), model = field("Model", "model", 32), key = field("Key file", "keyFile", 2)
+    alert.accessoryView = container
+    alert.addButton(withTitle: "Save and Restart"); alert.addButton(withTitle: "Cancel")
+    NSApp.activate(ignoringOtherApps: true)
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    for (f, k) in [(base, "baseURL"), (model, "model"), (key, "keyFile")] {
+      let v = f.stringValue.trimmingCharacters(in: .whitespaces)
+      if v.isEmpty { defaults.removeObject(forKey: k) } else { defaults.set(v, forKey: k) }
+    }
+    startServer()
+  }
+
+  @objc func reload() { if web.url?.host == "127.0.0.1" { web.reload() } }
+  @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+
+  // MARK: UI
+  func buildWindow() {
+    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
+                      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    window.title = "Flisk Code"
+    window.minSize = NSSize(width: 720, height: 480)
+    window.backgroundColor = NSColor(red: 0x0b/255, green: 0x0b/255, blue: 0x12/255, alpha: 1)
+    window.isReleasedWhenClosed = false
+    window.setFrameAutosaveName("FliskCodeMain")
+    web = WKWebView(frame: window.contentView!.bounds, configuration: WKWebViewConfiguration())
+    web.autoresizingMask = [.width, .height]
+    web.navigationDelegate = self; web.uiDelegate = self
+    window.contentView!.addSubview(web)
+    window.center(); window.makeKeyAndOrderFront(nil)
+  }
+
+  func isExternal(_ u: URL?) -> Bool {
+    guard let u = u, let s = u.scheme, s == "http" || s == "https" else { return false }
+    return !(u.host == "127.0.0.1" || u.host == "localhost")
+  }
+
+  func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    if isExternal(a.request.url) && (a.navigationType == .linkActivated || a.targetFrame == nil) {
+      NSWorkspace.shared.open(a.request.url!); return decisionHandler(.cancel)
+    }
+    decisionHandler(.allow)
+  }
+
+  // target=_blank / window.open: everything leaves the chat webview for the default browser.
+  func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
+    if let u = a.request.url { NSWorkspace.shared.open(u) }
+    return nil
+  }
+
+  func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool { if !f { showWindow() }; return true }
+  func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+
+  func buildMenu() {
+    let main = NSMenu()
+    func sub(_ title: String, _ items: [NSMenuItem]) { let i = NSMenuItem(); let m = NSMenu(title: title); items.forEach(m.addItem); i.submenu = m; main.addItem(i) }
+    func it(_ t: String, _ a: Selector?, _ k: String, _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem { let i = NSMenuItem(title: t, action: a, keyEquivalent: k); i.keyEquivalentModifierMask = mods; return i }
+    approvalsItem = it("Open approvals", #selector(openApprovals), "a", [.command, .shift]); approvalsItem.isEnabled = false
+    sub("Flisk Code", [it("About Flisk Code", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), .separator(),
+      it("Choose Project Folder…", #selector(chooseProject), "o"), it("Provider settings…", #selector(providerSettings), ","),
+      approvalsItem, it("Restart", #selector(restart), ""), .separator(),
+      it("Hide Flisk Code", #selector(NSApplication.hide(_:)), "h"), .separator(),
+      it("Quit Flisk Code", #selector(NSApplication.terminate(_:)), "q")])
+    sub("Edit", [it("Undo", Selector(("undo:")), "z"), it("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
+      it("Cut", #selector(NSText.cut(_:)), "x"), it("Copy", #selector(NSText.copy(_:)), "c"),
+      it("Paste", #selector(NSText.paste(_:)), "v"), it("Select All", #selector(NSText.selectAll(_:)), "a")])
+    sub("View", [it("Reload", #selector(reload), "r")])
+    sub("Window", [it("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
+    NSApp.windowsMenu = main.items.last!.submenu
+    NSApp.mainMenu = main
+  }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()
