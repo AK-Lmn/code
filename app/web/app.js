@@ -3,6 +3,7 @@
 import { createTask, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
 import { $, describeError, setStatus } from './dom.js'
 import { isEffort } from './effort.js'
+import { createKeyScreen } from './key-screen.js'
 import {
   renderApprovals,
   renderChanges,
@@ -121,5 +122,6 @@ function wire() {
 }
 
 wire()
+createKeyScreen(fetchImpl).refresh()
 refreshAll()
 setInterval(refreshAll, REFRESH_MS)
