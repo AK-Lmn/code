@@ -69,7 +69,7 @@ function launch(argv: string[]): void {
 }
 
 function main(argv: string[]): void {
-  const cmd = dispatch(argv)
+  const cmd = dispatch(argv, (w) => { try { return statSync(w).isDirectory() } catch { return false } })
   switch (cmd.kind) {
     case 'usage':
       console.error(cmd.error)

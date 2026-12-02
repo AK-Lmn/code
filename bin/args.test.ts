@@ -189,3 +189,12 @@ describe('USAGE documents the launch flags', () => {
     for (const flag of ['--no-open', '--base-url', '--model', 'dir']) expect(USAGE).toContain(flag)
   })
 })
+
+describe('path-first launch argv', () => {
+  test('dispatch passes a path-first argv to parseLaunchArgs with the dir set', () => {
+    const d = dispatch(['./proj', '--no-open'])
+    expect(d.kind).toBe('start')
+    const r = parseLaunchArgs(d.kind === 'start' ? d.argv : [], { defaultOpen: true })
+    expect(r.ok && r.args.dir).toBe('./proj')
+  })
+})
