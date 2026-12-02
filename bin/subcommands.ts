@@ -17,17 +17,19 @@ export const SUBCOMMAND_USAGE = `usage: flisk-code [start] [dir] [options]
   doctor   check the budget file, the launch port and the key file permissions
   version  print the version from package.json`
 
-/** A word with a path separator, or "." or "..", names a folder rather than a command. */
+/** A word that starts with . or ~, or holds a path separator, names a folder rather than a command. */
 export function isPathLike(word: string): boolean {
-  return word.includes('/') || word.includes('\\') || word === '.' || word === '..'
+  return word.startsWith('.') || word.startsWith('~') || word.includes('/') || word.includes('\\')
 }
+
+const KNOWN = new Set(['start', 'doctor', 'version'])
 
 /**
  * Chooses a subcommand from launcher argv (without the runtime and script entries).
  * No command word, or a leading flag, means start, so the old invocations keep working.
  * Only the first positional word picks the command; the rest goes to that command's parser.
  */
-export function dispatch(argv: readonly string[]): Dispatch {
+export function dispatch(argv: readonly string[], isDir: (word: string) => boolean = () => false): Dispatch {
   const [first, ...rest] = argv
   if (first === undefined || first.startsWith('-')) {
     if (argv.length === 1 && (first === '--version' || first === '-v')) return { kind: 'version' }
@@ -35,7 +37,7 @@ export function dispatch(argv: readonly string[]): Dispatch {
   }
   if (first === 'start') return { kind: 'start', argv: rest }
   // A folder path is not a command word: "./serve" or "/abs/dir" starts the launcher with that folder.
-  if (isPathLike(first)) return { kind: 'start', argv: [...argv] }
+  if (isPathLike(first) || (!KNOWN.has(first) && isDir(first))) return { kind: 'start', argv: [...argv] }
   if (first === 'doctor') return { kind: 'doctor', argv: rest }
   if (first === 'version') {
     if (rest.length > 0) return { kind: 'usage', error: `version takes no arguments, got: ${rest[0]}` }

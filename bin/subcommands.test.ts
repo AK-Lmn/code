@@ -101,3 +101,19 @@ describe('dispatch start with dir and new flags', () => {
     expect(dispatch(['start', ...argv])).toEqual({ kind: 'start', argv })
   })
 })
+
+describe('dispatch path-like first argument', () => {
+  test('dot, slash and tilde starts dispatch as start with the argv kept', () => {
+    for (const p of ['./proj', '../proj', '.hidden', '/abs/dir', '~/proj', '~']) {
+      expect(dispatch([p, '--port', '0'])).toEqual({ kind: 'start', argv: [p, '--port', '0'] })
+    }
+  })
+  test('an existing directory dispatches as start, but never shadows a command', () => {
+    const isDir = () => true
+    expect(dispatch(['proj', '--no-open'], isDir)).toEqual({ kind: 'start', argv: ['proj', '--no-open'] })
+    expect(dispatch(['doctor'], isDir).kind).toBe('doctor')
+  })
+  test('a plain word that is not a directory still errors', () => {
+    expect(dispatch(['proj'], () => false)).toEqual({ kind: 'usage', error: 'unknown command: proj' })
+  })
+})
