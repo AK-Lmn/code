@@ -1,0 +1,160 @@
+import { expect, test } from 'bun:test'
+import { MAX_REDIRECTS, type Resolver } from '../net'
+import { type FetchRequest, type FetchResponse, webFetchTool } from './web-fetch'
+
+const PUBLIC = '93.184.216.34'
+
+// Counting resolver: answers from a script, one entry per lookup (the last entry repeats).
+function scripted(...answers: string[][]): Resolver & { calls: number } {
+  const fn = (async () => {
+    fn.calls++
+    return answers[Math.min(fn.calls - 1, answers.length - 1)]
+  }) as Resolver & { calls: number }
+  fn.calls = 0
+  return fn
+}
+
+const chunks = (...parts: string[]): AsyncIterable<Uint8Array> =>
+  (async function* () {
+    for (const p of parts) yield new TextEncoder().encode(p)
+  })()
+
+// Injected transport: records each request and answers from a queue (the last entry repeats).
+function transport(...replies: FetchResponse[]) {
+  const seen: FetchRequest[] = []
+  const fetch = async (req: FetchRequest): Promise<FetchResponse> => {
+    seen.push(req)
+    return replies[Math.min(seen.length - 1, replies.length - 1)]
+  }
+  return { fetch, seen }
+}
+
+test('fetches a public host through one lookup and the pinned IP', async () => {
+  const resolve = scripted([PUBLIC])
+  const t = transport({ status: 200, contentType: 'text/plain', body: chunks('hello ', 'world') })
+  const r = await webFetchTool('https://example.com/a?x=1', { fetch: t.fetch, resolve })
+  expect(r).toMatchObject({ ok: true, status: 200, contentType: 'text/plain', body: 'hello world', bytes: 11, truncated: false })
+  expect(resolve.calls).toBe(1)
+  expect(t.seen.map((s) => s.ip)).toEqual([PUBLIC])
+  expect(t.seen[0].url.hostname).toBe('example.com')
+})
+
+test('a rebinding resolver is asked once, so the pinned address stays public', async () => {
+  const resolve = scripted([PUBLIC], ['127.0.0.1'])
+  const t = transport({ status: 200, body: chunks('ok') })
+  const r = await webFetchTool('https://rebind.example/', { fetch: t.fetch, resolve })
+  expect(r.ok).toBe(true)
+  expect(resolve.calls).toBe(1)
+  expect(t.seen.map((s) => s.ip)).toEqual([PUBLIC])
+})
+
+test.each([
+  ['127.0.0.1'],
+  ['169.254.169.254'],
+  ['10.0.0.5'],
+  ['192.168.1.1'],
+  ['::1'],
+  ['fe80::1'],
+])('denies %s and sends no request', async (ip) => {
+  const resolve = scripted([ip])
+  const t = transport({ status: 200, body: chunks('secret') })
+  const r = await webFetchTool('https://evil.example/', { fetch: t.fetch, resolve })
+  expect(r.ok).toBe(false)
+  expect(t.seen.length).toBe(0)
+})
+
+test('denies a literal denied IP without any lookup', async () => {
+  const resolve = scripted([PUBLIC])
+  const t = transport({ status: 200, body: chunks('x') })
+  const r = await webFetchTool('http://169.254.169.254/latest/meta-data/', { fetch: t.fetch, resolve })
+  expect(r.ok).toBe(false)
+  expect(resolve.calls).toBe(0)
+  expect(t.seen.length).toBe(0)
+})
+
+test('a redirect to the metadata address is denied after the first hop', async () => {
+  const resolve = scripted([PUBLIC])
+  const t = transport({ status: 302, location: 'http://169.254.169.254/latest/' })
+  const r = await webFetchTool('https://start.example/', { fetch: t.fetch, resolve })
+  expect(r.ok).toBe(false)
+  expect(t.seen.length).toBe(1)
+  expect(r.hops.length).toBe(1)
+})
+
+test('a redirect to another public host is re-resolved and re-pinned', async () => {
+  const resolve = scripted(['93.184.216.34'], ['203.0.113.7'])
+  const t = transport(
+    { status: 301, location: '/next' },
+    { status: 200, body: chunks('done') },
+  )
+  const r = await webFetchTool('https://a.example/start', { fetch: t.fetch, resolve })
+  expect(r).toMatchObject({ ok: true, body: 'done', url: 'https://a.example/next' })
+  expect(resolve.calls).toBe(2)
+  expect(t.seen.map((s) => s.ip)).toEqual(['93.184.216.34', '203.0.113.7'])
+  if (!r.ok) return
+  expect(r.hops.map((h) => h.status)).toEqual([301, 200])
+})
+
+test('a redirect that moves to a host resolving to a denied address fails', async () => {
+  const resolve = scripted([PUBLIC], ['10.1.1.1'])
+  const t = transport({ status: 307, location: 'https://internal.example/' }, { status: 200, body: chunks('x') })
+  const r = await webFetchTool('https://a.example/', { fetch: t.fetch, resolve })
+  expect(r.ok).toBe(false)
+  expect(t.seen.length).toBe(1)
+})
+
+test('stops after MAX_REDIRECTS redirects', async () => {
+  const resolve = scripted([PUBLIC])
+  const t = transport({ status: 302, location: 'https://loop.example/' })
+  const r = await webFetchTool('https://loop.example/', { fetch: t.fetch, resolve })
+  expect(r).toMatchObject({ ok: false, reason: 'too many redirects' })
+  expect(t.seen.length).toBe(MAX_REDIRECTS + 1)
+  expect(resolve.calls).toBe(MAX_REDIRECTS + 1)
+})
+
+test('a redirect without a Location fails', async () => {
+  const t = transport({ status: 302 })
+  const r = await webFetchTool('https://a.example/', { fetch: t.fetch, resolve: scripted([PUBLIC]) })
+  expect(r).toMatchObject({ ok: false, reason: 'redirect without Location' })
+})
+
+test('rejects bad schemes, credentials and ports before any lookup', async () => {
+  const resolve = scripted([PUBLIC])
+  const t = transport({ status: 200, body: chunks('x') })
+  for (const raw of ['file:///etc/passwd', 'ftp://a.example/', 'https://user:pw@a.example/', 'https://a.example:8443/', 'not a url']) {
+    const r = await webFetchTool(raw, { fetch: t.fetch, resolve })
+    expect(r.ok).toBe(false)
+  }
+  expect(resolve.calls).toBe(0)
+  expect(t.seen.length).toBe(0)
+})
+
+test('stops reading at the byte cap and reports truncation', async () => {
+  let pulled = 0
+  const body = (async function* () {
+    for (const p of ['0123456789', 'abcdefghij', 'KLMNOPQRST']) {
+      pulled++
+      yield new TextEncoder().encode(p)
+    }
+  })()
+  const t = transport({ status: 200, body })
+  const r = await webFetchTool('https://a.example/', { fetch: t.fetch, resolve: scripted([PUBLIC]), maxBytes: 15 })
+  expect(r).toMatchObject({ ok: true, body: '0123456789abcde', bytes: 15, truncated: true })
+  expect(pulled).toBe(2)
+})
+
+test('a body exactly at the cap is not truncated', async () => {
+  const t = transport({ status: 200, body: chunks('abcd') })
+  const r = await webFetchTool('https://a.example/', { fetch: t.fetch, resolve: scripted([PUBLIC]), maxBytes: 4 })
+  expect(r).toMatchObject({ ok: true, body: 'abcd', truncated: false })
+})
+
+test('a transport error is reported, not thrown', async () => {
+  const r = await webFetchTool('https://a.example/', {
+    fetch: async () => {
+      throw new Error('socket reset')
+    },
+    resolve: scripted([PUBLIC]),
+  })
+  expect(r).toMatchObject({ ok: false, reason: 'fetch failed: socket reset' })
+})

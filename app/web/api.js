@@ -1,0 +1,101 @@
+// Fetch wrappers for the agent routes (app/server/routes-agent.ts) and adapters that turn the
+// server's response shapes into the inputs model.js expects. No DOM access, no inner HTML.
+// The fetch implementation is injected so tests can run without a network.
+
+export const GOAL_BUDGET = { unit: 'steps', ceiling: 20 }
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+// Maps a goal state (goal.ts) onto the task states the sidebar shows (model.js TASK_STATES).
+export function taskState(goalState) {
+  if (goalState === 'running' || goalState === 'verifying') return 'running'
+  if (goalState === 'done') return 'done'
+  if (typeof goalState === 'string' && goalState.startsWith('stopped')) return 'stopped'
+  return 'idle'
+}
+
+// Task summary from GET /api/tasks is { id, mode, goal, messages }. Returns the sidebar input shape.
+export function toTask(summary) {
+  const goal = summary?.goal ?? null
+  return {
+    id: String(summary?.id ?? ''),
+    title: goal?.text ?? '',
+    state: taskState(goal?.state),
+    goal,
+    updatedAt: 0,
+  }
+}
+
+// Approval rows from GET /api/approvals are { id, tool, expiresAt, status }. The server does not
+// return arguments, so args stay empty and the card shows the tool name only.
+export function toApproval(row) {
+  return {
+    id: String(row?.id ?? ''),
+    call: { name: String(row?.tool ?? 'unknown'), args: {} },
+    expiresAt: Number(row?.expiresAt) || 0,
+  }
+}
+
+// One round trip. Never throws on HTTP errors: the caller reads status and body.
+export async function call(fetchImpl, url, init = {}) {
+  const headers = { accept: 'application/json', ...(init.body ? { 'content-type': 'application/json' } : {}) }
+  const res = await fetchImpl(url, { ...init, headers: { ...headers, ...(init.headers ?? {}) } })
+  let body = null
+  try {
+    body = await res.json()
+  } catch {
+    body = null
+  }
+  return { ok: res.ok, status: res.status, body }
+}
+
+function must(result) {
+  if (!result.ok) throw new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status)
+  return result.body
+}
+
+export function listTasks(fetchImpl) {
+  return call(fetchImpl, '/api/tasks').then((r) => (must(r).tasks ?? []).map(toTask))
+}
+
+export function createTask(fetchImpl, { text, mode }) {
+  const body = { goal: { text, budget: GOAL_BUDGET }, mode }
+  return call(fetchImpl, '/api/tasks', { method: 'POST', body: JSON.stringify(body) }).then(must)
+}
+
+export function listMessages(fetchImpl, taskId) {
+  const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
+  return call(fetchImpl, url).then((r) => must(r).messages ?? [])
+}
+
+export function sendMessage(fetchImpl, taskId, content) {
+  const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
+  return call(fetchImpl, url, { method: 'POST', body: JSON.stringify({ content }) }).then(must)
+}
+
+// Lists pending approvals for a task. Decisions are made on the approval origin, never here.
+export function listApprovals(fetchImpl, taskId) {
+  const url = `/api/approvals?task=${encodeURIComponent(taskId)}`
+  return call(fetchImpl, url).then((r) =>
+    (must(r).approvals ?? []).filter((a) => a.status === undefined || a.status === 'pending').map(toApproval),
+  )
+}
+
+// Change summary for a task (ChangeSummary from undo.ts).
+export function getChanges(fetchImpl, taskId) {
+  const url = `/api/undo?task=${encodeURIComponent(taskId)}`
+  return call(fetchImpl, url).then(must)
+}
+
+// Undo returns an UndoResult. A refusal comes back as HTTP 409 with a body, so both are returned.
+export async function undoTask(fetchImpl, taskId) {
+  const r = await call(fetchImpl, '/api/undo', { method: 'POST', body: JSON.stringify({ task: taskId }) })
+  if (r.body && typeof r.body === 'object' && 'status' in r.body) return r.body
+  throw new ApiError(r.body?.error ?? `HTTP ${r.status}`, r.status)
+}
