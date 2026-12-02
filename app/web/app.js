@@ -1,7 +1,8 @@
 // Static UI wiring for the agent shell: state, refresh cycle and event handlers.
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
 import { createTask, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
-import { $, describeError, setStatus } from './dom.js'
+import { $, describeError, el, icon, setStatus } from './dom.js'
+import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_GIT, DEMO_MESSAGES, demoTasks } from './demo.js'
 import { isEffort } from './effort.js'
 import { createKeyScreen } from './key-screen.js'
 import { bindModeControl } from './mode-control.js'
@@ -10,6 +11,7 @@ import { mountGitPanel } from './git-panel-mount.js'
 import {
   renderApprovals,
   renderChanges,
+  renderGit,
   renderGoal,
   renderTasks,
   renderTranscript,
@@ -17,9 +19,11 @@ import {
 } from './panels.js'
 
 const REFRESH_MS = 3000
+// ?demo=1 renders the fixtures in demo.js through the same render functions and makes no network call.
+const DEMO = new URLSearchParams(location.search ?? '').get('demo') === '1'
 // Exchange the one-time launch token (URL fragment) for the HttpOnly session cookie, then drop it from the URL.
 const launchToken = location.hash.slice(1)
-if (launchToken !== '') {
+if (!DEMO && launchToken !== '') {
   history.replaceState(null, '', location.pathname)
   await fetch('/session', {
     method: 'POST',
@@ -31,7 +35,7 @@ if (launchToken !== '') {
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
 const state = { tasks: [], activeId: null, busy: false, rerunRequested: false }
-const refreshGit = mountGitPanel(fetchImpl)
+const refreshGit = DEMO ? null : mountGitPanel(fetchImpl)
 
 async function refreshTasks() {
   state.tasks = await listTasks(fetchImpl)
@@ -65,7 +69,58 @@ async function refreshActive() {
 
 // A refresh that is requested while another one is in flight is queued and runs once the first finishes,
 // so a task selected mid-refresh is rendered right away instead of on the next tick.
+// Demo render: same render functions as refreshAll, fed from demo.js. Only the active task has a transcript.
+function renderDemo() {
+  state.tasks = demoTasks()
+  if (!state.activeId) state.activeId = DEMO_ACTIVE_ID
+  renderTasks(state.tasks, state.activeId)
+  const task = state.tasks.find((t) => t.id === state.activeId)
+  const active = Boolean(task) && task.id === DEMO_ACTIVE_ID
+  $('active-title').textContent = task ? task.title : 'No task selected'
+  renderGoal(task?.goal)
+  renderTranscript(active ? DEMO_MESSAGES[DEMO_ACTIVE_ID] : [], Boolean(task))
+  renderGit(DEMO_GIT)
+  renderApprovals([])
+  renderChanges(active ? DEMO_CHANGES : null)
+  decorateDemo()
+  // Reference: the transcript is shown scrolled to its last rows, with the files-changed card under them.
+  const panel = document.querySelector('.transcript-panel')
+  if (panel) panel.scrollTop = panel.scrollHeight
+}
+
+// Demo-only labels the shared render code does not carry: the top-bar branch chip, the composer model and
+// effort names, a hidden backend badge, and the zcode-desktop project group, which has no tasks to render.
+function decorateDemo() {
+  document.body.classList.add('demo')
+  const chip = document.querySelector('.branch-chip')
+  const label = chip ? [...chip.childNodes].find((n) => n.nodeType === Node.TEXT_NODE) : null
+  if (label) label.nodeValue = DEMO_BRANCH_CHIP
+  const model = $('model')
+  if (model?.options[0]) model.options[0].textContent = DEMO_COMPOSER.modelLabel
+  const effort = $('effort')
+  const max = effort ? [...effort.options].find((o) => o.value === DEMO_COMPOSER.effortValue) : null
+  if (max) max.textContent = DEMO_COMPOSER.effortLabel
+  if (effort) effort.value = DEMO_COMPOSER.effortValue
+  const badge = $('backend-badge')
+  if (badge) badge.hidden = true
+  const list = $('task-list')
+  const names = [...list.querySelectorAll('.project-name')].map((n) => n.textContent)
+  if (!names.includes('zcode-desktop')) {
+    list.append(
+      el(
+        'li',
+        { class: 'project-group' },
+        el('div', { class: 'project-row' }, icon('folder', 'icon project-icon'), el('span', { class: 'project-name' }, 'zcode-desktop')),
+      ),
+    )
+  }
+}
+
 async function refreshAll() {
+  if (DEMO) {
+    renderDemo()
+    return
+  }
   if (state.busy) {
     state.rerunRequested = true
     return
@@ -115,6 +170,12 @@ function wire() {
     selectTask(button.getAttribute('data-id'))
     await refreshAll()
   })
+
+  // Demo: the forms and undo are visible but do nothing, and a submit never reloads the page.
+  if (DEMO) {
+    for (const id of ['new-task-form', 'composer']) $(id).addEventListener('submit', (event) => event.preventDefault())
+    return
+  }
 
   $('new-task-form').addEventListener('submit', singleFlight(async () => {
     const input = $('new-task-text')
@@ -167,6 +228,12 @@ function wire() {
 wire()
 bindModeControl($('mode'))
 wireKeyboard(document)
-createKeyScreen(fetchImpl).refresh()
-refreshAll()
-setInterval(refreshAll, REFRESH_MS)
+if (DEMO) {
+  $('mode').value = DEMO_COMPOSER.mode
+  state.activeId = DEMO_ACTIVE_ID
+  refreshAll()
+} else {
+  createKeyScreen(fetchImpl).refresh()
+  refreshAll()
+  setInterval(refreshAll, REFRESH_MS)
+}

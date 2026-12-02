@@ -23,6 +23,7 @@ export const FILES: ReadonlyMap<string, string> = new Map([
   ['/approval-card-view.js', 'approval-card-view.js'],
   ['/backend-badge-mount.js', 'backend-badge-mount.js'],
   ['/backend-badge.js', 'backend-badge.js'],
+  ['/demo.js', 'demo.js'],
   ['/effort.js', 'effort.js'],
   ['/git-panel-mount.js', 'git-panel-mount.js'],
   ['/git-panel-view.js', 'git-panel-view.js'],
