@@ -1321,3 +1321,55 @@ progress {
   width: 9px;
   height: 9px;
 }
+
+/* Composer pixel pass (ref 7-11.png): 12px box with 1px blue focus ring, 13px spinner ring that spins while a turn runs,
+   effort pill with raised bg, muted rounded-square blue send button. */
+.composer {
+  border-radius: 12px;
+}
+
+.composer:focus-within {
+  border-color: #2f9bef;
+}
+
+.composer-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid #2c2c2c;
+  border-top-color: #6a6a6a;
+  box-sizing: border-box;
+}
+
+.composer.running .composer-spinner,
+.composer[aria-busy="true"] .composer-spinner {
+  animation: composer-spin 0.8s linear infinite;
+}
+
+@keyframes composer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.composer-row .select-pill:has(#effort) {
+  background: #222222;
+}
+
+.composer-row .select-pill:has(#effort):hover {
+  background: #2c2c2c;
+}
+
+.composer-row .select-pill:hover {
+  background: #262626;
+}
+
+.composer-row .send-btn {
+  border-radius: 8px;
+  background: #215a85;
+  color: #7f9db5;
+}
+
+.composer-row .send-btn:hover:not(:disabled) {
+  background: #2a6ea3;
+  color: #ffffff;
+}
