@@ -2,37 +2,60 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { listModels, loadSettings, saveSettings, validateSettings } from './provider-settings'
+import { defaultSettings, listModels, loadSettings, saveSettings, validateProvider, validateSettings } from './provider-settings'
 
-const current = { baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat' }
+const base = defaultSettings()
 
-describe('validateSettings', () => {
+describe('validateProvider', () => {
   test('keeps the current value for a missing field', () => {
-    expect(validateSettings({ model: 'm2' }, current)).toEqual({ ok: true, value: { baseUrl: current.baseUrl, model: 'm2' } })
+    expect(validateProvider({ model: 'm2' }, base.providers.flisk)).toEqual({ ok: true, value: { baseUrl: 'https://inference.flisk.si', model: 'm2' } })
   })
   test('refuses plain http to a remote host and credentials in the URL', () => {
-    expect(validateSettings({ baseUrl: 'http://example.com' }, current).ok).toBe(false)
-    expect(validateSettings({ baseUrl: 'https://user:pw@example.com' }, current).ok).toBe(false)
+    expect(validateProvider({ baseUrl: 'http://example.com' }, base.providers.flisk).ok).toBe(false)
+    expect(validateProvider({ baseUrl: 'https://user:pw@example.com' }, base.providers.flisk).ok).toBe(false)
   })
-  test('accepts https and loopback http', () => {
-    expect(validateSettings({ baseUrl: 'https://opencode.ai/zen/go/' }, current)).toEqual({ ok: true, value: { baseUrl: 'https://opencode.ai/zen/go', model: current.model } })
-    expect(validateSettings({ baseUrl: 'http://127.0.0.1:8080' }, current).ok).toBe(true)
+  test('accepts https and loopback http, strips the trailing slash', () => {
+    expect(validateProvider({ baseUrl: 'https://opencode.ai/zen/go/' }, base.providers.flisk)).toEqual({ ok: true, value: { baseUrl: 'https://opencode.ai/zen/go', model: 'flisk-wolf-chat' } })
+    expect(validateProvider({ baseUrl: 'http://127.0.0.1:8080' }, base.providers.flisk).ok).toBe(true)
   })
   test('refuses a model id with spaces or quotes', () => {
-    expect(validateSettings({ model: 'a b' }, current).ok).toBe(false)
-    expect(validateSettings({ model: '"x"' }, current).ok).toBe(false)
+    expect(validateProvider({ model: 'a b' }, base.providers.flisk).ok).toBe(false)
+    expect(validateProvider({ model: '"x"' }, base.providers.flisk).ok).toBe(false)
+  })
+})
+
+describe('validateSettings', () => {
+  test('switches the active provider and rejects unknown ids', () => {
+    const r = validateSettings({ active: 'opencode-go' }, base)
+    expect(r.ok && r.value.active).toBe('opencode-go')
+    expect(validateSettings({ active: 'nope' }, base).ok).toBe(false)
+    expect(validateSettings({ providers: { nope: { model: 'x' } } }, base).ok).toBe(false)
+  })
+  test('updates one provider and leaves the other alone', () => {
+    const r = validateSettings({ providers: { 'opencode-go': { model: 'big-model' } } }, base)
+    expect(r.ok && r.value.providers['opencode-go'].model).toBe('big-model')
+    expect(r.ok && r.value.providers.flisk).toEqual(base.providers.flisk)
+  })
+})
+
+describe('defaultSettings', () => {
+  test('launcher flags set the flisk provider only', () => {
+    const s = defaultSettings({ baseUrl: 'http://127.0.0.1:9000', model: 'x-model' })
+    expect(s.providers.flisk).toEqual({ baseUrl: 'http://127.0.0.1:9000', model: 'x-model' })
+    expect(s.providers['opencode-go'].baseUrl).toBe('https://opencode.ai/zen/go')
   })
 })
 
 describe('settings file', () => {
-  test('round-trips and falls back when the file is missing or bad', () => {
+  test('round-trips, falls back when missing, and stays free of keys', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-'))
     const path = join(dir, 'provider.json')
-    expect(loadSettings(path, current)).toEqual(current)
-    saveSettings(path, { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' })
-    expect(loadSettings(path, current)).toEqual({ baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' })
+    expect(loadSettings(path, base)).toEqual(base)
+    const next = { active: 'opencode-go', providers: { ...base.providers, 'opencode-go': { baseUrl: 'https://opencode.ai/zen/go', model: 'big-model' } } }
+    saveSettings(path, next)
+    expect(loadSettings(path, base)).toEqual(next)
     expect(statSync(path).mode & 0o077).toBe(0)
-    expect(readFileSync(path, 'utf8')).not.toContain('key')
+    expect(readFileSync(path, 'utf8')).not.toMatch(/key|token|secret/i)
   })
 })
 

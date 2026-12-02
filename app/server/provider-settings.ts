@@ -1,17 +1,50 @@
-// Provider settings (base URL and model) saved next to the key. Not secret, so no 0600 requirement, but written atomically.
-// The key never goes in this file: it stays in the 0600 key file (ADR-106).
+// Provider settings: which provider is active, and each provider's base URL and model. This file holds no secrets.
+// Each provider keeps its key in its own 0600 key file (ADR-106), named by `keyFile` below.
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { checkBaseUrl } from '../../bin/args'
 
-export interface ProviderSettings {
+export interface ProviderPreset {
+  id: string
+  label: string
+  baseUrl: string
+  model: string
+  /** Key file name, next to the flisk inference key file. */
+  keyFile: string
+}
+
+export const PRESETS: readonly ProviderPreset[] = [
+  { id: 'flisk', label: 'Flisk inference', baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat', keyFile: 'key' },
+  { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/zen/go', model: '', keyFile: 'opencode-key' },
+]
+
+export interface ProviderState {
   baseUrl: string
   model: string
 }
 
-const MODEL_PATTERN = /^[\w./:-]{1,120}$/
+export interface Settings {
+  active: string
+  providers: Record<string, ProviderState>
+}
 
-export function validateSettings(input: { baseUrl?: unknown; model?: unknown }, current: ProviderSettings): { ok: true; value: ProviderSettings } | { ok: false; error: string } {
+const MODEL_PATTERN = /^[\w./:-]{0,120}$/
+
+export function presetOf(id: unknown): ProviderPreset | null {
+  return PRESETS.find((p) => p.id === id) ?? null
+}
+
+export function defaultSettings(launch: { baseUrl?: string; model?: string } = {}): Settings {
+  const providers: Record<string, ProviderState> = {}
+  for (const p of PRESETS) providers[p.id] = { baseUrl: p.baseUrl, model: p.model }
+  // The launcher's flags set the first provider only (the flisk inference default), as before.
+  if (launch.baseUrl) providers.flisk = { ...providers.flisk, baseUrl: launch.baseUrl }
+  if (launch.model) providers.flisk = { ...providers.flisk, model: launch.model }
+  return { active: PRESETS[0].id, providers }
+}
+
+/** Checks one provider's fields. Missing fields keep the current value. */
+export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, current: ProviderState): { ok: true; value: ProviderState } | { ok: false; error: string } {
   const baseUrl = input.baseUrl === undefined ? current.baseUrl : String(input.baseUrl).trim()
   const model = input.model === undefined ? current.model : String(input.model).trim()
   const url = checkBaseUrl(baseUrl)
@@ -20,10 +53,24 @@ export function validateSettings(input: { baseUrl?: unknown; model?: unknown }, 
   return { ok: true, value: { baseUrl: url.value, model } }
 }
 
-export function loadSettings(path: string, fallback: ProviderSettings): ProviderSettings {
+/** Checks a whole update: the active provider and any provider fields. */
+export function validateSettings(input: { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+  const active = input.active === undefined ? current.active : String(input.active)
+  if (!presetOf(active)) return { ok: false, error: 'unknown provider' }
+  const providers = { ...current.providers }
+  for (const [id, fields] of Object.entries(input.providers ?? {})) {
+    if (!presetOf(id)) return { ok: false, error: 'unknown provider' }
+    const checked = validateProvider(fields ?? {}, providers[id])
+    if (!checked.ok) return checked
+    providers[id] = checked.value
+  }
+  return { ok: true, value: { active, providers } }
+}
+
+export function loadSettings(path: string, fallback: Settings): Settings {
   if (!existsSync(path)) return fallback
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as Partial<ProviderSettings>
+    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
     const checked = validateSettings(v, fallback)
     return checked.ok ? checked.value : fallback
   } catch {
@@ -31,7 +78,7 @@ export function loadSettings(path: string, fallback: ProviderSettings): Provider
   }
 }
 
-export function saveSettings(path: string, value: ProviderSettings): void {
+export function saveSettings(path: string, value: Settings): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const tmp = `${path}.tmp`
   writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600 })
@@ -39,7 +86,7 @@ export function saveSettings(path: string, value: ProviderSettings): void {
   renameSync(tmp, path)
 }
 
-// The provider's model ids. The key is sent only to the provider, and the reply carries ids only.
+// The provider's model ids. The key goes only as a bearer header; redirects are refused; the reply carries ids only.
 export async function listModels(baseUrl: string, key: string, f: typeof fetch = fetch): Promise<string[]> {
   const res = await f(`${baseUrl}/v1/models`, {
     headers: { authorization: `Bearer ${key}` },
@@ -48,5 +95,5 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
   })
   if (!res.ok) throw new Error(`provider answered ${res.status}`)
   const body = (await res.json()) as { data?: Array<{ id?: unknown }> }
-  return (body.data ?? []).map((m) => String(m.id ?? '')).filter((id) => MODEL_PATTERN.test(id)).slice(0, 500)
+  return (body.data ?? []).map((m) => String(m.id ?? '')).filter((id) => /^[\w./:-]{1,120}$/.test(id)).slice(0, 500)
 }
