@@ -300,6 +300,7 @@ describe('goal checklist', () => {
 describe('git tools rows', () => {
   test('renders change, branch and commit rows, and the branch chip in the top bar', () => {
     renderTasks([{ id: 't', title: 'Work', project: 'flisk' }], 't')
+    renderChanges({ task: 't', files: [], added: 12, removed: 3 })
     renderGit({
       branch: 'feature/x',
       changes: [
@@ -312,7 +313,8 @@ describe('git tools rows', () => {
     const rows = qa(box, 'div.git-row')
     expect(rows).toHaveLength(3)
     expect(q(rows[0], '.git-label').textContent).toBe('Changes')
-    expect(q(rows[0], '.git-trail').textContent).toBe('2 files')
+    expect(q(rows[0], '.stat-add').textContent).toBe('+12')
+    expect(q(rows[0], '.stat-del').textContent).toBe('-3')
     expect(q(rows[1], '.git-label').textContent).toBe('feature/x')
     expect(q(rows[2], '.git-trail').textContent).toBe('feat: add panel')
 
@@ -322,14 +324,16 @@ describe('git tools rows', () => {
     expect(panel('topbar-chips').textContent).toContain('feature/x')
   })
 
-  test('shows Clean and a placeholder when git data is missing', () => {
+  test('shows zero stats when no change summary is known, and a hint when git data is missing', () => {
+    renderChanges(null)
     renderGit({ branch: 'main', changes: [], commits: [] })
     const rows = qa(panel('git-panel'), 'div.git-row')
-    expect(q(rows[0], '.git-trail').textContent).toBe('Clean')
+    expect(q(rows[0], '.stat-add').textContent).toBe('+0')
+    expect(q(rows[0], '.stat-del').textContent).toBe('-0')
     expect(q(rows[2], '.git-trail').textContent).toBe('...')
 
     renderGit(null)
-    expect(panel('git-panel').textContent).toBe('Git status is not available yet.')
+    expect(panel('git-panel').textContent).toBe('No git data for this task.')
   })
 })
 

@@ -305,13 +305,19 @@ export function renderGoal(goal) {
   }
 }
 
+// Last git data passed to renderGit, and the added/removed totals from the changes summary. renderChanges
+// stores the totals and repaints the git card, so the Changes row always matches the files-changed card.
+let lastGit = null
+let changeTotals = { added: 0, removed: 0 }
+
 // Git data has no endpoint yet, so callers pass null and the panel shows a placeholder.
 export function renderGit(git) {
   const box = $('git-panel')
+  lastGit = git ?? null
   topbar.branch = git ? gitPanel(git).branch : null
   paintTopbar()
   if (!git) {
-    box.replaceChildren(el('p', { class: 'muted small' }, 'Git status is not available yet.'))
+    box.replaceChildren(el('p', { class: 'muted small' }, 'No git data for this task.'))
     return
   }
   const p = gitPanel(git)
@@ -322,7 +328,12 @@ export function renderGit(git) {
       { class: 'git-row' },
       icon('pencil', 'icon git-icon'),
       el('span', { class: 'git-label' }, 'Changes'),
-      el('span', { class: 'git-trail muted' }, p.clean ? 'Clean' : `${p.changes.length} ${p.changes.length === 1 ? 'file' : 'files'}`),
+      el(
+        'span',
+        { class: 'git-trail' },
+        el('span', { class: 'stat-add' }, `+${changeTotals.added}`),
+        el('span', { class: 'stat-del' }, `-${changeTotals.removed}`),
+      ),
     ),
     el(
       'div',
@@ -382,6 +393,8 @@ export function renderApprovals(pending) {
 // into the card rather than replaced; it is always re-attached so the id keeps resolving.
 export function renderChanges(summary) {
   const card = changeSummaryCard(summary)
+  changeTotals = { added: count(card?.added), removed: count(card?.removed) }
+  if (lastGit) renderGit(lastGit)
   const undo = $('undo-button')
   undo.hidden = !card || card.empty
   if (!undo.querySelector('svg')) undo.prepend(icon('undo', 'icon undo-icon'))

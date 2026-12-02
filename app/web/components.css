@@ -488,13 +488,16 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-height: 2.25rem;
-  font-size: 1rem;
+  min-height: 44px;
+  font-size: 15px;
   color: var(--text);
 }
 
 .git-icon,
 .git-chevron {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
   color: var(--muted);
 }
 
@@ -529,6 +532,26 @@ button:disabled {
   gap: 0.5rem;
   padding: 0.375rem 0;
   min-width: 0;
+}
+
+/* Git tools card: rows sit on 44px, the group split is a #2a2a2a hairline, and the hint stays dim. */
+#git-panel .hairline {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid #2a2a2a;
+}
+
+.git-row .git-trail.muted {
+  flex: 0 1 auto;
+  font-size: 15px;
+}
+
+.git-hint {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .goal-head {
