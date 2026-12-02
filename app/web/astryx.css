@@ -4321,3 +4321,12 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 .astryx-side-nav-section > div:first-child [id$="-title"] { font-size: 11px; font-weight: 500; color: var(--color-text-secondary); }
 .fl-changes > :first-child, .fl-changes > :not(:first-child) span:not(.fl-pos):not(.fl-neg):not(.astryx-badge *) { font-weight: 600; }
 .fl-title { font-weight: 600; }
+
+/* App chrome is not selectable text (select-all painted everything blue); messages, inputs and code stay selectable */
+.fl-window { -webkit-user-select: none; user-select: none; }
+.fl-window [role="log"], .fl-window textarea, .fl-window input, .fl-window [contenteditable], .fl-window pre, .fl-window code { -webkit-user-select: text; user-select: text; }
+::selection { background: color-mix(in srgb, var(--color-accent) 35%, transparent); }
+
+/* In the Mac app the window already has native traffic lights and a frame */
+.native .fl-lights { visibility: hidden; }
+.native .fl-window { inset: 0; border: 0; border-radius: 0; }
