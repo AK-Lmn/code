@@ -43,7 +43,7 @@ export function start(port = 0, deps: Deps = {}) {
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
 
   // The approval origin is the only minter of approvals (ADR-105). Its secret leaves this process only in the
-  // approvals link (URL fragment): printed by the launcher and returned by /api/approvals/link after the cookie check.
+  // approvals link (URL fragment): printed by the launcher to the terminal only; no main-origin route serves it.
   const approvalSecret = randomBytes(24).toString('hex')
   const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret })
   const approvalsLink = `${approval.url}/#${approvalSecret}`
@@ -84,10 +84,6 @@ export function start(port = 0, deps: Deps = {}) {
       if (pathname === '/session' && req.method === 'POST') return cookies.exchange(req)
       const denied = guard(req, opts)
       if (denied) return denied
-      if (pathname === '/api/approvals/link' && req.method === 'GET') {
-        if (!cookies.verify(req)) return json({ error: 'session required' }, 403)
-        return json({ url: approvalsLink })
-      }
       const routed = await agent(req)
       if (routed) return routed
       try {

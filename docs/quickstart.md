@@ -94,7 +94,7 @@ In Ask mode, each write or shell call stops and shows a card. The card shows the
 
 - An approval is single-use and expires after 10 minutes.
 - Decisions are made on a second loopback origin with its own secret (ADR-105). The UI only lists pending cards.
-- The launcher does not print the approval origin URL yet, so the approval page is not reachable from the CLI output. See [known limits](known-limits.md#approval-page).
+- The launcher prints the approvals link (`approvals: <url>#<secret>`) to the terminal only, next to the launch link. The UI shows only "N actions waiting - open the approvals link printed in your terminal".
 
 ## 9. Undo
 

@@ -120,13 +120,11 @@ test('every module the page imports is in the static allowlist', async () => {
   expect(missing).toEqual([])
 })
 
-test('approvals link needs the session cookie, and no main-origin file carries the approval secret', async () => {
-  expect((await fetch(`${s.url}/api/approvals/link`)).status).toBe(403)
+test('no approvals link route, and no main-origin response or file carries the approval secret', async () => {
   const cookie = sessionCookie
-  const link = await (await fetch(`${s.url}/api/approvals/link`, { headers: { cookie } })).json() as { url: string }
-  expect(link.url).toBe(`${s.approval.url}/#${s.approval.secret}`)
+  for (const h of [{}, { cookie }]) expect([403, 404]).toContain((await fetch(`${s.url}/api/approvals/link`, { headers: h })).status)
   const { FILES } = await import('./static')
-  for (const p of [...FILES.keys(), '/api/tasks']) {
+  for (const p of [...FILES.keys(), '/api/tasks', '/api/approvals/link']) {
     const r = await fetch(`${s.url}${p}`, { headers: { cookie } })
     expect(await r.text()).not.toContain(s.approval.secret)
   }

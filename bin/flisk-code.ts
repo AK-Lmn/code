@@ -58,6 +58,7 @@ function launch(argv: string[]): void {
   console.log(`flisk-code listening on ${url}`)
   console.log(`project: ${projectRoot}`)
   console.log(`one-time launch link (works once; printed to this terminal only): ${link}`)
+  console.log(`approvals: ${s.approval.link}  (terminal only; open to approve or deny agent actions)`)
   if (opts.open) openBrowser(link)
   else console.log('open the launch link above in your browser to continue')
   const stop = () => {
