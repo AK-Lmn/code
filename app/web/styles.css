@@ -138,10 +138,17 @@ body.demo .sidebar::before {
   display: none;
 }
 
+/* Nav rows start at x 7 (reference), 7px left of the sidebar content edge; icon at 15, label at 34 */
 .side-nav {
   display: flex;
   flex-direction: column;
   gap: 0;
+  margin: 0 4px 0 -7px;
+}
+
+.side-nav .nav-row {
+  padding: 0 8.5px 0 8.3px;
+  font-size: 10.8px;
 }
 
 .nav-row {
@@ -240,8 +247,8 @@ body.demo .sidebar::before {
   align-items: center;
   justify-content: space-between;
   height: 18px;
-  margin: 15px 0 0;
-  padding: 0 3.5px 0 7px;
+  margin: 15px 0 0 -7px;
+  padding: 0 7.5px 0 7.2px;
 }
 
 .section-label {
@@ -266,6 +273,19 @@ body.demo .sidebar::before {
 
 .sidebar > #sidebar-status:empty {
   display: none;
+}
+
+/* Empty sidebar: "No tasks yet." sits 16px under the Tasks heading, 10px type, flush with the heading's edge */
+.sidebar > #sidebar-status:not(:empty) {
+  margin: 16px 0 0 -3px;
+  font-size: 10px;
+}
+
+/* No-task placeholders in the right and centre panels: "No goal / No checklist / No changes" are 10px, the transcript hint stays 12px */
+#goal-panel > .muted,
+#progress-panel > .muted,
+#change-summary > .muted {
+  font-size: 10px;
 }
 
 .task-list {
@@ -296,7 +316,7 @@ body.demo .sidebar::before {
   min-height: 27px;
   padding: 0 8px 0 7.75px;
   color: var(--text-soft);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -316,7 +336,7 @@ body.demo .sidebar::before {
 
 .project-tasks {
   list-style: none;
-  margin: 0;
+  margin: 3px 0 0;
   padding: 0;
 }
 
@@ -328,18 +348,18 @@ body.demo .sidebar::before {
 
 .task-item {
   width: 100%;
-  height: 26px;
-  min-height: 26px;
-  margin: 0 0 1.8px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0 0 2px;
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 3px;
-  padding: 0 5px 0 11px;
+  column-gap: 7px;
+  padding: 0 5px 0 14px;
   border-radius: 11px;
   background: transparent;
   color: #ececec;
-  font-size: 11px;
+  font-size: 12px;
   text-align: left;
 }
 
@@ -488,7 +508,7 @@ body.demo .sidebar::before {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px 0 13.5px;
+  padding: 0 10px 2px 13.5px;
   border-bottom: 1px solid #262626;
   min-width: 0;
   margin-right: -252px;
@@ -587,13 +607,19 @@ body:not(.demo) .sidebar {
   border-radius: 999px;
   line-height: 18px;
   height: 20px;
-  font-size: 10.5px;
+  font-size: 9.5px;
   padding: 0 4px 0 5px;
 }
 
+/* Branch chip: wider left inset, icon 10px, chevron set off by 5px (reference top bar) */
+.chip.branch-chip {
+  gap: 5px;
+  padding: 0 8px 0 10px;
+}
+
 .chip.branch-chip .icon {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
 }
 
 .chip.chip-round {
@@ -666,6 +692,13 @@ body:not(.demo) .sidebar {
 
 .topbar .task-heading {
   font-weight: 600;
+  font-size: 9.5px;
+}
+
+/* Reference top bar: the "..." overflow chip is a 20px round button, 6px from the branch chip */
+.topbar-chips .chip-round {
+  width: 20px;
+  margin-left: 3px;
 }
 
 .chip,
@@ -693,6 +726,10 @@ body:not(.demo) .sidebar {
 .message-label {
   font-size: 10px;
   line-height: 15px;
+}
+
+.message-text {
+  color: #eeeeee;
 }
 
 /* Composer: rounded box, 506px wide, flush against the right column */
@@ -817,6 +854,11 @@ body:not(.demo) .sidebar {
   height: 8px;
 }
 
+/* Reference row: the mode pill sits 3px further from the add button (ref x 43 vs 40 css px) */
+.composer-add + .select-pill {
+  margin-left: 3px;
+}
+
 /* Backend warning and composer status are not part of the reference row */
 #backend-badge,
 #composer-status {
@@ -866,6 +908,10 @@ body:not(.demo) .sidebar {
 
 .side-panels .git-card .card-title {
   font-size: 9.5px;
+  /* Pixel pass 10 (right panel header): reference "Git tools" title is regular weight, lifted 1px onto the card top */
+  font-weight: 400;
+  margin-top: -1px;
+  color: #9a9a9a;
 }
 
 .side-panels .git-row {
@@ -940,6 +986,7 @@ body:not(.demo) .sidebar {
 .transcript-panel {
   flex-direction: column;
   align-items: stretch;
+  background: #171717;
 }
 
 #change-summary {
@@ -950,7 +997,8 @@ body:not(.demo) .sidebar {
 
 #change-summary .changes-card {
   gap: 0;
-  padding: 12px 14px 4px;
+  padding: 0;
+  overflow: hidden;
   background: #1c1c1c;
   border: 1px solid #2e2e2e;
   border-radius: 12px;
@@ -958,13 +1006,23 @@ body:not(.demo) .sidebar {
 
 #change-summary .changes-head {
   gap: 0 8px;
-  padding-bottom: 10px;
-  font-size: 10px;
+  height: 40px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  align-items: center;
+  background: #272727;
+  font-size: 13px;
 }
 
 #change-summary .changes-title {
-  font-size: 10px;
-  color: #d6d6d6;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e6e6e6;
+}
+
+#change-summary .changes-head .stat-add,
+#change-summary .changes-head .stat-del {
+  font-size: 13px;
 }
 
 #change-summary .undo-btn {
@@ -972,16 +1030,21 @@ body:not(.demo) .sidebar {
   height: auto;
   margin: 0 0 0 auto;
   padding: 0;
-  gap: 4px;
+  gap: 6px;
   background: transparent;
   color: #9a9a9a;
-  font-size: 10px;
-  font-weight: 400;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+#change-summary .undo-btn .undo-icon {
+  width: 14px;
+  height: 14px;
 }
 
 #change-summary .undo-btn:hover:not(:disabled) {
   background: transparent;
-  color: #d6d6d6;
+  color: #e6e6e6;
 }
 
 #change-summary .changes-list {
@@ -989,8 +1052,11 @@ body:not(.demo) .sidebar {
 }
 
 #change-summary .change-row {
-  padding: 7px 0;
-  font-size: 10px;
+  height: 40px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  align-items: center;
+  font-size: 13px;
 }
 
 /* Reference 20: the Goal card title runs at card text size and wraps to the full goal (no ellipsis) */
@@ -1047,7 +1113,11 @@ body.demo progress {
 
 .steps {
   padding-bottom: 6px;
-  border-bottom-color: #262626;
+  border-bottom-color: #1f1f1f;
+}
+
+.steps-summary {
+  color: #979797;
 }
 
 /* Pixel pass 4 (right card): Goal block sits 2-3px higher, matching the reference hairline and title rows */

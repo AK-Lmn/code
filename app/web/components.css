@@ -76,6 +76,12 @@ button:disabled {
   outline-offset: 2px;
 }
 
+/* Thin dark scrollbars that match the ZCode reference. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3a transparent;
+}
+
 [hidden] {
   display: none !important;
 }
@@ -538,7 +544,7 @@ button:disabled {
 #git-panel .hairline {
   margin: 0;
   border: 0;
-  border-top: 1px solid #2a2a2a;
+  border-top: 1px solid transparent;
 }
 
 .git-row .git-trail.muted {
@@ -691,12 +697,18 @@ progress {
 
 .approval {
   display: grid;
-  gap: 0.25rem;
-  padding: 0.75rem 1rem;
+  gap: 0.3rem;
+  padding: 0.625rem 0.875rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 10px;
   background: #1a1a1a;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.approval strong {
+  font-weight: 500;
+  color: var(--text);
 }
 
 .approval.expired {
@@ -1071,6 +1083,28 @@ progress {
   width: 9px;
   height: 9px;
   flex: 0 0 9px;
+}
+
+/* Pixel pass 11 (Git tools card): row icons are 10px, the branch chevron and the Commit ellipsis sit 8px after
+   their label, and only the Changes stats stay pushed to the right edge. */
+#git-panel .git-icon {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+}
+
+#git-panel .git-row .git-label {
+  flex: 0 1 auto;
+}
+
+#git-panel .git-row .git-trail:not(.muted) {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 7px;
+}
+
+#git-panel .git-row .git-trail.muted {
+  margin-left: 0;
 }
 
 .checklist {
@@ -1462,19 +1496,19 @@ progress {
   color: #a8a8a8;
 }
 .activity-line .activity-verb {
-  color: #d2d2d2;
+  color: #979797;
   font-weight: 600;
 }
 .activity-line .activity-detail {
-  color: #6e6e6e;
+  color: #5b5b5b;
 }
 .activity-line .activity-detail .failed {
-  color: #6e6e6e;
+  color: #5b5b5b;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .activity-line .file-chip {
-  color: #d2d2d2;
+  color: #ececec;
   gap: 4px;
 }
 .activity-line .file-type {
