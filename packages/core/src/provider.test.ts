@@ -79,12 +79,12 @@ const sequence = (...replies: [number, unknown][]) => {
   const f = (async () => { const [s, j] = replies[Math.min(calls.n++, replies.length - 1)]; return new Response(JSON.stringify(j), { status: s }) }) as unknown as typeof fetch
   return { f, calls }
 }
-test('caps are 8192 and the default is 4096', async () => {
+test('caps are 8192 and the default is 1024', async () => {
   expect(MAX_TOKENS_CAP).toBe(8192)
-  expect(DEFAULT_MAX_TOKENS).toBe(4096)
+  expect(DEFAULT_MAX_TOKENS).toBe(1024)
   const seen: any = {}
   await chat({ ...base, fetch: fake(200, { choices: [{ message: {} }] }, seen) })
-  expect(seen.body.max_tokens).toBe(4096)
+  expect(seen.body.max_tokens).toBe(1024)
 })
 test('retries 429 and 5xx with jittered exponential backoff, then succeeds', async () => {
   const waits: number[] = []
