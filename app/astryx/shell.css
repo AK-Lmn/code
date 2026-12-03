@@ -190,3 +190,6 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-
 .fl-mic-wrap { display: inline-flex; }
 .fl-mic { width: 32px !important; height: 32px !important; min-width: 0 !important; padding: 0 !important; border-radius: 8px !important; background: var(--color-background-surface) !important; }
 .fl-mic svg { width: 16px; height: 16px; }
+.fl-models-group { padding: 10px 12px 4px; font-size: 12px; }
+.fl-models-paid { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fl-models-meta { color: var(--color-text-secondary); font-size: 12px; white-space: nowrap; }

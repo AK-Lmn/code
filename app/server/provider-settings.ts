@@ -97,3 +97,18 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
   const body = (await res.json()) as { data?: Array<{ id?: unknown }> }
   return (body.data ?? []).map((m) => String(m.id ?? '')).filter((id) => /^[\w./:-]{1,120}$/.test(id)).slice(0, 500)
 }
+
+export interface CatalogEntry { id: string; name: string; provider: string; providerName: string; description: string; price: string; free: boolean; model: string }
+
+// flisk-inference's public model catalog. No key is sent: paid entries run on the user's own provider key,
+// saved on inference.flisk.si, so Flisk Code only lists them. Text fields are capped; anything odd is dropped.
+export async function listCatalog(baseUrl: string, f: typeof fetch = fetch): Promise<CatalogEntry[]> {
+  const res = await f(`${baseUrl}/v1/catalog`, { redirect: 'error', signal: AbortSignal.timeout(15000) })
+  if (!res.ok) throw new Error(`catalog answered ${res.status}`)
+  const body = (await res.json()) as { data?: Array<Record<string, unknown>> }
+  const s = (v: unknown, n: number) => String(v ?? '').slice(0, n)
+  return (body.data ?? [])
+    .map((m) => ({ id: s(m.id, 120), name: s(m.name, 80), provider: s(m.provider, 40), providerName: s(m.providerName, 40), description: s(m.description, 240), price: s(m.price, 8), free: m.free === true, model: s(m.model, 120) }))
+    .filter((m) => /^[\w./:-]{1,120}$/.test(m.id) && m.name !== '')
+    .slice(0, 200)
+}
