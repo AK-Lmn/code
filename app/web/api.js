@@ -117,6 +117,7 @@ export function describeTurnError(err) {
   if (err?.name !== 'ApiError' || err.status !== 502) return err?.message ?? String(err)
   const s = err.detail?.status
   if (s === 402) return 'The model provider refused the request (402: out of credits). Check your key balance.'
+  if (s === 413) return 'The request was too large for the model (413). Try a smaller question or start a new task.'
   if (s === 429) return '429: rate limit or daily quota used up, try again later.'
   return 'The model request failed, try again.'
 }
