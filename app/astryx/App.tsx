@@ -326,7 +326,15 @@ function ModelPicker({ label, onOpenSettings }) {
       .then((r) => setModels((m) => ({ ...m, [tab]: r?.ok && Array.isArray(r.body?.models) ? r.body.models : [] })))
       .catch(() => setModels((m) => ({ ...m, [tab]: [] })))
   }, [open, tab, current?.hasKey])
-  const list = (models[tab] ?? []).filter((m) => m.toLowerCase().includes(query.trim().toLowerCase()))
+  const [catalog, setCatalog] = useState(null)
+  useEffect(() => {
+    if (!open || tab !== 'flisk' || catalog) return
+    call(keyFetch, '/api/catalog').then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setCatalog([]))
+  }, [open, tab])
+  const q = query.trim().toLowerCase()
+  const list = (models[tab] ?? []).filter((m) => m.toLowerCase().includes(q))
+  // Paid catalog entries run on the user's own provider key, saved on inference.flisk.si; set them up there.
+  const paid = tab === 'flisk' ? (catalog ?? []).filter((m) => !m.free && `${m.name} ${m.providerName}`.toLowerCase().includes(q)) : []
   const shown = picked || label || 'Model'
   const choose = async (model) => {
     setError('')
@@ -351,6 +359,12 @@ function ModelPicker({ label, onOpenSettings }) {
           {current?.hasKey && models[tab] && list.length === 0 && <Text color="secondary" className="fl-models-empty">No models match.</Text>}
           {list.map((m) => (
             <button key={m} type="button" role="option" aria-selected={m === (picked || current?.model)} className="fl-models-row" onClick={() => choose(m)}>{m}</button>
+          ))}
+          {paid.length > 0 && <Text color="secondary" className="fl-models-group">Your own key, set up on inference.flisk.si</Text>}
+          {paid.map((m) => (
+            <button key={m.id} type="button" className="fl-models-row fl-models-paid" onClick={() => { setOpen(false); window.open('https://inference.flisk.si/?section=model', '_blank', 'noopener') }} title={m.description}>
+              <span>{m.name}</span><span className="fl-models-meta">{m.providerName} {m.price}</span>
+            </button>
           ))}
         </div>
         {error && <Text color="secondary" className="fl-models-empty">{error}</Text>}

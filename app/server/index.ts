@@ -12,7 +12,7 @@ import { createAgentRuntime } from './agent-runtime'
 import { createAgentRoutes } from './routes-agent'
 import { serveFile, staticFor } from './static'
 import { handleGit } from './routes-git'
-import { defaultSettings, listModels, loadSettings, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
+import { defaultSettings, listCatalog, listModels, loadSettings, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
 
 export interface Deps {
   keyPath?: string
@@ -128,6 +128,13 @@ export function start(port = 0, deps: Deps = {}) {
           saveSettings(settingsPath, checked.value)
           settings = checked.value
           return json({ ok: true })
+        }
+        if (pathname === '/api/catalog' && req.method === 'GET') {
+          try {
+            return json({ models: await listCatalog(settings.providers.flisk.baseUrl, deps.fetch) })
+          } catch (e) {
+            return json({ error: (e as Error).message }, 502)
+          }
         }
         if (pathname === '/api/models' && req.method === 'GET') {
           const preset = presetOf(new URL(req.url).searchParams.get('provider') ?? settings.active)
