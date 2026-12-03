@@ -170,16 +170,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     placeTrafficLights()
   }
 
-  // Put the traffic lights where the web UI's top row expects them (dot centres x 35, 54, 73; y 30.5).
+  // Put the traffic lights inside the web header's pill (left 8, top 8, height 44; dots 14pt, 20pt apart from x 22).
   func placeTrafficLights() {
     let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
     guard let first = window.standardWindowButton(.closeButton), let bar = first.superview?.superview else { return }
-    let k: CGFloat = 4.0 / 3.0  // the web UI is drawn at 1000x615 and zoomed by this factor
-    let h: CGFloat = 61 * k
+    let h: CGFloat = 60  // pill centre sits 30pt below the top
     bar.frame = NSRect(x: 0, y: window.frame.height - h, width: bar.superview?.frame.width ?? window.frame.width, height: h)
     for (i, kind) in kinds.enumerated() {
       guard let b = window.standardWindowButton(kind) else { continue }
-      let x: CGFloat = (20.5 + CGFloat(i) * 19.0) * k
+      let x: CGFloat = 22 + CGFloat(i) * 20
       let y: CGFloat = h / 2 - b.frame.height / 2
       b.setFrameOrigin(NSPoint(x: x, y: y))
     }

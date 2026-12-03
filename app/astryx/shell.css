@@ -52,8 +52,8 @@ body { background: var(--color-background-body); }
 .fl-main [role="separator"]:hover, .fl-main [role="separator"]:active { background: var(--color-accent); }
 
 /* Sidebar */
-.fl-sidehead { height: 30px; margin-top: 2px; padding: 0 6px; }
-.fl-lights { margin: 0 10px 0 8px; }
+.fl-sidehead { position: fixed; top: 8px; left: 8px; z-index: 5; height: 44px; margin: 0; padding: 0 6px 0 14px; gap: 2px; border: 1px solid var(--color-border); border-radius: 22px; background: color-mix(in srgb, var(--color-background-surface) 60%, transparent); width: max-content !important; }
+.fl-lights { margin: 0 8px 0 0; padding-right: 8px; gap: 6px !important; border-right: 1px solid var(--color-border); height: 20px; align-items: center; }
 button[aria-label="Collapse sidebar"], button[aria-label*="bottom" i] { display: none; }
 nav[aria-label="Side navigation"] * { min-width: 0; }
 nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 11px; font-weight: 500; }
@@ -87,7 +87,7 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-check.done svg { color: var(--color-success); }
 
 /* Pixel pass on the native components */
-.fl-lights .astryx-status-dot { width: 10px; height: 10px; }
+.fl-lights .astryx-status-dot { width: 14px; height: 14px; }
 .fl-lights [aria-label="Close"] { background: #ff5f57; }
 .fl-lights [aria-label="Minimize"] { background: #febc2e; }
 .fl-lights [aria-label="Zoom"] { background: #28c840; }
@@ -122,7 +122,7 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 ::selection { background: color-mix(in srgb, var(--color-accent) 35%, transparent); }
 
 /* In the Mac app the window already has native traffic lights and a frame */
-.native .fl-lights { visibility: hidden; }
+.native .fl-lights > * { visibility: hidden; }
 .native .fl-window { inset: 0; border: 0; border-radius: 0; }
 
 /* Thread: ZCode look on Astryx ChatMessageBubble */
@@ -154,3 +154,8 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 /* Spec item 3: Report a bug / Share text buttons */
 .fl-textbtn { height: 28px !important; padding: 0 10px !important; gap: 6px; border-radius: 8px !important; font-size: 13px !important; color: var(--color-text-secondary) !important; }
 .fl-textbtn:hover, .fl-textbtn:active { background: var(--color-background-surface) !important; }
+
+/* Spec item 2: the pill floats over the sidebar top; keep room under it */
+nav[aria-label="Side navigation"] { padding-top: 52px; }
+/* Collapsed sidebar: the pill stays put, so push the main header clear of it */
+body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-left: 170px; }
