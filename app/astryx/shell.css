@@ -210,3 +210,17 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-
 .fl-mp-row:hover, .fl-mp-row[aria-selected="true"] { background: var(--color-background-surface); }
 .fl-mp-meta { color: var(--color-text-secondary); font-size: 13px; }
 .fl-mp-empty { padding: 10px; color: var(--color-text-secondary); font-size: 13px; }
+
+/* One scale for every menu and popover: 13px text, 12px secondary, 16px icons, 32px rows. */
+:root { --fl-menu-text: 13px; --fl-menu-meta: 12px; --fl-menu-icon: 16px; --fl-menu-row: 32px; }
+.fl-mp-tab, .fl-mp-search input, .fl-mp-row, .fl-plus-row, .fl-effort-row, .fl-models-tab, .fl-models-row { font-size: var(--fl-menu-text) !important; font-weight: 400; }
+.fl-mp-meta, .fl-effort-title, .fl-kbd, .fl-mp-empty { font-size: var(--fl-menu-meta) !important; }
+.fl-mp-row, .fl-plus-row, .fl-effort-row { height: var(--fl-menu-row) !important; border-radius: 8px; }
+.fl-mp-tab { height: var(--fl-menu-row); min-width: var(--fl-menu-row); border-radius: 8px; }
+.fl-mp-search { height: 36px; }
+.fl-mk, .fl-mp svg, .fl-plus-row svg, .fl-effort-row svg, .fl-mp-add svg { width: var(--fl-menu-icon) !important; height: var(--fl-menu-icon) !important; flex: none; }
+.fl-mp-add { width: var(--fl-menu-row); height: var(--fl-menu-row); }
+/* + menu: the popover already draws the frame; no second border. Disabled rows stay readable. */
+.fl-plus-menu { border: 0 !important; padding: 4px !important; }
+.fl-plus-row:disabled { opacity: 1 !important; color: var(--color-text-secondary) !important; }
+.fl-plus-row:disabled svg { opacity: 0.7; }

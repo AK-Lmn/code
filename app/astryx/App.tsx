@@ -348,7 +348,7 @@ function ModelPicker({ label, onOpenSettings }) {
   const mark = (id) => id === 'flisk' ? <Icon icon={CpuChipIcon} size="sm" />
     : LOGOS[id]
     ? <svg viewBox={LOGOS[id].viewBox} className="fl-mk" aria-hidden="true" fill="currentColor">{LOGOS[id].d.map((d, i) => <path key={i} d={d} />)}</svg>
-    : <span className="fl-mk fl-mk-text">{id === 'opencode-go' ? 'OC' : id.slice(0, 2)}</span>
+    : <Icon icon={CommandLineIcon} size="sm" />
   let empty = ''
   if (catalog === null && active.id !== 'opencode-go') empty = 'Loading models…'
   else if (active.id === 'opencode-go' && !oc?.hasKey) empty = 'Add an OpenCode key in Settings.'
@@ -369,7 +369,7 @@ function ModelPicker({ label, onOpenSettings }) {
         <div className="fl-mp-list" role="listbox" aria-label="Models">
           {empty && <div className="fl-mp-empty">{empty}</div>}
           {shown.map((r) => (
-            <button key={r.id} type="button" role="option" aria-selected={r.model === current} className="fl-mp-row" title={r.description || undefined} onClick={() => choose(r)}>
+            <button key={r.id} type="button" role="option" aria-selected={r.model === current} className="fl-mp-row" onClick={() => choose(r)}>
               <span>{r.name}</span>{r.price && r.price !== 'free' && <span className="fl-mp-meta">{r.price}</span>}{!r.local && <span className="fl-mp-meta">your key</span>}
             </button>
           ))}
@@ -397,7 +397,7 @@ function PlusMenu({ onPlan }) {
           <VStack gap={0} key={gi}>
             {gi > 0 && <Divider />}
             {g.map((it) => (
-              <button key={it.label} type="button" className="fl-plus-row" disabled={!it.plan} title={it.plan ? undefined : 'Coming soon'} onClick={() => { if (it.plan) { onPlan(); setOpen(false) } }}>
+              <button key={it.label} type="button" className="fl-plus-row" disabled={!it.plan} onClick={() => { if (it.plan) { onPlan(); setOpen(false) } }}>
                 <Icon icon={it.icon} size="sm" /><span>{it.label}</span>
               </button>
             ))}
