@@ -20,6 +20,7 @@ import { NavIcon } from '@astryxdesign/core/NavIcon'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Popover } from '@astryxdesign/core/Popover'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
+import { LOGOS } from './logos'
 import { TreeList } from '@astryxdesign/core/TreeList'
 import { Item } from '@astryxdesign/core/Item'
 import { Kbd } from '@astryxdesign/core/Kbd'
@@ -303,74 +304,80 @@ function ToolLine({ verb, text, failed }) {
 // Spec item 6: model picker. Provider tabs from /api/status, a search field, the provider's model list.
 // Picking saves through PUT /api/settings, the same path the Settings dialog uses.
 function ModelPicker({ label, onOpenSettings }) {
+  // Tabs: one per catalog provider (Flisk, Anthropic, OpenAI, OpenRouter) plus OpenCode Go from Settings.
+  // Flisk models are picked here; the others run on your own key saved on inference.flisk.si, so they open that page.
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState(null)
-  const [tab, setTab] = useState('')
-  const [models, setModels] = useState({})
+  const [catalog, setCatalog] = useState(null)
+  const [ocModels, setOcModels] = useState(null)
+  const [tab, setTab] = useState('flisk')
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState('')
   const [error, setError] = useState('')
   useEffect(() => {
     if (!open || DEMO) return
-    call(keyFetch, '/api/status').then((r) => {
-      if (!r?.ok) return
-      setStatus(r.body)
-      setTab((t) => t || r.body?.active || r.body?.providers?.[0]?.id || '')
-    })
+    call(keyFetch, '/api/status').then((r) => { if (r?.ok) setStatus(r.body) })
+    if (!catalog) call(keyFetch, '/api/catalog').then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setCatalog([]))
   }, [open])
-  const providers = status?.providers ?? []
-  const current = providers.find((p) => p.id === tab)
+  const oc = status?.providers?.find((p) => p.id === 'opencode-go')
   useEffect(() => {
-    if (!open || !tab || models[tab] || !current?.hasKey) return
-    call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
-      .then((r) => setModels((m) => ({ ...m, [tab]: r?.ok && Array.isArray(r.body?.models) ? r.body.models : [] })))
-      .catch(() => setModels((m) => ({ ...m, [tab]: [] })))
-  }, [open, tab, current?.hasKey])
-  const [catalog, setCatalog] = useState(null)
-  useEffect(() => {
-    if (!open || tab !== 'flisk' || catalog) return
-    call(keyFetch, '/api/catalog').then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setCatalog([]))
-  }, [open, tab])
+    if (!open || tab !== 'opencode-go' || ocModels || !oc?.hasKey) return
+    call(keyFetch, '/api/models?provider=opencode-go').then((r) => setOcModels(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setOcModels([]))
+  }, [open, tab, oc?.hasKey])
+  const cat = catalog ?? []
+  const groups = []
+  for (const m of cat) if (!groups.find((g) => g.id === m.provider)) groups.push({ id: m.provider, name: m.providerName })
+  if (!groups.length) groups.push({ id: 'flisk', name: 'Flisk' })
+  groups.push({ id: 'opencode-go', name: 'OpenCode Go' })
+  const active = groups.find((g) => g.id === tab) ?? groups[0]
   const q = query.trim().toLowerCase()
-  const list = (models[tab] ?? []).filter((m) => m.toLowerCase().includes(q))
-  // Paid catalog entries run on the user's own provider key, saved on inference.flisk.si; set them up there.
-  const paid = tab === 'flisk' ? (catalog ?? []).filter((m) => !m.free && `${m.name} ${m.providerName}`.toLowerCase().includes(q)) : []
-  const shown = picked || label || 'Model'
-  const choose = async (model) => {
+  const rows = active.id === 'opencode-go'
+    ? (ocModels ?? []).map((id) => ({ id, name: id, model: id, free: true, price: '', local: 'opencode-go' }))
+    : cat.filter((m) => m.provider === active.id).map((m) => ({ ...m, local: m.free ? 'flisk' : '' }))
+  const shown = rows.filter((r) => r.name.toLowerCase().includes(q))
+  const current = picked || label || 'Model'
+  const choose = async (r) => {
+    if (!r.local) { setOpen(false); window.open('https://inference.flisk.si/?section=model', '_blank', 'noopener'); return }
     setError('')
-    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: tab, providers: { [tab]: { baseUrl: current?.baseUrl ?? '', model } } }) })
-    if (!r?.ok) { setError('Could not switch model. Try again.'); return }
-    setPicked(model)
+    const p = status?.providers?.find((x) => x.id === r.local)
+    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.local, providers: { [r.local]: { baseUrl: p?.baseUrl ?? '', model: r.model } } }) })
+    if (!res?.ok) { setError('Could not switch model. Try again.'); return }
+    setPicked(r.model)
     setOpen(false)
   }
+  const mark = (id) => id === 'flisk' ? <Icon icon={CpuChipIcon} size="sm" />
+    : LOGOS[id]
+    ? <svg viewBox={LOGOS[id].viewBox} className="fl-mk" aria-hidden="true" fill="currentColor">{LOGOS[id].d.map((d, i) => <path key={i} d={d} />)}</svg>
+    : <span className="fl-mk fl-mk-text">{id === 'opencode-go' ? 'OC' : id.slice(0, 2)}</span>
+  let empty = ''
+  if (catalog === null && active.id !== 'opencode-go') empty = 'Loading models…'
+  else if (active.id === 'opencode-go' && !oc?.hasKey) empty = 'Add an OpenCode key in Settings.'
+  else if (active.id === 'opencode-go' && ocModels === null) empty = 'Loading models…'
+  else if (!shown.length) empty = 'No models match.'
   return (
-    <Popover placement="top" alignment="end" width={360} label="Choose model" isOpen={open} onOpenChange={setOpen} content={
-      <VStack gap={0} className="fl-models">
-        <HStack gap={1} vAlign="center" className="fl-models-tabs">
-          {providers.map((p) => (
-            <button key={p.id} type="button" className="fl-models-tab" aria-pressed={p.id === tab} onClick={() => { setTab(p.id); setQuery('') }}>{p.label}</button>
+    <Popover placement="top" alignment="end" width={380} label="Choose model" isOpen={open} onOpenChange={setOpen} content={
+      <div className="fl-mp">
+        <div className="fl-mp-tabs" role="tablist">
+          {groups.map((g) => (
+            <button key={g.id} type="button" role="tab" aria-selected={g.id === active.id} aria-label={g.name} title={g.name} className={g.id === active.id ? 'fl-mp-tab is-on' : 'fl-mp-tab'} onClick={() => { setTab(g.id); setQuery('') }}>
+              {mark(g.id)}{g.id === active.id && <span>{g.name}</span>}
+            </button>
           ))}
-          <Button label="Add a provider" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PlusIcon} size="sm" />} onClick={() => { setOpen(false); onOpenSettings?.() }} />
-        </HStack>
-        <input className="fl-models-search" placeholder="Search models" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search models" />
-        <div className="fl-models-list" role="listbox" aria-label="Models">
-          {!current?.hasKey && <Text color="secondary" className="fl-models-empty">Add a key for this provider in Settings.</Text>}
-          {current?.hasKey && !models[tab] && <Text color="secondary" className="fl-models-empty">Loading models…</Text>}
-          {current?.hasKey && models[tab] && list.length === 0 && <Text color="secondary" className="fl-models-empty">No models match.</Text>}
-          {list.map((m) => (
-            <button key={m} type="button" role="option" aria-selected={m === (picked || current?.model)} className="fl-models-row" onClick={() => choose(m)}>{m}</button>
-          ))}
-          {paid.length > 0 && <Text color="secondary" className="fl-models-group">Your own key, set up on inference.flisk.si</Text>}
-          {paid.map((m) => (
-            <button key={m.id} type="button" className="fl-models-row fl-models-paid" onClick={() => { setOpen(false); window.open('https://inference.flisk.si/?section=model', '_blank', 'noopener') }} title={m.description}>
-              <span>{m.name}</span><span className="fl-models-meta">{m.providerName} {m.price}</span>
+          <button type="button" className="fl-mp-add" aria-label="Add a provider" title="Add a provider" onClick={() => { setOpen(false); onOpenSettings?.() }}><Icon icon={PlusIcon} size="sm" /></button>
+        </div>
+        <label className="fl-mp-search"><Icon icon={MagnifyingGlassIcon} size="sm" /><input placeholder="Search models" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search models" autoFocus /></label>
+        <div className="fl-mp-list" role="listbox" aria-label="Models">
+          {empty && <div className="fl-mp-empty">{empty}</div>}
+          {shown.map((r) => (
+            <button key={r.id} type="button" role="option" aria-selected={r.model === current} className="fl-mp-row" title={r.description || undefined} onClick={() => choose(r)}>
+              <span>{r.name}</span>{r.price && r.price !== 'free' && <span className="fl-mp-meta">{r.price}</span>}{!r.local && <span className="fl-mp-meta">your key</span>}
             </button>
           ))}
         </div>
-        {error && <Text color="secondary" className="fl-models-empty">{error}</Text>}
-      </VStack>
+        {error && <div className="fl-mp-empty">{error}</div>}
+      </div>
     }>
-      {(trigger) => <Button label={`Model: ${shown}`} variant="ghost" size="sm" {...trigger}>{shown}</Button>}
+      {(trigger) => <Button label={`Model: ${current}`} variant="ghost" size="sm" className="fl-mp-btn" {...trigger}>{current}</Button>}
     </Popover>
   )
 }
