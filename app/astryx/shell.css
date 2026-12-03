@@ -193,3 +193,20 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-
 .fl-models-group { padding: 10px 12px 4px; font-size: 12px; }
 .fl-models-paid { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fl-models-meta { color: var(--color-text-secondary); font-size: 12px; white-space: nowrap; }
+
+/* Model picker, matched to the reference: icon tabs, search with a glass, plain rows */
+.fl-mp { display: flex; flex-direction: column; padding: 8px; }
+.fl-mp-tabs { display: flex; align-items: center; gap: 4px; padding-bottom: 4px; overflow-x: auto; scrollbar-width: none; }
+.fl-mp-tab { display: inline-flex; align-items: center; gap: 8px; height: 36px; min-width: 36px; justify-content: center; padding: 0 10px; border: 0; border-radius: 12px; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 15px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.fl-mp-tab:hover { background: var(--color-background-surface); }
+.fl-mp-tab.is-on { background: var(--color-background-surface); padding: 0 14px 0 10px; }
+.fl-mk { width: 18px; height: 18px; flex: none; color: var(--color-text-primary); }
+.fl-mk-text { display: inline-grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--color-text-secondary); }
+.fl-mp-add { margin-left: auto; flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: var(--color-background-surface); color: var(--color-text-secondary); display: grid; place-items: center; cursor: pointer; }
+.fl-mp-search { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px; color: var(--color-text-secondary); }
+.fl-mp-search input { flex: 1; border: 0; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 15px; outline: none; }
+.fl-mp-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; }
+.fl-mp-row { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.fl-mp-row:hover, .fl-mp-row[aria-selected="true"] { background: var(--color-background-surface); }
+.fl-mp-meta { color: var(--color-text-secondary); font-size: 13px; }
+.fl-mp-empty { padding: 10px; color: var(--color-text-secondary); font-size: 13px; }
