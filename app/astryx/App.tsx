@@ -57,6 +57,13 @@ import {
   PencilIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  PaperClipIcon,
+  BoltIcon,
+  ArrowPathIcon,
+  PuzzlePieceIcon,
+  PencilIcon,
+  CalendarIcon,
+  ScissorsIcon,
   CheckIcon,
   ViewColumnsIcon as PanelIcon,
   Squares2X2Icon,
@@ -353,6 +360,34 @@ function ModelPicker({ label, onOpenSettings }) {
   )
 }
 
+// Spec item 5: the composer + menu. Only Plan has a backend today; the rest show as disabled, never dead clicks.
+const PLUS_GROUPS = [
+  [{ label: 'Attach files', icon: PaperClipIcon }],
+  [{ label: 'Skills', icon: BoltIcon }, { label: 'Plan', icon: ListBulletIcon, plan: true }, { label: 'Loop', icon: ArrowPathIcon }, { label: 'Plugin', icon: PuzzlePieceIcon }],
+  [{ label: 'Save draft…', icon: PencilIcon }, { label: 'Send later…', icon: CalendarIcon }, { label: 'Insert snippet', icon: ScissorsIcon }],
+]
+function PlusMenu({ onPlan }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover placement="top" alignment="start" width={240} label="Add" isOpen={open} onOpenChange={setOpen} content={
+      <VStack gap={0} className="fl-plus-menu">
+        {PLUS_GROUPS.map((g, gi) => (
+          <VStack gap={0} key={gi}>
+            {gi > 0 && <Divider />}
+            {g.map((it) => (
+              <button key={it.label} type="button" className="fl-plus-row" disabled={!it.plan} title={it.plan ? undefined : 'Coming soon'} onClick={() => { if (it.plan) { onPlan(); setOpen(false) } }}>
+                <Icon icon={it.icon} size="sm" /><span>{it.label}</span>
+              </button>
+            ))}
+          </VStack>
+        ))}
+      </VStack>
+    }>
+      {(trigger) => <Button label="Add" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={PlusIcon} size="sm" />} {...trigger} />}
+    </Popover>
+  )
+}
+
 // Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T raises, Option+Shift+T lowers.
 function EffortPicker({ value, onChange }) {
   const [open, setOpen] = useState(false)
@@ -466,7 +501,7 @@ function Composer({ agent, value, setValue, onOpenSettings }) {
       }
       footerActions={
         <>
-          <Button label="Add attachment" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PlusIcon} size="sm" />} onClick={() => soon('Attachments')} />
+          <PlusMenu onPlan={() => agent.setMode('plan')} />
           <DropdownMenu
             button={{ label: mode.label, variant: 'ghost', size: 'sm', icon: <Icon icon={HandRaisedIcon} size="sm" />, children: mode.label }}
             items={MODES.map((m) => ({ label: m.label, onClick: () => agent.setMode(m.value) }))}
