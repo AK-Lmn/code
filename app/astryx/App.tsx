@@ -302,13 +302,13 @@ function Thread({ agent }) {
         if (row.role === 'user') {
           return (
             <ChatMessage key={row.key} sender="user">
-              <ChatMessageBubble>{row.text}</ChatMessageBubble>
+              <ChatMessageBubble className="fl-user-bubble">{row.text}</ChatMessageBubble>
             </ChatMessage>
           )
         }
         return (
           <ChatMessage key={row.key} sender="assistant">
-            <ChatMessageBubble variant="ghost" width="100%">
+            <ChatMessageBubble variant="ghost" width="100%" className="fl-assistant-text">
               <Markdown density="compact">{linkFiles(row.text)}</Markdown>
             </ChatMessageBubble>
           </ChatMessage>
