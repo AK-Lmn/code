@@ -43,12 +43,24 @@ These are not optional. None is implemented.
 - The trust boundary moves: user code runs on a provider, not the user's machine. Data retention, deletion and provider terms are owner decisions.
 - Cost is paid to each sandbox provider. Fleet charges nothing itself.
 
+## Owner decisions (2026-12-04)
+
+1. **Sign-in scope: sign-in only.** No `connect=github-read`, so no GitHub token is stored. ADR-108's token-storage ADR is not needed for this scope.
+2. **Runtime: fleet pods.** Under fleet, e2b is the default provider, the only one with spike results. This reads the owner's "use fleet" literally; the owner has not yet confirmed e2b specifically.
+3. **Token handoff: POST, chosen but not yet available.** Checked against login on 2026-12-04: plain sign-in still returns `flisk_token` in a query string (`src/index.js`, README line 11). POST exists only in the `connect=github-read` flow. Choosing POST for plain sign-in needs a change to `flisk-sh/login`, which is outside this repo and not done. Until then, the query-string redirect conflicts with ADR-121.
+4. **Launch gate: blocked until verified.** No user-facing launch until fleet can bind pods to a login id.
+
+## Findings behind decision 4 (checked 2026-12-04)
+
+- **No pod ownership.** Pods carry no owner field. `GET /v1/pods` has no owner filter (`src/route.js` has no handler for it).
+- **`/run` and `/files` have no owner check.** They confirm only that the pod id parses and the caller sent the provider's key (`src/route.js`, `parsePodId` and `runPodInner`).
+- **`X-On-Behalf-Of` is trusted per request.** A trusted site's service secret plus this header gives full scope as that login (`src/index.js:46-58`). The login is not stored with the pod. One shared secret can act as any login.
+
 ## Open decisions (owner)
 
-1. **Sign-in scope.** Sign-in only, or also `connect=github-read` so users can open private repos?
-2. **Provider and public URL.** Which provider, and does the editor server run inside the pod and get reached by its public URL? Or should the editor run on the service and reach the pod only for commands and files?
-3. **Write this ADR first?** Or first decide the other items here, then write it?
-4. **Fleet service secret.** Who issues the secret for `code.flisk.si`, and can fleet bind pods to a login id?
+1. **Plain sign-in handoff.** Change login to POST (a PR to `flisk-sh/login`), keep the URL redirect (conflicts with ADR-121), or use the POST flow from `connect=github-read` (which needs GitHub read access).
+2. **Public URL and editor placement.** Does the editor server run inside the pod and get reached by its public URL, or does the service run the editor and reach the pod only for commands and files?
+3. **Fleet service secret.** Who issues the secret for `code.flisk.si`, and how do we reduce the blast radius of one shared secret?
 5. **Per-user key isolation and limits.** Caps on pod lifetime and spend.
 6. **Data retention and deletion** of workspace files on the provider.
 7. **Plan change.** Plan section 14 and section 13 item 5 must change if this is accepted.
