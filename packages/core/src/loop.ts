@@ -24,7 +24,9 @@ export interface AgentOpts {
   tokenBudget?: number
 }
 
-export const DEFAULT_TOKEN_BUDGET = 100_000
+// flisk-inference refuses request bodies over 64 KB (HTTP 413). 12k estimated tokens is about 48 KB of text,
+// which leaves room for JSON escaping and the tool specs.
+export const DEFAULT_TOKEN_BUDGET = 12_000
 export const OMITTED_NOTE = '[earlier tool output omitted]'
 
 export const estimateTokens = (m: Msg & { tool_calls?: unknown }): number =>
