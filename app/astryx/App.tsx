@@ -712,20 +712,20 @@ function ProviderPanel({ status, setStatus, onSaved }) {
       </SegmentedControl>
       <Card variant="muted" padding={3}>
         <VStack gap={3}>
-          <HStack gap={3} vAlign="center" hAlign="space-between">
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
               <Text type="label" weight="semibold">Use for chat</Text>
               <Text type="supporting" color="secondary">Chat runs on the active provider.</Text>
             </VStack>
-            <Switch label="Use for chat" isLabelHidden isChecked={isActive} onChange={(on) => on && save()} />
+            <Switch label="Use for chat" isLabelHidden value={isActive} onChange={(on) => on && save()} />
           </HStack>
           <Divider />
-          <HStack gap={3} vAlign="center" hAlign="space-between">
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Base URL</Text>
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
           </HStack>
           <Divider />
-          <HStack gap={3} vAlign="center" hAlign="space-between">
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
               <Text type="label" weight="semibold">API key</Text>
               <Text type="supporting" color="secondary">{current?.hasKey ? 'Saved. Paste a new key to replace it.' : 'Not saved yet.'}</Text>
@@ -733,7 +733,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />
           </HStack>
           <Divider />
-          <HStack gap={3} vAlign="center" hAlign="space-between">
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
             <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey ? 'Choose a model' : 'Save a key to list models'} width={260} />
           </HStack>
@@ -752,12 +752,12 @@ function ProfilePanel({ status }) {
     <VStack gap={3}>
       <Card variant="muted" padding={3}>
         <VStack gap={3}>
-          <HStack gap={3} vAlign="center" hAlign="space-between">
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Project folder</Text>
             <Text color="secondary">{status?.project || 'Not set'}</Text>
           </HStack>
           <Divider />
-          <HStack gap={3} vAlign="center" hAlign="space-between">
+          <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Chat provider</Text>
             <Text color="secondary">{status?.providers?.find((p) => p.id === status?.active)?.label ?? 'Not set'}</Text>
           </HStack>
@@ -784,7 +784,7 @@ function SettingsDialog({ isOpen, onOpenChange }) {
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
       <HStack gap={0} style={{ minHeight: 420 }}>
-        <VStack gap={0} style={{ width: 200, padding: 8, borderRight: '1px solid var(--color-border)' }}>
+        <VStack gap={0} style={{ width: 200, flexShrink: 0, overflow: 'hidden', padding: 8, borderRight: '1px solid var(--color-border)' }}>
           <SideNav aria-label="Settings sections">
             <SideNavSection title="Account" isHeaderHidden>
               <SideNavItem label="Profile" icon={UserCircleIcon} isSelected={panel === 'profile'} href="#" onClick={(e) => { e.preventDefault(); setPanel('profile') }} />
