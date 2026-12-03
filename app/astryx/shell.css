@@ -185,3 +185,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-
 .fl-plus-row:hover:not(:disabled), .fl-plus-row:focus-visible { background: var(--color-background-surface); outline: none; }
 .fl-plus-row:disabled { color: var(--color-text-disabled, var(--color-text-secondary)); opacity: 0.55; cursor: default; }
 .fl-plus-btn { width: 32px !important; height: 32px !important; border-radius: 8px !important; background: var(--color-background-surface) !important; }
+
+/* Spec item 8: mic button (disabled until voice input ships) */
+.fl-mic-wrap { display: inline-flex; }
+.fl-mic { width: 32px !important; height: 32px !important; min-width: 0 !important; padding: 0 !important; border-radius: 8px !important; background: var(--color-background-surface) !important; }
+.fl-mic svg { width: 16px; height: 16px; }
