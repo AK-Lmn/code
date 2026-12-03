@@ -57,6 +57,7 @@ import {
   PencilIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  MicrophoneIcon,
   PaperClipIcon,
   BoltIcon,
   ArrowPathIcon,
@@ -497,6 +498,7 @@ function Composer({ agent, value, setValue, onOpenSettings }) {
           {(agent.demo || agent.running) && <Spinner size="sm" label="Working" isLabelHidden />}
           <ModelPicker label={agent.modelLabel} onOpenSettings={onOpenSettings} />
           <EffortPicker value={effort.value} onChange={agent.setEffort} />
+          <Tooltip content="Voice input coming soon"><span className="fl-mic-wrap"><Button label="Voice input" variant="ghost" size="sm" isIconOnly isDisabled className="fl-mic" icon={<Icon icon={MicrophoneIcon} size="sm" />} /></span></Tooltip>
         </>
       }
       footerActions={
