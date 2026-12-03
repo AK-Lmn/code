@@ -4292,8 +4292,8 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-details { overflow-y: auto; height: 100%; }
 .fl-card { margin: 0 13px; padding: 6px 0 4px; }
 .fl-card:first-child { padding-top: 12px; }
-.fl-h { font-weight: 400; margin: 0; font-size: 9.6px; }
-.fl-details, .fl-details * { font-size: 10px; }
+.fl-h { font-weight: 400; margin: 0; font-size: 12px; color: var(--color-text-secondary); }
+.fl-details { font-size: 13px; }
 .fl-check.done > * { text-decoration: line-through; color: var(--color-text-secondary); }
 .fl-check.done svg { color: var(--color-success); }
 
@@ -4437,3 +4437,25 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-
 .fl-plus-row:disabled svg { opacity: 0.7; }
 /* Icons: 16px everywhere in the chrome (sidebar, header, panels, composer). */
 .fl-window svg:not(.fl-mk):not([width]) { width: 16px; height: 16px; }
+
+/* ===== Final size pass. Last in the file on purpose: these win over older per-part rules.
+   Text 13px (labels, buttons, menus), 12px (secondary, section titles, chips, shortcuts).
+   Weights: 400 text, 500 buttons/active, 600 only the task title. Icons 16px. Controls 28px. ===== */
+nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { font-size: 13px !important; font-weight: 400 !important; }
+nav[aria-label="Side navigation"] [aria-current], nav[aria-label="Side navigation"] [aria-selected="true"] { font-weight: 500 !important; }
+.astryx-side-nav-section > div:first-child [id$="-title"] { font-size: 12px !important; font-weight: 400 !important; }
+.fl-title, .fl-topleft > .fl-title { font-size: 13px !important; font-weight: 600 !important; }
+.astryx-button { font-size: 13px !important; font-weight: 500 !important; }
+.astryx-button svg, .astryx-icon svg, .astryx-dropdown-menu-item svg, .astryx-side-nav-item svg, .astryx-item svg { width: 16px !important; height: 16px !important; }
+.astryx-dropdown-menu-item { font-size: 13px !important; min-height: 32px; }
+.astryx-kbd, .astryx-kbd-key { font-size: 11px !important; font-weight: 400 !important; }
+.astryx-text { font-size: inherit; }
+/* Composer: one 28px control size; send and mic are equal squares. */
+.fl-main button[aria-label="Send"], .fl-mic, .fl-plus-btn { width: 28px !important; height: 28px !important; min-width: 0 !important; padding: 0 !important; border-radius: 8px !important; }
+.fl-main button[aria-label="Send"] svg { width: 16px !important; height: 16px !important; }
+.fl-effort-step { width: 28px !important; height: 28px !important; }
+/* Details panel: same scale as the sidebar (rows 13px, section titles and hints 12px). */
+.fl-details, .fl-details .astryx-item, .fl-details .astryx-button { font-size: 13px !important; }
+.fl-details .fl-h, .fl-details [class*="secondary"], .fl-details .astryx-text { font-size: 12px !important; }
+.fl-details .astryx-item { font-size: 13px !important; }
+nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-text { font-size: 12px !important; }
