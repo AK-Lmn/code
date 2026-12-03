@@ -32,6 +32,7 @@ Legend:
 | 120 | Egress and model routing: no silent fallback, first-run disclosure, backend header | Proposed | `packages/core/src/policy.ts` (guardrails); disclosure and PR6 header not yet in code | `packages/core/src/policy.test.ts` 34/0 | yes: Q1 unset `OPENAI_API_KEY` for chat users; Q2 fallback model name; accept the cost of unsetting global keys (s13 item 9) |
 | 121 | Host, Origin and cookie exchange for the local server | Proposed | `app/server/guard.ts` (Host, Origin, Fetch-Metadata, per-launch token); cookie exchange missing | `app/server/guard.test.ts` 12/0, `app/server/hostile.test.ts` 11/0 (2 todo: 2b redirect, 11b SSE cookie) | yes: canonical host `127.0.0.1` or `localhost` before M0 exit; cookie name; token lifetime |
 | 122 | Optional Playwright as a named browser driver for the image-egress test | Proposed | none (Vitest-only path not yet in repo) | none | yes: accept the Playwright exception, or keep Vitest only (s13 item 12) |
+| 124 | Hosted code.flisk.si on login.flisk.si, workspaces on fleet pods (supersedes ADR-101 for the hosted product, if accepted) | Proposed (draft, owner decisions open) | none (not implemented) | none | yes: sign-in scope; provider and public URL; fleet tenant binding; per-user keys; ADR-108 token storage; token handoff (POST or URL); hosted origin rules; session lifecycle |
 
 ## Notes
 
