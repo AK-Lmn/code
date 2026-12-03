@@ -4356,3 +4356,7 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 .fl-panel-toggle { width: 28px !important; height: 28px !important; min-width: 0 !important; padding: 0 !important; border-radius: 8px !important; }
 .fl-panel-toggle svg { width: 16px; height: 16px; }
 .fl-panel-toggle.is-open { background: var(--color-background-surface) !important; }
+
+/* Spec item 3: Report a bug / Share text buttons */
+.fl-textbtn { height: 28px !important; padding: 0 10px !important; gap: 6px; border-radius: 8px !important; font-size: 13px !important; color: var(--color-text-secondary) !important; }
+.fl-textbtn:hover, .fl-textbtn:active { background: var(--color-background-surface) !important; }
