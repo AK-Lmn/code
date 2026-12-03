@@ -19,6 +19,7 @@ import { MoreMenu } from '@astryxdesign/core/MoreMenu'
 import { NavIcon } from '@astryxdesign/core/NavIcon'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Popover } from '@astryxdesign/core/Popover'
+import { Tooltip } from '@astryxdesign/core/Tooltip'
 import { TreeList } from '@astryxdesign/core/TreeList'
 import { Item } from '@astryxdesign/core/Item'
 import { Kbd } from '@astryxdesign/core/Kbd'
@@ -55,6 +56,8 @@ import {
   CpuChipIcon,
   PencilIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
+  CheckIcon,
   ViewColumnsIcon as PanelIcon,
   Squares2X2Icon,
   ChevronLeftIcon,
@@ -112,6 +115,8 @@ const EFFORTS = [
   { value: 'low', label: 'Low' },
   { value: 'medium', label: 'Medium' },
   { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'Extra High' },
+  { value: 'max', label: 'Max' },
 ]
 const SUGGESTIONS = [
   { heading: 'Explain this codebase', prompt: 'Explain the structure of this project' },
@@ -287,6 +292,44 @@ function ToolLine({ verb, text, failed }) {
   )
 }
 
+// Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T raises, Option+Shift+T lowers.
+function EffortPicker({ value, onChange }) {
+  const [open, setOpen] = useState(false)
+  const i = Math.max(0, EFFORTS.findIndex((e) => e.value === value))
+  const step = (d) => onChange(EFFORTS[Math.min(EFFORTS.length - 1, Math.max(0, i + d))].value)
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'KeyT') return
+      e.preventDefault()
+      step(e.shiftKey ? -1 : 1)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+  return (
+    <HStack gap={1} vAlign="center" className="fl-effort">
+      <Popover placement="top" alignment="start" width={220} label="Effort" isOpen={open} onOpenChange={setOpen} content={
+        <VStack gap={0} className="fl-effort-menu">
+          <Text color="secondary" className="fl-effort-title">Effort</Text>
+          {EFFORTS.map((e) => (
+            <button key={e.value} type="button" className="fl-effort-row" aria-pressed={e.value === value} onClick={() => { onChange(e.value); setOpen(false) }}>
+              <span>{e.label}</span>{e.value === value && <Icon icon={CheckIcon} size="sm" />}
+            </button>
+          ))}
+          <Divider />
+          <button type="button" className="fl-effort-row" onClick={() => step(1)}>
+            <span>Cycle</span><kbd className="fl-kbd">⌥ T</kbd>
+          </button>
+        </VStack>
+      }>
+        {(trigger) => <Button label={`Effort: ${EFFORTS[i].label}`} variant="ghost" size="sm" className="fl-effort-btn" {...trigger}>{EFFORTS[i].label}</Button>}
+      </Popover>
+      <Tooltip content="Lower effort (⌥ ⇧ T)"><Button label="Lower effort" variant="ghost" size="sm" isIconOnly className="fl-effort-step" isDisabled={i === 0} icon={<Icon icon={ChevronDownIcon} size="sm" />} onClick={() => step(-1)} /></Tooltip>
+      <Tooltip content="Raise effort (⌥ T)"><Button label="Raise effort" variant="ghost" size="sm" isIconOnly className="fl-effort-step" isDisabled={i === EFFORTS.length - 1} icon={<Icon icon={ChevronUpIcon} size="sm" />} onClick={() => step(1)} /></Tooltip>
+    </HStack>
+  )
+}
+
 function Thread({ agent }) {
   if (!agent.activeId) return null
   return (
@@ -360,10 +403,7 @@ function Composer({ agent, value, setValue }) {
             button={{ label: agent.modelLabel || 'Model', variant: 'ghost', size: 'sm', children: agent.modelLabel || 'Model' }}
             items={[{ label: agent.modelLabel || 'Model set by the launcher', isDisabled: true }]}
           />
-          <DropdownMenu
-            button={{ label: effort.label, variant: 'ghost', size: 'sm', icon: <Icon icon={BrainGlyph} size="sm" />, children: agent.demo && effort.value === 'high' ? 'Max' : effort.label }}
-            items={EFFORTS.map((m) => ({ label: m.label, onClick: () => agent.setEffort(m.value) }))}
-          />
+          <EffortPicker value={effort.value} onChange={agent.setEffort} />
         </>
       }
       footerActions={
