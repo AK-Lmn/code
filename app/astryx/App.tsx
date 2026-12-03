@@ -292,6 +292,67 @@ function ToolLine({ verb, text, failed }) {
   )
 }
 
+// Spec item 6: model picker. Provider tabs from /api/status, a search field, the provider's model list.
+// Picking saves through PUT /api/settings, the same path the Settings dialog uses.
+function ModelPicker({ label, onOpenSettings }) {
+  const [open, setOpen] = useState(false)
+  const [status, setStatus] = useState(null)
+  const [tab, setTab] = useState('')
+  const [models, setModels] = useState({})
+  const [query, setQuery] = useState('')
+  const [picked, setPicked] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!open || DEMO) return
+    call(keyFetch, '/api/status').then((r) => {
+      if (!r?.ok) return
+      setStatus(r.body)
+      setTab((t) => t || r.body?.active || r.body?.providers?.[0]?.id || '')
+    })
+  }, [open])
+  const providers = status?.providers ?? []
+  const current = providers.find((p) => p.id === tab)
+  useEffect(() => {
+    if (!open || !tab || models[tab] || !current?.hasKey) return
+    call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
+      .then((r) => setModels((m) => ({ ...m, [tab]: r?.ok && Array.isArray(r.body?.models) ? r.body.models : [] })))
+      .catch(() => setModels((m) => ({ ...m, [tab]: [] })))
+  }, [open, tab, current?.hasKey])
+  const list = (models[tab] ?? []).filter((m) => m.toLowerCase().includes(query.trim().toLowerCase()))
+  const shown = picked || label || 'Model'
+  const choose = async (model) => {
+    setError('')
+    const r = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: tab, providers: { [tab]: { baseUrl: current?.baseUrl ?? '', model } } }) })
+    if (!r?.ok) { setError('Could not switch model. Try again.'); return }
+    setPicked(model)
+    setOpen(false)
+  }
+  return (
+    <Popover placement="top" alignment="end" width={360} label="Choose model" isOpen={open} onOpenChange={setOpen} content={
+      <VStack gap={0} className="fl-models">
+        <HStack gap={1} vAlign="center" className="fl-models-tabs">
+          {providers.map((p) => (
+            <button key={p.id} type="button" className="fl-models-tab" aria-pressed={p.id === tab} onClick={() => { setTab(p.id); setQuery('') }}>{p.label}</button>
+          ))}
+          <Button label="Add a provider" variant="ghost" size="sm" isIconOnly icon={<Icon icon={PlusIcon} size="sm" />} onClick={() => { setOpen(false); onOpenSettings?.() }} />
+        </HStack>
+        <input className="fl-models-search" placeholder="Search models" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search models" />
+        <div className="fl-models-list" role="listbox" aria-label="Models">
+          {!current?.hasKey && <Text color="secondary" className="fl-models-empty">Add a key for this provider in Settings.</Text>}
+          {current?.hasKey && !models[tab] && <Text color="secondary" className="fl-models-empty">Loading models…</Text>}
+          {current?.hasKey && models[tab] && list.length === 0 && <Text color="secondary" className="fl-models-empty">No models match.</Text>}
+          {list.map((m) => (
+            <button key={m} type="button" role="option" aria-selected={m === (picked || current?.model)} className="fl-models-row" onClick={() => choose(m)}>{m}</button>
+          ))}
+        </div>
+        {error && <Text color="secondary" className="fl-models-empty">{error}</Text>}
+      </VStack>
+    }>
+      {(trigger) => <Button label={`Model: ${shown}`} variant="ghost" size="sm" {...trigger}>{shown}</Button>}
+    </Popover>
+  )
+}
+
 // Spec item 7: effort popover, Cycle shortcut, step buttons. Option+T raises, Option+Shift+T lowers.
 function EffortPicker({ value, onChange }) {
   const [open, setOpen] = useState(false)
@@ -380,7 +441,7 @@ function Thread({ agent }) {
   )
 }
 
-function Composer({ agent, value, setValue }) {
+function Composer({ agent, value, setValue, onOpenSettings }) {
   const toast = useToast()
   const mode = MODES.find((m) => m.value === agent.mode) ?? MODES[0]
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
@@ -399,10 +460,7 @@ function Composer({ agent, value, setValue }) {
       sendActions={
         <>
           {(agent.demo || agent.running) && <Spinner size="sm" label="Working" isLabelHidden />}
-          <DropdownMenu
-            button={{ label: agent.modelLabel || 'Model', variant: 'ghost', size: 'sm', children: agent.modelLabel || 'Model' }}
-            items={[{ label: agent.modelLabel || 'Model set by the launcher', isDisabled: true }]}
-          />
+          <ModelPicker label={agent.modelLabel} onOpenSettings={onOpenSettings} />
           <EffortPicker value={effort.value} onChange={agent.setEffort} />
         </>
       }
@@ -913,7 +971,7 @@ export function App() {
             </HStack>
           }
         />
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<Composer agent={agent} value={value} setValue={setValue} />}>
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<Composer agent={agent} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} />}>
             {agent.activeId ? <Thread agent={agent} /> : <Landing onPick={setValue} />}
           </ChatLayout>
         </VStack>
