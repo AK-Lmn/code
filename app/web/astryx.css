@@ -4283,8 +4283,6 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 .fl-neg { color: var(--color-error); }
 
 /* Composer: compact send button, no spinner label, no chevron on the effort pill */
-.fl-main button[aria-label="Send"] { width: 20px; height: 20px; min-width: 0; padding: 0; border-radius: 5px; }
-.fl-main button[aria-label="Send"] svg { width: 13px; height: 13px; }
 .fl-main .astryx-spinner > .astryx-text { display: none; }
 .fl-main button[aria-label="High"] > span > span:last-child { display: none; }
 
@@ -4305,7 +4303,7 @@ nav[aria-label="Side navigation"] [aria-expanded] svg:last-child:not(:first-chil
 nav[aria-label="Side navigation"] a:not(.fl-task) { min-height: 0; padding-block: 5px; }
 .fl-task .astryx-status-dot { width: 5px; height: 5px; }
 .fl-task .fl-dot-off { visibility: hidden; }
-nav[aria-label="Side navigation"] button[aria-label="Archive tasks"] { border: 1px solid var(--color-border-emphasized); border-radius: 7px; width: 22px; height: 22px; }
+nav[aria-label="Side navigation"] button[aria-label="Archive tasks"] { border: 1px solid var(--color-border-emphasized); border-radius: 8px; width: 28px; height: 28px; }
 .fl-main [role="log"] .astryx-chat-message-bubble { padding-left: 0; padding-right: 0; }
 .fl-main [role="log"] .astryx-badge { width: 11px; height: 11px; min-height: 0; padding: 0; border-radius: 2px; font-size: 7px; font-weight: 700; justify-content: center; }
 .fl-topleft > .fl-title { flex: 0 1 auto; max-width: 330px; }
@@ -4316,7 +4314,7 @@ nav[aria-label="Side navigation"] button[aria-expanded] { color: var(--color-tex
 .fl-changes > :first-child { background: var(--color-background-surface); padding: 4px 12px; }
 .fl-changes > hr, .fl-changes > [role="separator"] { display: none; }
 .fl-changes > :not(:first-child) { padding: 8px 12px; }
-.fl-changes, .fl-changes * { font-size: 12px; }
+.fl-changes { font-size: 13px; }
 .fl-panelbar [role="toolbar"] > div:first-child > div { min-width: 0; flex-wrap: nowrap; }
 .fl-panelbar nav { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .fl-panelbar [role="toolbar"] > div:first-child > div > :not(nav) { flex: none; }
@@ -4356,7 +4354,7 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
 
 /* Spec items 1 and 4: gear, right-panel toggle */
 .fl-gear { width: 28px !important; height: 28px !important; min-width: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 8px !important; background: transparent !important; color: var(--color-text-secondary) !important; }
-.fl-gear svg { width: 18px; height: 18px; }
+.fl-gear svg { width: 16px; height: 16px; }
 .fl-gear:hover { background: var(--color-background-surface) !important; }
 .fl-panel-toggle { width: 28px !important; height: 28px !important; min-width: 0 !important; padding: 0 !important; border-radius: 8px !important; }
 .fl-panel-toggle svg { width: 16px; height: 16px; }
@@ -4395,7 +4393,7 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-
 .fl-plus-row { display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .fl-plus-row:hover:not(:disabled), .fl-plus-row:focus-visible { background: var(--color-background-surface); outline: none; }
 .fl-plus-row:disabled { color: var(--color-text-disabled, var(--color-text-secondary)); opacity: 0.55; cursor: default; }
-.fl-plus-btn { width: 32px !important; height: 32px !important; border-radius: 8px !important; background: var(--color-background-surface) !important; }
+.fl-plus-btn { width: 28px !important; height: 28px !important; border-radius: 8px !important; background: var(--color-background-surface) !important; }
 
 /* Spec item 8: mic button (disabled until voice input ships) */
 .fl-mic-wrap { display: inline-flex; }
