@@ -142,3 +142,11 @@ nav[aria-label="Side navigation"] a, nav[aria-label="Side navigation"] button { 
   font-size: 14px;
   line-height: 1.6;
 }
+
+/* Spec items 1 and 4: gear, right-panel toggle */
+.fl-gear { width: 28px !important; height: 28px !important; min-width: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 8px !important; background: transparent !important; color: var(--color-text-secondary) !important; }
+.fl-gear svg { width: 18px; height: 18px; }
+.fl-gear:hover { background: var(--color-background-surface) !important; }
+.fl-panel-toggle { width: 28px !important; height: 28px !important; min-width: 0 !important; padding: 0 !important; border-radius: 8px !important; }
+.fl-panel-toggle svg { width: 16px; height: 16px; }
+.fl-panel-toggle.is-open { background: var(--color-background-surface) !important; }
