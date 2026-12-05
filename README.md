@@ -13,10 +13,12 @@ It talks to one model provider, flisk-inference, and asks before it writes or ru
 git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bin/flisk-code.ts
 ```
 
-**English** · [Quickstart](docs/quickstart.md) · [Known limits](docs/known-limits.md) · [Architecture](docs/architecture.md) · [Feedback](https://github.com/flisk-sh/code/issues)
+**English** · [Quickstart](docs/quickstart.md) · [Known limits](docs/known-limits.md) · [Architecture](docs/architecture.md) · [Feedback](https://github.com/flisk-sh/code/issues) · [Discord](https://discord.gg/qMu5Xn8Kaq) · [Sponsor](https://github.com/sponsors/flisk-sh)
 
 <!-- SHIELD GROUP -->
 
+[![Discord](https://img.shields.io/badge/discord-join-5865F2?labelColor=black&logo=discord&logoColor=white&style=flat-square)](https://discord.gg/qMu5Xn8Kaq)
+[![Sponsor](https://img.shields.io/badge/sponsor-flisk--sh-ea4aaa?labelColor=black&logo=githubsponsors&logoColor=white&style=flat-square)](https://github.com/sponsors/flisk-sh)
 [![CI](https://img.shields.io/github/actions/workflow/status/flisk-sh/code/ci.yml?label=ci&labelColor=black&style=flat-square)](https://github.com/flisk-sh/code/actions/workflows/ci.yml)
 [![Last commit](https://img.shields.io/github/last-commit/flisk-sh/code?color=ff7a3d&labelColor=black&style=flat-square)](https://github.com/flisk-sh/code/commits)
 [![Stars](https://img.shields.io/github/stars/flisk-sh/code?color=ffcb47&labelColor=black&style=flat-square)](https://github.com/flisk-sh/code/stargazers)
@@ -51,6 +53,7 @@ git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bi
 - [🛠 Troubleshooting](#-troubleshooting)
 - [🗺 Roadmap](#-roadmap)
 - [🤝 Contributing](#-contributing)
+- [❤️ Sponsor](#️-sponsor)
 - [📝 License](#-license)
 
 <br/>
@@ -103,6 +106,10 @@ approvals: http://127.0.0.1:PORT2/#SECRET  (terminal only; open to approve or de
 ```
 
 Open the launch link once, then paste your inference key in the app.
+
+| [![Discord](https://img.shields.io/badge/discord-join-5865F2?labelColor=black&logo=discord&logoColor=white&style=for-the-badge)](https://discord.gg/qMu5Xn8Kaq) | Join the Flisk Discord to ask a question, get help picking a task, or talk to other people running Flisk. |
+| :--- | :--- |
+| [![Sponsor](https://img.shields.io/badge/sponsor-flisk--sh-ea4aaa?labelColor=black&logo=githubsponsors&logoColor=white&style=for-the-badge)](https://github.com/sponsors/flisk-sh) | Sponsors pay for the work behind Flisk: releases, the demo that must always run, and answers to your issues. |
 
 > [!IMPORTANT]
 >
@@ -322,6 +329,18 @@ Budgets are capped in `budget/budget.json` and enforced by `scripts/check-budget
 <a href="https://github.com/flisk-sh/code/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=flisk-sh/code">
 </a>
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## ❤️ Sponsor
+
+Sponsors pay for the work behind Flisk: releases, the demo that must always run, and answers to your issues. Sponsoring goes to the flisk-sh organization, and this repository shows the same Sponsor button on GitHub.
+
+[![Sponsor flisk-sh on GitHub](https://img.shields.io/badge/sponsor-flisk--sh%20on%20GitHub-ea4aaa?labelColor=black&logo=githubsponsors&logoColor=white&style=for-the-badge)](https://github.com/sponsors/flisk-sh) [![Join the Flisk Discord](https://img.shields.io/badge/discord-join-5865F2?labelColor=black&logo=discord&logoColor=white&style=for-the-badge)](https://discord.gg/qMu5Xn8Kaq)
 
 <div align="right">
 
