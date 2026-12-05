@@ -1,7 +1,7 @@
 // @ts-nocheck
 // The agent UI built from real @astryxdesign/core components: AppShell + SideNav (shell-side-nav template),
 // ChatLayout/ChatMessage/ChatComposer (ai-chat and ai-chat-landing templates) and a resizable preview panel.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { AppShell } from '@astryxdesign/core/AppShell'
 import { Avatar } from '@astryxdesign/core/Avatar'
 import { Badge } from '@astryxdesign/core/Badge'
@@ -49,7 +49,6 @@ import {
   HandRaisedIcon,
   BoltIcon,
   EllipsisHorizontalIcon,
-  ViewColumnsIcon,
   CommandLineIcon,
   FolderIcon,
   ListBulletIcon,
@@ -60,10 +59,8 @@ import {
   ChevronUpIcon,
   MicrophoneIcon,
   PaperClipIcon,
-  BoltIcon,
   ArrowPathIcon,
   PuzzlePieceIcon,
-  PencilIcon,
   CalendarIcon,
   ScissorsIcon,
   CheckIcon,
@@ -71,7 +68,6 @@ import {
   Squares2X2Icon,
   ChevronLeftIcon,
   CodeBracketSquareIcon,
-  ArrowPathIcon,
   CommandLineIcon as TermIcon,
   Cog8ToothIcon,
   SparklesIcon as WandIcon,
@@ -94,18 +90,15 @@ import {
   Cog6ToothIcon,
   DocumentTextIcon,
   FolderPlusIcon,
-  PaperClipIcon,
-  PlusCircleIcon,
   PlusIcon,
-  MicrophoneIcon,
   ShareIcon,
   BugAntIcon,
   LinkIcon,
   SparklesIcon,
   UserCircleIcon,
-  XMarkIcon,
   ArrowUturnLeftIcon,
   CodeBracketIcon,
+  ServerStackIcon,
 } from '@heroicons/react/24/outline'
 import { useAgent, DEMO } from './agent'
 import { createKeyScreen } from '../web/key-screen.js'
@@ -113,7 +106,6 @@ import { call } from '../web/api.js'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Switch } from '@astryxdesign/core/Switch'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
-import { ServerStackIcon } from '@heroicons/react/24/outline'
 
 const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
 const MODES = [
@@ -172,9 +164,12 @@ function TaskItem({ task, onSelect }) {
   )
 }
 
-function Rail({ agent, onNewTask, onOpenKey, handleRef }) {
+const Rail = memo(function Rail({ demo, project, tasks, rawTasks, select, onNewTask, onOpenKey, handleRef }) {
   const toast = useToast()
-  const groups = groupByProject(agent.tasks.map((t) => ({ ...t, project: agent.rawTasks.find((r) => String(r.id) === t.id)?.project })), agent.status.project)
+  const groups = useMemo(
+    () => groupByProject(tasks.map((t) => ({ ...t, project: rawTasks.find((r) => String(r.id) === t.id)?.project })), project),
+    [tasks, rawTasks, project],
+  )
   return (
     <SideNav
       handleRef={handleRef}
@@ -194,7 +189,7 @@ function Rail({ agent, onNewTask, onOpenKey, handleRef }) {
       }
       footer={
         <SideNavSection title="Account" isHeaderHidden>
-          <Item density="compact" startContent={<Avatar name={agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{agent.demo ? 'Ryan Bot' : agent.status.project || 'Local project'}</Text>} endContent={<Button label="Settings" className="fl-gear" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Cog6ToothIcon} size="sm" />} onClick={onOpenKey} />} />
+          <Item density="compact" startContent={<Avatar name={demo ? 'Ryan Bot' : project || 'Local project'} size="xsm" />} label={<Text type="label" weight="semibold">{demo ? 'Ryan Bot' : project || 'Local project'}</Text>} endContent={<Button label="Settings" className="fl-gear" variant="ghost" size="sm" isIconOnly icon={<Icon icon={Cog6ToothIcon} size="sm" />} onClick={onOpenKey} />} />
         </SideNavSection>
       }>
       <SideNavSection title="Menu" isHeaderHidden>
@@ -208,7 +203,7 @@ function Rail({ agent, onNewTask, onOpenKey, handleRef }) {
           <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
             <VStack gap={0.5}>
               {items.map((t) => (
-                <TaskItem key={t.id} task={t} onSelect={agent.select} />
+                <TaskItem key={t.id} task={t} onSelect={select} />
               ))}
             </VStack>
           </SideNavItem>
@@ -216,9 +211,9 @@ function Rail({ agent, onNewTask, onOpenKey, handleRef }) {
       </SideNavSection>
     </SideNav>
   )
-}
+})
 
-function Landing({ onPick }) {
+const Landing = memo(function Landing({ onPick }) {
   return (
     <VStack gap={6} vAlign="center" hAlign="center" height="100%" style={{ padding: 24 }}>
       <VStack gap={1} hAlign="center">
@@ -234,8 +229,7 @@ function Landing({ onPick }) {
         ))}
       </HStack>
     </VStack>
-  )
-}
+  )})
 
 // Bare file names in prose become links (bold, underlined) like the reference; code spans are left alone.
 const linkFiles = (text) =>
@@ -448,92 +442,103 @@ function EffortPicker({ value, onChange }) {
   )
 }
 
-function Thread({ agent }) {
-  if (!agent.activeId) return null
+// The agent rebuilds transcript rows on every poll. A row whose contents are unchanged (compared by value) keeps its
+// memoized output, so only the rows that actually changed re-render their Markdown.
+const sameRow = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b)
+
+const TranscriptRow = memo(function TranscriptRow({ row }) {
+  if (row.kind === 'group') {
+    return (
+      <ChatMessage key={row.key} sender="assistant">
+        {row.items.map((it) => (
+          <ToolLine key={it.key} verb={verbOf(it.text, row.verb)} text={it.text} failed={/Failed$/.test(it.text)} />
+        ))}
+      </ChatMessage>
+    )
+  }
+  if (row.role === 'user') {
+    return (
+      <ChatMessage key={row.key} sender="user">
+        <ChatMessageBubble className="fl-user-bubble">{row.text}</ChatMessageBubble>
+      </ChatMessage>
+    )
+  }
+  return (
+    <ChatMessage key={row.key} sender="assistant">
+      <ChatMessageBubble variant="ghost" width="100%" className="fl-assistant-text">
+        <Markdown density="compact">{linkFiles(row.text)}</Markdown>
+      </ChatMessageBubble>
+    </ChatMessage>
+  )
+}, (a, b) => sameRow(a.row, b.row))
+
+const Thread = memo(function Thread({ rows, changes, undo, working, onUndo }) {
   return (
     <ChatMessageList>
-      {agent.rows.map((row) => {
-        if (row.kind === 'group') {
-          return (
-            <ChatMessage key={row.key} sender="assistant">
-              {row.items.map((it) => (
-                <ToolLine key={it.key} verb={verbOf(it.text, row.verb)} text={it.text} failed={/Failed$/.test(it.text)} />
-              ))}
-            </ChatMessage>
-          )
-        }
-        if (row.role === 'user') {
-          return (
-            <ChatMessage key={row.key} sender="user">
-              <ChatMessageBubble className="fl-user-bubble">{row.text}</ChatMessageBubble>
-            </ChatMessage>
-          )
-        }
-        return (
-          <ChatMessage key={row.key} sender="assistant">
-            <ChatMessageBubble variant="ghost" width="100%" className="fl-assistant-text">
-              <Markdown density="compact">{linkFiles(row.text)}</Markdown>
-            </ChatMessageBubble>
-          </ChatMessage>
-        )
-      })}
-      {agent.changes && !agent.changes.empty && (
+      {rows.map((row) => (
+        <TranscriptRow key={row.key} row={row} />
+      ))}
+      {changes && !changes.empty && (
         <ChatMessage sender="assistant">
           <Card variant="muted" padding={0} width="100%" className="fl-changes">
             <Item
               density="compact"
-              label={<HStack gap={2} vAlign="center"><Text type="label" weight="semibold">{agent.changes.title}</Text><Delta added={agent.changes.stat.split(' ')[0]} removed={agent.changes.stat.split(' ')[1]} /></HStack>}
-              endContent={<Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={() => agent.onUndo()} />}
+              label={<HStack gap={2} vAlign="center"><Text type="label" weight="semibold">{changes.title}</Text><Delta added={changes.stat.split(' ')[0]} removed={changes.stat.split(' ')[1]} /></HStack>}
+              endContent={<Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={() => onUndo()} />}
             />
             <Divider />
-            {agent.changes.files.map((f) => (
+            {changes.files.map((f) => (
               <Item key={f.path} density="compact" startContent={<FileMark path={f.path} />} label={f.path} endContent={<Delta added={`+${f.added}`} removed={`-${f.removed}`} />} />
             ))}
           </Card>
         </ChatMessage>
       )}
-      {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}</ChatSystemMessage>}
-      {agent.running && agent.active?.state === 'running' && <ChatSystemMessage>Working…</ChatSystemMessage>}
+      {undo && <ChatSystemMessage>{undo.title}{undo.reason ? `: ${undo.reason}` : ''}</ChatSystemMessage>}
+      {working && <ChatSystemMessage>Working…</ChatSystemMessage>}
     </ChatMessageList>
   )
-}
+})
 
-function Composer({ agent, value, setValue, onOpenSettings }) {
+// The draft text lives here, so typing re-renders only the composer. Landing fills it through apiRef.setText.
+const Composer = memo(function Composer({ apiRef, demo, running, activeId, notice, mode: modeValue, effort: effortValue, modelLabel, send, setMode, setEffort, onOpenSettings }) {
+  const [value, setValue] = useState('')
+  useImperativeHandle(apiRef, () => ({ setText: setValue }), [])
   const toast = useToast()
-  const mode = MODES.find((m) => m.value === agent.mode) ?? MODES[0]
-  const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
+  const mode = MODES.find((m) => m.value === modeValue) ?? MODES[0]
+  const effort = EFFORTS.find((m) => m.value === effortValue) ?? EFFORTS[1]
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
   return (
     <ChatComposer
       value={value}
       onChange={setValue}
       onSubmit={async (text) => {
-        if (agent.demo) return
-        const ok = await agent.send(text)
+        if (demo) return
+        const ok = await send(text)
         if (ok) setValue('')
       }}
-      placeholder={agent.activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
-      status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
+      placeholder={activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
+      status={notice ? { type: 'error', message: notice } : undefined}
       sendActions={
         <>
-          {(agent.demo || agent.running) && <Spinner size="sm" label="Working" isLabelHidden />}
-          <ModelPicker label={agent.modelLabel} onOpenSettings={onOpenSettings} />
-          <EffortPicker value={effort.value} onChange={agent.setEffort} />
+          {(demo || running) && <Spinner size="sm" label="Working" isLabelHidden />}
+          <ModelPicker label={modelLabel} onOpenSettings={onOpenSettings} />
+          <EffortPicker value={effort.value} onChange={setEffort} />
           <Tooltip content="Voice input coming soon"><span className="fl-mic-wrap"><Button label="Voice input" variant="ghost" size="sm" isIconOnly isDisabled className="fl-mic" icon={<Icon icon={MicrophoneIcon} size="sm" />} /></span></Tooltip>
         </>
       }
       footerActions={
         <>
-          <PlusMenu onPlan={() => agent.setMode('plan')} />
+          <PlusMenu onPlan={() => setMode('plan')} />
           <DropdownMenu
             button={{ label: mode.label, variant: 'ghost', size: 'sm', icon: <Icon icon={HandRaisedIcon} size="sm" />, children: mode.label }}
-            items={MODES.map((m) => ({ label: m.label, onClick: () => agent.setMode(m.value) }))}
+            items={MODES.map((m) => ({ label: m.label, onClick: () => setMode(m.value) }))}
           />
         </>
       }
     />
   )
-}
+})
+
 
 const TAB_META = {
   details: { label: 'Details', icon: ListBulletIcon },
@@ -571,14 +576,14 @@ function Pane({ children }) {
   )
 }
 
-function FilesView({ agent }) {
+const FilesView = memo(function FilesView({ git, changes }) {
   const [filter, setFilter] = useState('')
   const [picked, setPicked] = useState('')
-  const all = (agent.git?.rows ?? []).map((r) => r.path)
+  const all = (git?.rows ?? []).map((r) => r.path)
   const paths = all.filter((p) => p.toLowerCase().includes(filter.toLowerCase()))
   const sel = picked || all[0] || ''
-  const row = (agent.git?.rows ?? []).find((r) => r.path === sel)
-  const stat = agent.changes?.files.find((f) => f.path === sel)
+  const row = (git?.rows ?? []).find((r) => r.path === sel)
+  const stat = changes?.files.find((f) => f.path === sel)
   if (!all.length) return <EmptyState isCompact icon={<Icon icon={FolderIcon} size="md" />} title="No changed files" description="Files the agent changes in this project show up here." />
   return (
     <Pane>
@@ -596,13 +601,12 @@ function FilesView({ agent }) {
         </VStack>
       )}
     </Pane>
-  )
-}
+  )})
 
-function TerminalView({ agent }) {
+const TerminalView = memo(function TerminalView({ rows }) {
   const [tab, setTab] = useState('terminal')
   const ran = []
-  for (const row of agent.rows) if (row.kind === 'group') for (const it of row.items) { const m = it.text.match(/^Ran (.*?)( Failed)?$/); if (m) ran.push({ cmd: m[1], failed: !!m[2] }) }
+  for (const row of rows) if (row.kind === 'group') for (const it of row.items) { const m = it.text.match(/^Ran (.*?)( Failed)?$/); if (m) ran.push({ cmd: m[1], failed: !!m[2] }) }
   const failed = ran.filter((r) => r.failed)
   const code = (tab === 'terminal' ? ran.map((r) => `$ ${r.cmd}`) : failed.map((r) => `$ ${r.cmd}\n  exited with an error`)).join('\n')
   return (
@@ -613,32 +617,28 @@ function TerminalView({ agent }) {
       </TabList>
       {code ? <CodeBlock code={code} language="bash" hasCopyButton size="sm" /> : <EmptyState isCompact icon={<Icon icon={TermIcon} size="md" />} title={tab === 'terminal' ? 'No commands yet' : 'No problems'} description="Commands the agent runs are listed here. This view is read-only." />}
     </Pane>
-  )
-}
+  )})
 
-function BrowserView() {
+const BrowserView = memo(function BrowserView() {
   const [url, setUrl] = useState('http://localhost:3000')
   return (
     <Pane>
       <TextInput label="Address" isLabelHidden size="sm" value={url} onChange={setUrl} startIcon={GlobeAltIcon} />
       <EmptyState isCompact icon={<Icon icon={GlobeAltIcon} size="md" />} title="Browser preview is not connected" description="Embedding a running app needs a dev-server proxy, which this build does not have yet." />
     </Pane>
-  )
-}
+  )})
 
 const DEMO_CONTEXT = { used: 219700, limit: 400000, parts: [['Messages', 149300, 'accent'], ['MCP tools', 26600, 'error'], ['System tools', 13400, 'success'], ['System prompt', 10600, 'warning'], ['Skills', 9900, 'neutral'], ['Memory files', 3600, 'neutral']] }
 const fmtK = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n))
 
-function EnvironmentPopover({ agent }) {
-  const project = agent.demo ? 'gomoku-ai' : agent.status.project
+const EnvironmentPopover = memo(function EnvironmentPopover({ demo, project, branch, modelLabel, mode, tokens }) {
   const rows = [
     { icon: ComputerDesktopIcon, label: 'This computer', end: <Badge label="Local" /> },
     { icon: FolderIcon, label: project || 'No project' },
-    { icon: BranchGlyph, label: agent.branch || 'No branch' },
-    { icon: CpuChipIcon, label: agent.modelLabel || 'Model set by the launcher' },
-    { icon: HandRaisedIcon, label: `Mode: ${agent.mode}` },
+    { icon: BranchGlyph, label: branch || 'No branch' },
+    { icon: CpuChipIcon, label: modelLabel || 'Model set by the launcher' },
+    { icon: HandRaisedIcon, label: `Mode: ${mode}` },
   ]
-  const tokens = agent.demo ? DEMO_CONTEXT.used : agent.goal?.tokens ?? null
   return (
     <>
       <Popover placement="bottom" alignment="end" width={340} label="Environment" content={
@@ -651,7 +651,7 @@ function EnvironmentPopover({ agent }) {
           </VStack>
           <Divider />
           <Text type="label" weight="semibold">Context</Text>
-          {agent.demo ? (
+          {demo ? (
             <>
               <HStack><Text>{Math.round((DEMO_CONTEXT.used / DEMO_CONTEXT.limit) * 100)}% used</Text><Spacer /><Text color="secondary">{fmtK(DEMO_CONTEXT.used)} / {fmtK(DEMO_CONTEXT.limit)}</Text></HStack>
               <ProgressBar label="Context used" isLabelHidden value={DEMO_CONTEXT.used} max={DEMO_CONTEXT.limit} />
@@ -669,13 +669,11 @@ function EnvironmentPopover({ agent }) {
         {(trigger) => <Button label="Environment" variant="ghost" size="sm" isIconOnly icon={<Icon icon={ListBulletIcon} size="sm" />} {...trigger} />}
       </Popover>
     </>
-  )
-}
+  )})
 
-function PanelBar({ agent, view, setView, tabs, setTabs, onClose, onExpand }) {
+const PanelBar = memo(function PanelBar({ doc, changes, view, setView, tabs, setTabs, onClose, onExpand }) {
   const toast = useToast()
   const { copy } = useClipboard({ announce: 'Copied' })
-  const doc = agent.doc
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: `soon-${what}` })
   const open = (id) => {
     setTabs((t) => (t.includes(id) ? t : [...t, id]))
@@ -686,7 +684,7 @@ function PanelBar({ agent, view, setView, tabs, setTabs, onClose, onExpand }) {
     setTabs(next)
     if (view === id) setView(next[0] ?? 'details')
   }
-  const ch = agent.changes
+  const ch = changes
   return (
     <Toolbar
       label="Panel"
@@ -731,14 +729,12 @@ function PanelBar({ agent, view, setView, tabs, setTabs, onClose, onExpand }) {
         </HStack>
       }
     />
-  )
-}
+  )})
 
-function Preview({ agent, view }) {
-  const doc = agent.doc
-  if (view === 'details') return <Details agent={agent} />
-  if (view === 'files') return <FilesView agent={agent} />
-  if (view === 'terminal') return <TerminalView agent={agent} />
+const Preview = memo(function Preview({ view, doc, git, goal, approvals, changes, rows }) {
+  if (view === 'details') return <Details git={git} goal={goal} approvals={approvals} changes={changes} />
+  if (view === 'files') return <FilesView git={git} changes={changes} />
+  if (view === 'terminal') return <TerminalView rows={rows} />
   if (view === 'browser') return <BrowserView />
   return (
     <Section variant="transparent" style={{ flex: 1, overflowY: 'auto' }}>
@@ -750,11 +746,9 @@ function Preview({ agent, view }) {
         </>
       ) : <Text color="secondary">Nothing to preview yet. The latest reply shows up here.</Text>}
     </Section>
-  )
-}
+  )})
 
-function Details({ agent }) {
-  const { git, goal, approvals, changes } = agent
+const Details = memo(function Details({ git, goal, approvals, changes }) {
   const [open, setOpen] = useState(false)
   return (
     <VStack gap={0} className="fl-details">
@@ -784,17 +778,17 @@ function Details({ agent }) {
         {goal && goal.budget.ceiling > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
       </VStack>
     </VStack>
-  )
-}
+  )})
 
-function NewTaskDialog({ agent, isOpen, onOpenChange }) {
+const NewTaskDialog = memo(function NewTaskDialog({ isOpen, onOpenChange, onStart }) {
   const [text, setText] = useState('')
+  if (!isOpen) return null
   const submit = async () => {
     const goal = text.trim()
     if (goal === '') return
     setText('')
     onOpenChange(false)
-    await agent.startTask(goal)
+    await onStart(goal)
   }
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={520}>
@@ -808,7 +802,7 @@ function NewTaskDialog({ agent, isOpen, onOpenChange }) {
       </VStack>
     </Dialog>
   )
-}
+})
 
 const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
@@ -927,7 +921,7 @@ function ProfilePanel({ status }) {
 }
 
 // The settings dialog: a navigation rail of panels and the open panel. Status is loaded when it opens.
-function SettingsDialog({ isOpen, onOpenChange }) {
+const SettingsDialog = memo(function SettingsDialog({ isOpen, onOpenChange }) {
   const [panel, setPanel] = useState('providers')
   const [status, setStatus] = useState(null)
   const [loadError, setLoadError] = useState(false)
@@ -938,6 +932,7 @@ function SettingsDialog({ isOpen, onOpenChange }) {
       .catch(() => setLoadError(true))
   }
   useEffect(() => { if (isOpen) load() }, [isOpen])
+  if (!isOpen) return null
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={860}>
       <DialogHeader title="Settings" onOpenChange={onOpenChange} hasDivider />
@@ -960,12 +955,12 @@ function SettingsDialog({ isOpen, onOpenChange }) {
       </HStack>
     </Dialog>
   )
-}
+})
 
 export function App() {
   const agent = useAgent()
   const toast = useToast()
-  const [value, setValue] = useState('')
+  const composerApi = useRef(null)
   const [newOpen, setNewOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
@@ -976,16 +971,27 @@ export function App() {
   const [wide, setWide] = useState(false)
   const resize = useResizable({ defaultSize: 262, minSize: 240, maxSize: 760, autoSaveId: 'flisk-preview-6' })
   const confirm = useImperativeAlertDialog()
-  agent.onUndo = () =>
-    confirm.show({
-      title: `Undo all recorded changes for "${agent.active?.title || 'this task'}"?`,
+  // The stable callbacks below read the latest agent and confirm through this ref, so they never need recreating.
+  const latest = useRef(null)
+  latest.current = { agent, confirm }
+  const onUndo = useCallback(() => {
+    const { agent: a, confirm: c } = latest.current
+    c.show({
+      title: `Undo all recorded changes for "${a.active?.title || 'this task'}"?`,
       description: 'This restores the files the agent changed.',
       actionLabel: 'Undo',
       onAction: () => {
-        confirm.hide()
-        agent.undoAll()
+        c.hide()
+        latest.current.agent.undoAll()
       },
     })
+  }, [])
+  const onNewTask = useCallback(() => setNewOpen(true), [])
+  const onOpenKey = useCallback(() => setKeyOpen(true), [])
+  const togglePreview = useCallback(() => setPreviewOpen((v) => !v), [])
+  const closePreview = useCallback(() => setPreviewOpen(false), [])
+  const toggleWide = useCallback(() => setWide((w) => !w), [])
+  const pickSuggestion = useCallback((text) => composerApi.current?.setText(text), [])
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
@@ -996,9 +1002,12 @@ export function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  const projectName = agent.demo ? 'gomoku-ai' : agent.status.project
+  const tokens = agent.demo ? DEMO_CONTEXT.used : agent.goal?.tokens ?? null
+  const working = agent.running && agent.active?.state === 'running'
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={() => setNewOpen(true)} onOpenKey={() => setKeyOpen(true)} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail demo={agent.demo} project={agent.status.project} tasks={agent.tasks} rawTasks={agent.rawTasks} select={agent.select} handleRef={railRef} onNewTask={onNewTask} onOpenKey={onOpenKey} />}>
       <HStack className="fl-main" style={{ minWidth: 0, height: '100%' }}>
         <VStack style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Toolbar
@@ -1011,9 +1020,9 @@ export function App() {
                 button={{ label: 'Task actions', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={ChevronDownIcon} size="sm" /> }}
                 items={[{ label: 'Rename', isDisabled: true }, { label: 'Archive', isDisabled: true }]}
               />
-              {(agent.demo ? 'gomoku-ai' : agent.status.project) && <Badge label={agent.demo ? 'gomoku-ai' : agent.status.project} icon={<Icon icon={FolderIcon} size="sm" />} />}
+              {projectName && <Badge label={projectName} icon={<Icon icon={FolderIcon} size="sm" />} />}
               {agent.branch && <Badge label={agent.branch} icon={<Icon icon={BranchGlyph} size="sm" />} />}
-              <MoreMenu size="sm" label="More" items={[{ label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
+              <MoreMenu size="sm" label="More" items={[{ label: previewOpen ? 'Hide panel' : 'Show panel', onClick: togglePreview }]} />
             </HStack>
           }
           endContent={
@@ -1024,13 +1033,31 @@ export function App() {
               />
               <Button label="Report a bug" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={BugAntIcon} size="sm" />} onClick={() => window.open('https://github.com/flisk-sh/code/issues/new?labels=bug&title=' + encodeURIComponent('Bug: '), '_blank', 'noopener')} />
               <Button label="Share" className="fl-textbtn" variant="ghost" size="sm" icon={<Icon icon={LinkIcon} size="sm" />} onClick={() => toast({ body: 'Sharing is not available yet', uniqueID: 'share-task' })} />
-              <EnvironmentPopover agent={agent} />
-              <Button label={previewOpen ? 'Hide panel' : 'Show panel'} className={previewOpen ? 'fl-panel-toggle is-open' : 'fl-panel-toggle'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={() => setPreviewOpen((v) => !v)} />
+              <EnvironmentPopover demo={agent.demo} project={projectName} branch={agent.branch} modelLabel={agent.modelLabel} mode={agent.mode} tokens={tokens} />
+              <Button label={previewOpen ? 'Hide panel' : 'Show panel'} className={previewOpen ? 'fl-panel-toggle is-open' : 'fl-panel-toggle'} variant="ghost" size="sm" isIconOnly icon={<Icon icon={PanelIcon} size="sm" />} onClick={togglePreview} />
             </HStack>
           }
         />
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<Composer agent={agent} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} />}>
-            {agent.activeId ? <Thread agent={agent} /> : <Landing onPick={setValue} />}
+          <ChatLayout
+            density="spacious"
+            style={{ flex: 1, minHeight: 0 }}
+            composer={
+              <Composer
+                apiRef={composerApi}
+                demo={agent.demo}
+                running={agent.running}
+                activeId={agent.activeId}
+                notice={agent.notice}
+                mode={agent.mode}
+                effort={agent.effort}
+                modelLabel={agent.modelLabel}
+                send={agent.send}
+                setMode={agent.setMode}
+                setEffort={agent.setEffort}
+                onOpenSettings={onOpenKey}
+              />
+            }>
+            {agent.activeId ? <Thread rows={agent.rows} changes={agent.changes} undo={agent.undo} working={working} onUndo={onUndo} /> : <Landing onPick={pickSuggestion} />}
           </ChatLayout>
         </VStack>
         {previewOpen && (
@@ -1038,15 +1065,15 @@ export function App() {
             <ResizeHandle direction="horizontal" resizable={resize.props} isReversed hasDivider label="Resize panel" />
             <Section variant="transparent" padding={0} className="fl-preview" width={wide ? '60%' : resize.size} style={{ flexShrink: 0 }}>
               <VStack style={{ height: '100%' }}>
-                <PanelBar agent={agent} view={view} setView={setView} tabs={tabs} setTabs={setTabs} onClose={() => setPreviewOpen(false)} onExpand={() => setWide((w) => !w)} />
-                <Preview agent={agent} view={view} />
+                <PanelBar doc={agent.doc} changes={agent.changes} view={view} setView={setView} tabs={tabs} setTabs={setTabs} onClose={closePreview} onExpand={toggleWide} />
+                <Preview view={view} doc={agent.doc} git={agent.git} goal={agent.goal} approvals={agent.approvals} changes={agent.changes} rows={agent.rows} />
               </VStack>
             </Section>
           </>
         )}
       </HStack>
       {confirm.element}
-      <NewTaskDialog agent={agent} isOpen={newOpen} onOpenChange={setNewOpen} />
+      <NewTaskDialog isOpen={newOpen} onOpenChange={setNewOpen} onStart={agent.startTask} />
       <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} />
     </AppShell></Card>
   )
