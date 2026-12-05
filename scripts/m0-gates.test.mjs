@@ -63,4 +63,10 @@ describe('formatReport', () => {
     expect(lines[4]).toMatch(/^FAIL\s+G4 budget: /)
     expect(lines[6]).toBe('M0 gates: 3 PASS, 1 FAIL, 2 BLOCKED')
   })
+
+  test('the status column is separated from the gate id, even for BLOCKED', () => {
+    const lines = formatReport(decideGates(green)).split('\n')
+    expect(lines.find((l) => l.startsWith('BLOCKED'))).toMatch(/^BLOCKED G1 /)
+    expect(lines.every((l) => !/^(PASS|FAIL|BLOCKED)G/.test(l))).toBe(true)
+  })
 })

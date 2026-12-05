@@ -40,7 +40,7 @@ export function decideGates({ tests, hostile, sentinel, budget, inferenceKey }) 
 }
 
 export function formatReport(rows) {
-  const lines = rows.map((r) => `${r.status.padEnd(7)}${r.id} ${r.title}: ${r.detail}`)
+  const lines = rows.map((r) => `${r.status.padEnd(8)}${r.id} ${r.title}: ${r.detail}`)
   const count = (s) => rows.filter((r) => r.status === s).length
   lines.push(`M0 gates: ${count('PASS')} PASS, ${count('FAIL')} FAIL, ${count('BLOCKED')} BLOCKED`)
   return lines.join('\n')
