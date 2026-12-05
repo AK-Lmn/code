@@ -10,11 +10,11 @@ The launcher prints a one-time link, `http://127.0.0.1:<port>/index.html#<token>
 
 ### No project directory argument
 
-The launcher uses the working directory as the project root. `bun bin/flisk-code.ts <dir>` is an error (`unexpected argument`). Run `cd <project>` first.
+The launcher uses the working directory as the project root unless you pass one optional `[dir]`. A second word is an error (`unexpected argument`, exit 2), and so is a path that is not a folder (`not a project folder`, exit 2). `cd <project>` first, or pass the folder.
 
-### No smoke script
+### Smoke script needs a person for the write
 
-`bin/smoke.ts` and `bin/smoke.ts --mock` do not exist. Readiness checks are `bun test`, `node scripts/check-budget.mjs`, `bun bin/flisk-code.ts doctor` and `node scripts/m0-gates.mjs`.
+`bun bin/smoke.ts --mock` exists. It runs one Ask-mode task against the mock provider on a temp project. The task writes a file, so the run stops at the `write_file` approval card, which the smoke never decides. It fails after 120 seconds with `FAIL agent idle` and exits 1. It is not an unattended green check. The unattended readiness checks are `bun test`, `node scripts/check-budget.mjs`, `bun bin/flisk-code.ts doctor` and `node scripts/m0-gates.mjs`.
 
 ### `version` exits 1
 
