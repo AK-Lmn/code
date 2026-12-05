@@ -221,14 +221,15 @@ describe('loadGitPanel', () => {
     const { read, calls } = fakeRead({ status: fail('not a git repository') })
     const panel = await loadGitPanel(read)
     expect(panel).toEqual({ ok: false, reason: 'status: not a git repository', sensitive: [] })
-    expect(calls.map((c) => c.sub)).toEqual(['status'])
+    // The three reads start together; the status failure still decides the reason.
+    expect(calls.map((c) => c.sub)).toEqual(['status', 'branch', 'diff'])
   })
 
-  test('a failed branch call stops before the diff', async () => {
+  test('a failed branch call is reported, and the diff read runs alongside it', async () => {
     const { read, calls } = fakeRead({ status: ok('## main\n'), branch: fail('refused: repo config') })
     const panel = await loadGitPanel(read)
     expect(panel).toMatchObject({ ok: false, reason: 'branch: refused: repo config' })
-    expect(calls.map((c) => c.sub)).toEqual(['status', 'branch'])
+    expect(calls.map((c) => c.sub)).toEqual(['status', 'branch', 'diff'])
   })
 
   test('a failed diff call returns the failure', async () => {

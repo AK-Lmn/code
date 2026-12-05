@@ -32,20 +32,62 @@ export function lines(text: string): string[] {
   return parts
 }
 
+// Length of the longest common subsequence, two rolling rows (O(n*m) time, O(m) memory). Lines are compared as ids.
+function lcsLength(a: Uint32Array, b: Uint32Array): number {
+  if (a.length === 0 || b.length === 0) return 0
+  let prev = new Uint32Array(b.length + 1)
+  let cur = new Uint32Array(b.length + 1)
+  for (let i = 1; i <= a.length; i++) {
+    cur[0] = 0
+    const ai = a[i - 1]
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = ai === b[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1])
+    }
+    const t = prev
+    prev = cur
+    cur = t
+  }
+  return prev[b.length]
+}
+
 // Simple line diff via longest common subsequence: added = lines only in after, removed = lines only in before.
 export function lineDiff(before: string, after: string): { added: number; removed: number } {
   const a = lines(before)
   const b = lines(after)
-  let prev = new Array<number>(b.length + 1).fill(0)
-  for (let i = 1; i <= a.length; i++) {
-    const cur = new Array<number>(b.length + 1).fill(0)
-    for (let j = 1; j <= b.length; j++) {
-      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1])
-    }
-    prev = cur
+  // Leading and trailing common lines belong to some longest common subsequence, so they are dropped before the LCS.
+  let lo = 0
+  while (lo < a.length && lo < b.length && a[lo] === b[lo]) lo++
+  let hiA = a.length
+  let hiB = b.length
+  while (hiA > lo && hiB > lo && a[hiA - 1] === b[hiB - 1]) {
+    hiA--
+    hiB--
   }
-  const common = prev[b.length]
-  return { added: b.length - common, removed: a.length - common }
+  // Each distinct line gets one integer id, so the inner loop compares numbers instead of strings.
+  const ids = new Map<string, number>()
+  const id = (s: string) => {
+    let v = ids.get(s)
+    if (v === undefined) ids.set(s, (v = ids.size + 1))
+    return v
+  }
+  const x = Uint32Array.from(a.slice(lo, hiA), id)
+  const y = Uint32Array.from(b.slice(lo, hiB), id)
+  const common = lcsLength(x, y)
+  return { added: y.length - common, removed: x.length - common }
+}
+
+// Per-file diffs are a pure function of the two byte strings, so they are cached by their hashes. A poll of an
+// unchanged task then costs a read and a hash, not a fresh LCS. Bounded: the cache is cleared when it fills.
+const DIFF_CACHE_MAX = 256
+const diffCache = new Map<string, { added: number; removed: number }>()
+function fileDiff(before: Buffer | null, after: Buffer | null): { added: number; removed: number } {
+  const key = `${before ? sha(before) : '-'}|${after ? sha(after) : '-'}`
+  const hit = diffCache.get(key)
+  if (hit) return hit
+  const d = lineDiff(before ? before.toString('utf8') : '', after ? after.toString('utf8') : '')
+  if (diffCache.size >= DIFF_CACHE_MAX) diffCache.clear()
+  diffCache.set(key, d)
+  return d
 }
 
 // Entries for one task, newest first: by write seq, with journal file mtime only as the tie-break for older entries.
@@ -74,7 +116,7 @@ function summarize(task: string, entries: Entry[]): ChangeSummary {
     const after = readOptional(e.path)
     if (before === null && after === null) continue
     if (before !== null && after !== null && before.equals(after)) continue
-    const d = lineDiff(before ? before.toString('utf8') : '', after ? after.toString('utf8') : '')
+    const d = fileDiff(before, after)
     files.push({ path: e.path, added: d.added, removed: d.removed })
   }
   return {

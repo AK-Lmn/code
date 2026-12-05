@@ -137,11 +137,14 @@ export async function loadGitPanel(read: GitRead): Promise<GitPanelData> {
     return r.ok ? { ok: true, stdout: r.stdout } : { ok: false, reason: `${label}: ${r.reason}` }
   }
 
-  const status = await run('status', { sub: 'status', flags: ['-s', '-b'] })
+  // The three reads are independent, so they run concurrently; the first failure in call order still decides the reason.
+  const [status, branch, diff] = await Promise.all([
+    run('status', { sub: 'status', flags: ['-s', '-b'] }),
+    run('branch', { sub: 'branch', flags: ['--show-current'] }),
+    run('diff', { sub: 'diff', flags: ['--numstat', '--no-renames'] }),
+  ])
   if (!status.ok) return { ok: false, reason: status.reason, sensitive: [...sensitive] }
-  const branch = await run('branch', { sub: 'branch', flags: ['--show-current'] })
   if (!branch.ok) return { ok: false, reason: branch.reason, sensitive: [...sensitive] }
-  const diff = await run('diff', { sub: 'diff', flags: ['--numstat', '--no-renames'] })
   if (!diff.ok) return { ok: false, reason: diff.reason, sensitive: [...sensitive] }
 
   const parsed = parseStatus(status.stdout)
