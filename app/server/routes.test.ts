@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { start } from './index'
 import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
+import { ASTRYX_STYLE_HASHES } from './static'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -12,7 +13,7 @@ const fakeFetch = (async (_u: any, init: any) => {
   sentAuth = init.headers.authorization
   return Response.json({ model: 'm', choices: [{ message: { content: `echo ${sentAuth}` } }] })
 }) as unknown as typeof fetch
-const s = start(0, { keyPath, fetch: fakeFetch })
+const s = start(0, { keyPath, fetch: fakeFetch, dataDir: mkdtempSync(join(tmpdir(), 'fcr-data-')) })
 afterAll(() => s.server.stop(true))
 const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
@@ -32,7 +33,8 @@ test('PUT key stores it without echoing; chat uses it and redacts it from output
 test('chat route serves the exact CSP and frame headers', async () => {
   const r = await call('/', 'GET')
   expect(r.headers.get('content-security-policy')).toBe(
-    "default-src 'self'; script-src 'self'; img-src 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'",
+    "default-src 'self'; script-src 'self'; img-src 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'" +
+      `; style-src 'self' ${ASTRYX_STYLE_HASHES.map((h) => `'${h}'`).join(' ')}`,
   )
   expect(r.headers.get('x-frame-options')).toBe('DENY')
   expect(r.headers.get('cache-control')).toBe('no-store')

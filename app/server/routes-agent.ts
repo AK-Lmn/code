@@ -3,11 +3,20 @@
 // imports the executor and never touches the filesystem directly. GET /api/approvals is the ADR-109 Decision 6 re-plan.
 // Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
 import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import type { Mode } from '../../packages/core/src/gate'
 import type { Goal, GoalInput } from '../../packages/core/src/goal'
 import type { ChangeSummary, UndoResult } from '../../packages/core/src/undo'
 import type { Message, PendingApproval } from '../../packages/core/src/session'
 import { payloadHash } from './approval'
+
+function realpathOrSelf(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
 
 export interface AgentSession {
   readonly id: string
@@ -145,8 +154,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       const summaryOut = deps.undo.listChanges(deps.journalDir, task)
       const root = deps.projectRoot
       if (!root) return json(summaryOut)
-      const prefix = root.endsWith('/') ? root : `${root}/`
-      const files = summaryOut.files.map((f) => (f.path.startsWith(prefix) ? { ...f, path: f.path.slice(prefix.length) } : f))
+      // Journal paths are real paths; the project root may be a symlinked form of it (macOS /var -> /private/var).
+      const forms = new Set([root, realpathOrSelf(root)])
+      const prefixes = [...forms].map((r) => (r.endsWith('/') ? r : `${r}/`))
+      const files = summaryOut.files.map((f) => {
+        const hit = prefixes.find((pre) => f.path.startsWith(pre))
+        return hit ? { ...f, path: f.path.slice(hit.length) } : f
+      })
       return json({ ...summaryOut, files })
     }
     if (req.method === 'POST') {
