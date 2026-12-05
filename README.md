@@ -1,24 +1,131 @@
+<div align="center"><a name="readme-top"></a>
+
+[![flisk-code: plan first, then approve](docs/images/banner.png)](https://github.com/flisk-sh/code)
+
 # flisk-code
 
-flisk-code is a lean, local coding agent for flisk-sh. It runs on your machine, works in one project folder (the folder you start it from), and talks to one model provider, flisk-inference. It has a task sidebar, a transcript, read tools, a read-only Git panel, and a composer with a permission mode.
+**A lean coding agent that stays in your folder**
 
-Runtime: Bun and TypeScript. There are zero runtime dependencies.
-
-Status: early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps are listed in [docs/known-limits.md](docs/known-limits.md).
-
-## Quick start
-
-Requires Bun. Full steps are in [docs/quickstart.md](docs/quickstart.md).
+flisk-code runs on your machine and works in the one project folder you start it from.<br/>
+It talks to one model provider, flisk-inference, and asks before it writes or runs anything.
 
 ```sh
-bun test                        # run the test suite (bun:test)
-node scripts/check-budget.mjs   # check the budget caps in budget/budget.json
-bun bin/flisk-code.ts start     # start the local server on 127.0.0.1 (start is the default command)
-bun bin/flisk-code.ts doctor    # check the budget file, the launch port and the key file permissions
-bun bin/flisk-code.ts version   # print the version from package.json (exits 1 until package.json has a version field)
+git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bin/flisk-code.ts
 ```
 
-The agent works in the `[dir]` you pass, or the directory you run the launcher from. Start flags:
+**English** · [Quickstart](docs/quickstart.md) · [Known limits](docs/known-limits.md) · [Architecture](docs/architecture.md) · [Feedback](https://github.com/flisk-sh/code/issues) · [Discord](https://discord.gg/qMu5Xn8Kaq) · [Sponsor](https://github.com/sponsors/flisk-sh)
+
+<!-- SHIELD GROUP -->
+
+[![Discord](https://img.shields.io/badge/discord-join-5865F2?labelColor=black&logo=discord&logoColor=white&style=flat-square)](https://discord.gg/qMu5Xn8Kaq)
+[![Sponsor](https://img.shields.io/badge/sponsor-flisk--sh-ea4aaa?labelColor=black&logo=githubsponsors&logoColor=white&style=flat-square)](https://github.com/sponsors/flisk-sh)
+[![CI](https://img.shields.io/github/actions/workflow/status/flisk-sh/code/ci.yml?label=ci&labelColor=black&style=flat-square)](https://github.com/flisk-sh/code/actions/workflows/ci.yml)
+[![Last commit](https://img.shields.io/github/last-commit/flisk-sh/code?color=ff7a3d&labelColor=black&style=flat-square)](https://github.com/flisk-sh/code/commits)
+[![Stars](https://img.shields.io/github/stars/flisk-sh/code?color=ffcb47&labelColor=black&style=flat-square)](https://github.com/flisk-sh/code/stargazers)
+[![Forks](https://img.shields.io/github/forks/flisk-sh/code?color=8ae8ff&labelColor=black&style=flat-square)](https://github.com/flisk-sh/code/network/members)
+[![Issues](https://img.shields.io/github/issues/flisk-sh/code?color=ff80eb&labelColor=black&style=flat-square)](https://github.com/flisk-sh/code/issues)
+
+**Share flisk-code**
+
+[![][share-x-shield]][share-x-link]
+[![][share-telegram-shield]][share-telegram-link]
+[![][share-reddit-shield]][share-reddit-link]
+[![][share-linkedin-shield]][share-linkedin-link]
+
+</div>
+
+<details>
+<summary><kbd>Table of contents</kbd></summary>
+
+- [👋🏻 Getting Started & Join Our Community](#-getting-started--join-our-community)
+  - [Prerequisites](#prerequisites)
+  - [Quick start](#quick-start)
+  - [Usage and start flags](#usage-and-start-flags)
+  - [Configuration](#configuration)
+  - [Examples](#examples)
+- [✨ Features](#-features)
+  - [`Step 1` Start it in your project folder](#step-1-start-it-in-your-project-folder)
+  - [`Step 2` Plan first, then approve each action](#step-2-plan-first-then-approve-each-action)
+  - [`Step 3` Review the change, then undo it](#step-3-review-the-change-then-undo-it)
+- [🔐 Security model](#-security-model)
+- [🔄 Switching from Claude Code](#-switching-from-claude-code)
+- [📖 Documentation](#-documentation)
+- [🛠 Troubleshooting](#-troubleshooting)
+- [🗺 Roadmap](#-roadmap)
+- [🤝 Contributing](#-contributing)
+- [❤️ Sponsor](#️-sponsor)
+- [📝 License](#-license)
+
+<br/>
+
+</details>
+
+<br/>
+
+## 👋🏻 Getting Started & Join Our Community
+
+### What is flisk-code?
+
+flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a transcript, read tools, a read-only Git panel, and a composer with a permission mode. The runtime is Bun and TypeScript, with zero runtime dependencies.
+
+**Status:** early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps are listed in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
+
+### Prerequisites
+
+- **Bun.** The repo does not pin a version; check yours with `bun --version`. Bun 1.4.4 passes the full suite.
+- **Node.js.** Only for `node scripts/check-budget.mjs`. The launcher itself runs on Bun.
+- **macOS or Linux.** `--open` uses `open` on macOS and `xdg-open` on Linux, and prints the URL elsewhere.
+
+### Quick start
+
+The full steps are in [docs/quickstart.md](docs/quickstart.md).
+
+```sh
+git clone https://github.com/flisk-sh/code flisk-code
+cd flisk-code
+bun test                        # run the test suite (bun:test)
+node scripts/check-budget.mjs   # check the budget caps in budget/budget.json
+bun bin/flisk-code.ts doctor    # check the budget file, the launch port and the key file permissions
+bun bin/flisk-code.ts start     # start the local server on 127.0.0.1 (start is the default command)
+```
+
+The agent works in the `[dir]` you pass, or the directory you run the launcher from. To work on your own project, start it from that folder:
+
+```sh
+cd ~/your-project
+bun /path/to/flisk-code/bin/flisk-code.ts
+```
+
+The launcher prints a one-time link and opens nothing until you ask it to:
+
+```text
+flisk-code listening on http://127.0.0.1:PORT
+project: /home/you/your-project
+one-time launch link (works once; printed to this terminal only): http://127.0.0.1:PORT/index.html#TOKEN
+approvals: http://127.0.0.1:PORT2/#SECRET  (terminal only; open to approve or deny agent actions)
+```
+
+Open the launch link once, then paste your inference key in the app.
+
+| [![Discord](https://img.shields.io/badge/discord-join-5865F2?labelColor=black&logo=discord&logoColor=white&style=for-the-badge)](https://discord.gg/qMu5Xn8Kaq) | Join the Flisk Discord to ask a question, get help picking a task, or talk to other people running Flisk. |
+| :--- | :--- |
+| [![Sponsor](https://img.shields.io/badge/sponsor-flisk--sh-ea4aaa?labelColor=black&logo=githubsponsors&logoColor=white&style=for-the-badge)](https://github.com/sponsors/flisk-sh) | Sponsors pay for the work behind Flisk: releases, the demo that must always run, and answers to your issues. |
+
+> [!IMPORTANT]
+>
+> **Star us** to get every release as it ships ⭐️
+
+[![Star flisk-code on GitHub](docs/images/star.png)](https://github.com/flisk-sh/code/stargazers)
+
+<details>
+  <summary><kbd>Star History</kbd></summary>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=flisk-sh%2Fcode&theme=dark&type=Date">
+    <img width="100%" src="https://api.star-history.com/svg?repos=flisk-sh%2Fcode&type=Date">
+  </picture>
+</details>
+
+### Usage and start flags
 
 - `[dir]`: optional project folder.
 - `--port <0-65535>`: listen port.
@@ -29,15 +136,107 @@ The agent works in the `[dir]` you pass, or the directory you run the launcher f
 
 `--base-url` and `--model` only set the first-run defaults. Once you save provider settings in the app, `~/.flisk-code/provider.json` wins over these flags, so a later launch with different flags keeps the saved provider. Change it in the app's settings, or delete that file to go back to the flags.
 
-Example, OpenRouter (run it from your project folder, with the launcher path from the quickstart): `bun /path/to/flisk-code/bin/flisk-code.ts --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key`.
+### Configuration
+
+flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can also be changed in the app's settings.
+
+![Settings, Providers: use for chat, base URL, API key and model](docs/images/app-providers.png)
+
+| Setting | Where | What it changes |
+| --- | --- | --- |
+| `FLISK_INFERENCE_URL` | env, or `--base-url` | Inference endpoint (https, or http on localhost). |
+| `FLISK_KEY_FILE` | env, or `--key-file` | Key file path. Must be mode 600. |
+| `--model <id>` | flag | Model id to request. Default `flisk-wolf-chat`. |
+| `~/.flisk-code/provider.json` | file, saved from the app | Wins over `--base-url` and `--model` once saved. |
+| `~/.flisk-code/key` | file, mode 600 | The inference key, or paste it in the app. |
+
+### Examples
+
+OpenRouter instead of flisk-inference (run it from your project folder, with the launcher path from the quickstart): `bun /path/to/flisk-code/bin/flisk-code.ts --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key`.
 
 `FLISK_INFERENCE_KEY` is NOT read by the app. Paste the key in the UI, or write it to `~/.flisk-code/key` with mode 600.
 
-## Switching from Claude Code
+## ✨ Features
 
-Chat works. Tools run through a `<tool>` text protocol fallback, because current flisk-wolf models ignore native `tool_calls`. Ask-mode writes are approved on a separate page whose link the launcher prints in the terminal. See [known limits](docs/known-limits.md).
+<div align="center">
 
-## Security model
+### Small enough to read, strict enough to trust
+
+Everything the agent does happens in your folder, and anything that changes it waits for you.
+
+<sub>WHAT IT DOES</sub>
+
+</div>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>📁 One project folder</b><br/>
+      Works only in the folder you start it from. It has read tools, a task sidebar and a transcript.
+    </td>
+    <td width="50%" valign="top">
+      <b>🛡 Permission gate</b><br/>
+      Plan mode reads only. Ask mode waits for your approval on every write and every shell call.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>↩️ Undo per task</b><br/>
+      File writes are journaled, so a finished task can be rolled back with one request.
+    </td>
+    <td width="50%" valign="top">
+      <b>🔒 Local first</b><br/>
+      The server binds to 127.0.0.1 and nothing else. Your key sits in one file with mode 0600.
+    </td>
+  </tr>
+</table>
+
+### `Step 1` Start it in your project folder
+
+Run the launcher from your project. flisk-code listens on a free loopback port and prints a one-time link. Open it and the app loads with your folder and its Git branch in the header.
+
+![Step 1: the flisk-code home screen with the project folder and its Git branch in the header](docs/images/feature-1.png)
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+### `Step 2` Plan first, then approve each action
+
+The composer has two modes, and the default is **Plan**. Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`.
+
+| Mode | Reads | Writes (`write_file`, `edit_file`, `git_write`, `web_fetch`) | Shell (`run_command`) |
+| --- | --- | --- | --- |
+| Plan (default) | run automatically | denied | denied |
+| Ask | run automatically | each call waits for an approval card | each call waits for an approval card |
+
+![Step 2: an approval card for write_file with the exact path and content, and Approve and Deny buttons](docs/images/feature-2.png)
+
+<sub>Screenshots 2 and 3 were taken against the repo's scripted mock provider (`scripts/mock-inference.ts`), so the model name and the reply text are the mock's.</sub>
+
+In Ask mode each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only.
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+### `Step 3` Review the change, then undo it
+
+When a task finishes, the transcript shows which files changed and by how much, with an **Undo** button. File writes are recorded in a pre-image journal under `~/.flisk-code`. `GET /api/undo?task=<id>` lists the files a task changed, and `POST /api/undo` with `{"task": "<id>"}` restores them. If undo cannot restore cleanly it refuses with `409` and a `reason`. It covers recorded file writes only, not shell commands or web fetches.
+
+![Step 3: a finished task with 1 file changed, +4 -0, and an Undo button](docs/images/feature-3.png)
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🔐 Security model
 
 - **Loopback only.** The server binds to 127.0.0.1 and nothing else. The request guard checks the Host header, the Origin header when present, Fetch-Metadata, and a per-launch token. Source: `app/server/guard.ts`. Decisions: [ADR-101](docs/adr/0101-local-web-app-on-loopback.md), [ADR-121](docs/adr/0121-host-origin-cookie-exchange.md).
 - **Permission gate.** A pure function maps the mode and the tool class (read, write, shell) to `auto`, `card` or `deny`. Plan mode never auto-runs or cards a write. Source: `packages/core/src/gate.ts`. Decisions: [ADR-103](docs/adr/0103-two-tool-classes-pure-gate.md), [ADR-104](docs/adr/0104-plan-mode-read-only-schema.md).
@@ -47,7 +246,23 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - **No tokens in logs.** The launcher never prints or logs the bearer token, and the launcher prints the one-time launch link `http://127.0.0.1:PORT/index.html#token` to the terminal only. The token sits in the URL fragment and works once. Source: `bin/flisk-code.ts`.
 - **Known residual.** Approved commands can still reach same-user secrets until an OS sandbox exists. See [ADR-119](docs/adr/0119-run-command-residual-same-user-secrets.md) and [SECURITY.md](SECURITY.md).
 
-## Documentation
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🔄 Switching from Claude Code
+
+Chat works. Tools run through a `<tool>` text protocol fallback, because current flisk-wolf models ignore native `tool_calls`. Ask-mode writes are approved on a separate page whose link the launcher prints in the terminal. See [known limits](docs/known-limits.md).
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 📖 Documentation
 
 - [Quickstart](docs/quickstart.md): install, launch, key, readiness checks, permission modes, approvals and undo.
 - [Known limits](docs/known-limits.md): what is not supported yet compared with Claude Code, and the security residuals.
@@ -55,7 +270,8 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [Architecture](docs/architecture.md): module map, data flow and invariants.
 - [ADR index](docs/adr/README.md): status, implementing files and tests for each decision.
 
-Architecture decision records:
+<details>
+<summary><kbd>Architecture decision records</kbd></summary>
 
 - [ADR-101](docs/adr/0101-local-web-app-on-loopback.md) Local web app and CLI on loopback
 - [ADR-102](docs/adr/0102-budgets-in-budget-json.md) Budgets in budget.json
@@ -82,6 +298,72 @@ Architecture decision records:
 - [ADR-123](docs/adr/0123-astryx-react-ui.md) Astryx (React) UI as a pre-built bundle
 - [ADR-124](docs/adr/0124-hosted-code-flisk-si.md) Hosted code.flisk.si, signed in through login.flisk.si (proposed)
 
-## Contributing
+</details>
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🛠 Troubleshooting
+
+| What you see | Why, and what to do |
+| --- | --- |
+| The launch link opens a `403` page | The link works once, and the bare `http://127.0.0.1:<port>/` URL returns `403` by design. Restart the launcher to get a new link. |
+| `unexpected argument` or `not a project folder` (exit 2) | The launcher takes at most one optional `[dir]`, and it must be a folder. `cd` into the project first, or pass the folder. |
+| `doctor` reports a FAIL for the key file | The key file mode is too wide. Run `chmod 600 ~/.flisk-code/key`. |
+| `bun bin/flisk-code.ts version` exits 1 with `no version field` | It prints the version from `package.json`, which has no `version` field yet. Expected until it gets one. |
+| `bun bin/smoke.ts --mock` fails after 120 seconds with `FAIL agent idle` | Its one task writes a file and stops at an approval card only a person can decide. Use `bun test` and `doctor` as the unattended checks. |
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 🗺 Roadmap
+
+The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.md). What is missing compared with Claude Code (streaming replies, long-context compaction, skills, MCP, subagents, autonomous mode) is listed in [known limits](docs/known-limits.md). Nothing there is a promise of a date.
+
+## 🤝 Contributing
 
 Budgets are capped in `budget/budget.json` and enforced by `scripts/check-budget.mjs`. Caps rise only through a maintainer-gated change. Keep `bun test` green before you open a change.
+
+<a href="https://github.com/flisk-sh/code/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=flisk-sh/code">
+</a>
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## ❤️ Sponsor
+
+Sponsors pay for the work behind Flisk: releases, the demo that must always run, and answers to your issues. Sponsoring goes to the flisk-sh organization, and this repository shows the same Sponsor button on GitHub.
+
+[![Sponsor flisk-sh on GitHub](https://img.shields.io/badge/sponsor-flisk--sh%20on%20GitHub-ea4aaa?labelColor=black&logo=githubsponsors&logoColor=white&style=for-the-badge)](https://github.com/sponsors/flisk-sh) [![Join the Flisk Discord](https://img.shields.io/badge/discord-join-5865F2?labelColor=black&logo=discord&logoColor=white&style=for-the-badge)](https://discord.gg/qMu5Xn8Kaq)
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
+## 📝 License
+
+There is no license file in this repository yet, so no license is granted. Third-party notices are in [NOTICE.md](NOTICE.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+<!-- LINK GROUP -->
+
+[back-to-top]: https://img.shields.io/badge/-BACK_TO_TOP-151515?style=flat-square
+[share-linkedin-link]: https://linkedin.com/feed?shareActive=true&text=flisk-code%3A%20a%20lean%20local%20coding%20agent%20https%3A%2F%2Fgithub.com%2Fflisk-sh%2Fcode
+[share-linkedin-shield]: https://img.shields.io/badge/-share%20on%20linkedin-black?labelColor=black&logo=linkedin&logoColor=white&style=flat-square
+[share-reddit-link]: https://www.reddit.com/submit?title=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fgithub.com%2Fflisk-sh%2Fcode
+[share-reddit-shield]: https://img.shields.io/badge/-share%20on%20reddit-black?labelColor=black&logo=reddit&logoColor=white&style=flat-square
+[share-telegram-link]: https://t.me/share/url?text=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fgithub.com%2Fflisk-sh%2Fcode
+[share-telegram-shield]: https://img.shields.io/badge/-share%20on%20telegram-black?labelColor=black&logo=telegram&logoColor=white&style=flat-square
+[share-x-link]: https://x.com/intent/tweet?text=flisk-code%3A%20a%20lean%20local%20coding%20agent&url=https%3A%2F%2Fgithub.com%2Fflisk-sh%2Fcode
+[share-x-shield]: https://img.shields.io/badge/-share%20on%20x-black?labelColor=black&logo=x&logoColor=white&style=flat-square
