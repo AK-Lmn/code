@@ -56,7 +56,7 @@ Save the key in one of these ways:
 
 ```sh
 chmod 600 ~/.flisk-code/openrouter-key
-flisk-code --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key
+bun /path/to/flisk-code/bin/flisk-code.ts --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key
 ```
 
 Key rules: 8 to 200 characters from letters, digits, `_`, `.` and `-`. Anything else is refused as an invalid key.

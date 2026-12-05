@@ -27,7 +27,7 @@ The agent works in the `[dir]` you pass, or the directory you run the launcher f
 - `--model <id>`: model id to request.
 - `--key-file <path>`: inference key file (`~` is expanded; must be mode 600); env `FLISK_KEY_FILE`.
 
-Example, OpenRouter: `flisk-code --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key`.
+Example, OpenRouter (run it from your project folder, with the launcher path from the quickstart): `bun /path/to/flisk-code/bin/flisk-code.ts --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key`.
 
 `FLISK_INFERENCE_KEY` is NOT read by the app. Paste the key in the UI, or write it to `~/.flisk-code/key` with mode 600.
 
