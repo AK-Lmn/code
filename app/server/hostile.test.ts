@@ -9,7 +9,7 @@ import { start } from './index'
 import { guard } from './guard'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-hostile-')), 'key')
-const s = start(0, { keyPath, fetch: (async () => Response.json({ model: 'm', choices: [] })) as unknown as typeof fetch })
+const s = start(0, { keyPath, dataDir: mkdtempSync(join(tmpdir(), 'fcr-hostile-data-')), fetch: (async () => Response.json({ model: 'm', choices: [] })) as unknown as typeof fetch })
 afterAll(() => s.server.stop(true))
 
 const port = Number(new URL(s.url).port)
@@ -123,7 +123,7 @@ test('13. a forged session cookie is 403 on API routes, and the launch token is 
 })
 
 // Unit tests of guard(): Host, Origin, token and Sec-Fetch-Site decisions without a server.
-const gs = start(0)
+const gs = start(0, { dataDir: mkdtempSync(join(tmpdir(), 'fcr-hostile-gs-')) })
 afterAll(() => gs.server.stop(true))
 const get = (h: Record<string, string>) => fetch(gs.url, { headers: h })
 const ok = { authorization: `Bearer ${gs.token}` }

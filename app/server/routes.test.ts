@@ -12,7 +12,7 @@ const fakeFetch = (async (_u: any, init: any) => {
   sentAuth = init.headers.authorization
   return Response.json({ model: 'm', choices: [{ message: { content: `echo ${sentAuth}` } }] })
 }) as unknown as typeof fetch
-const s = start(0, { keyPath, fetch: fakeFetch })
+const s = start(0, { keyPath, fetch: fakeFetch, dataDir: mkdtempSync(join(tmpdir(), 'fcr-data-')) })
 afterAll(() => s.server.stop(true))
 const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
