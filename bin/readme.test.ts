@@ -72,6 +72,14 @@ describe('README content', () => {
   })
 })
 
+describe('docs do not hard-code test counts', () => {
+  test('README and quickstart state no pass count (run bun test instead)', () => {
+    for (const file of [README, join(ROOT, 'docs', 'quickstart.md')]) {
+      expect(readFileSync(file, 'utf8')).not.toMatch(/(?<![\d.])\d[\d,]*\s+(tests?\s+)?pass(ed|es)?\b/)
+    }
+  })
+})
+
 describe('README links', () => {
   test('every relative link resolves to an existing file', () => {
     const links = relativeLinks(text)
