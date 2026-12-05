@@ -1,7 +1,7 @@
 // End-to-end over HTTP: the real index.ts server, the agent loop, the executor, the journal and the approval
 // origin. Inference is a scripted fake fetch. No network, no real key.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveKey } from '../../packages/core/src/keystore'
@@ -105,7 +105,8 @@ describe('ask mode', () => {
     expect(existsSync(join(dataDir, 'journal'))).toBe(true)
 
     const changes = (await (await api(`/api/undo?task=${task.id}`)).json()) as { files: { path: string; added: number }[] }
-    expect(changes.files.map((f) => f.path)).toContain(join(realpathSync(root), 'notes.txt'))
+    // With a projectRoot, GET /api/undo reports project-relative paths (routes-agent.ts strips the root prefix).
+    expect(changes.files.map((f) => f.path)).toContain('notes.txt')
 
     const undone = await api('/api/undo', 'POST', { task: task.id })
     expect(undone.status).toBe(200)
