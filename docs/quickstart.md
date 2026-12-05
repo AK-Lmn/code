@@ -82,7 +82,7 @@ Run these in order. Each one is a real command in this repo.
 
 `bun bin/flisk-code.ts version` currently exits 1 with `no version field in package.json`. That is expected until `package.json` gets a `version` field.
 
-There is no smoke script. `bin/smoke.ts` and its `--mock` flag do not exist in this repo. Use the table above instead.
+`bun bin/smoke.ts --mock` exists, but it is not an unattended check. Its one task writes a file, so it stops at a `write_file` approval card that only a person can decide, and it fails after 120 seconds with `FAIL agent idle`. Use the table above for the unattended checks.
 
 ## 7. Permission modes
 
