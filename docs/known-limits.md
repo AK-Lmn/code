@@ -10,7 +10,7 @@ The launcher prints a one-time link, `http://127.0.0.1:<port>/index.html#<token>
 
 ### No project directory argument
 
-The launcher uses the working directory as the project root. `bun bin/flisk-code.ts <dir>` is an error (`unexpected argument`). Run `cd <project>` first.
+The launcher uses the working directory as the project root unless you pass one optional `[dir]`. A second word is an error (`unexpected argument`, exit 2), and so is a path that is not a folder (`not a project folder`, exit 2). `cd <project>` first, or pass the folder.
 
 ### No smoke script
 
