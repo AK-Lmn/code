@@ -4,7 +4,7 @@ This page takes you from a clone to a running agent on your machine. Read [known
 
 ## 1. Requirements
 
-- **Bun.** The repo does not pin a Bun version. Check yours with `bun --version`. Bun 1.4.5 is the version the test suite was last run with.
+- **Bun.** The repo does not pin a Bun version. Check yours with `bun --version`. Bun 1.4.4 passed the full suite on `main` at commit 2952049 (1334 pass, 0 fail).
 - **Node.js.** Only for `node scripts/check-budget.mjs` and `node scripts/m0-gates.mjs`. The launcher itself runs on Bun.
 - macOS or Linux. The `--open` flag uses `open` on macOS and `xdg-open` on Linux and prints the URL elsewhere.
 
