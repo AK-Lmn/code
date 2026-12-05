@@ -10,7 +10,7 @@ Legend:
 
 | ADR | Title | Status | Implemented by | Tests (pass / fail) | Owner decision needed |
 |---|---|---|---|---|---|
-| 101 | Local web app and CLI on 127.0.0.1, no Electron or Tauri | Proposed | `app/server/index.ts`, `app/server/guard.ts` (`bin/flisk-code.ts` not yet in repo) | `app/server/guard.test.ts` 12/0, `app/server/hostile.test.ts` 11/0 (2 todo) | yes: accept the decision (plan s17); desktop wrapper after M4 needs a new ADR |
+| 101 | Local web app and CLI on 127.0.0.1, no Electron or Tauri | Proposed | `app/server/index.ts`, `app/server/guard.ts`, `bin/flisk-code.ts` | `app/server/guard.test.ts` 12/0, `app/server/hostile.test.ts` 11/0 (2 todo) | yes: accept the decision (plan s17); desktop wrapper after M4 needs a new ADR |
 | 102 | Budgets in budget.json, with maintainer-gated growth | Proposed | `budget/budget.json`, `scripts/check-budget.mjs`, `.github/workflows/ci.yml` | `scripts/check-budget.test.mjs` (not run here) | yes: named CODEOWNERS and who may apply `budget-increase` (s13 item 7); web bundle cap value |
 | 103 | Two tool classes (R and W) with a pure gate | Proposed | `packages/core/src/gate.ts`, `packages/core/src/tools/registry.ts`, `packages/core/src/loop.ts` | `packages/core/src/tools/registry.test.ts` 6/0, `packages/core/src/matrix.test.ts` 7/0, `packages/core/src/loop.test.ts` 12/0 | yes: O-3, whether Autonomous auto-writes (T3, T4) are allowed (s13) |
 | 104 | Plan mode sends the model a read-only tool schema | Proposed | `packages/core/src/tools/schema.ts`, `packages/core/src/modes.ts` | `packages/core/src/modes.test.ts` 12/0, `packages/core/src/matrix.test.ts` 7/0 | yes: Q1, whether the 60-case corpus includes Plan cases; Q2, a turn limit for repeated W denials |
@@ -39,5 +39,5 @@ Legend:
 - ADR-111 conflicts with the code: the repo runs Bun for tests and dev, while the ADR decides Node LTS and Vitest. The ADR text itself flags this for M0 exit.
 - ADR-106 is implemented, but its G3 sentinel and route tests fail in the current run (5 failing tests across `sentinel.test.ts` and `routes.test.ts`).
 - ADR-121 cookie exchange and the SSE route are not implemented; `hostile.test.ts` marks those cases `test.todo`.
-- ADR-101 and ADR-105 name `bin/flisk-code.ts` and `minter.ts`; neither file exists in the current tree.
+- ADR-101 names `bin/flisk-code.ts`, which is tracked in the repo. ADR-105 names `minter.ts`, which is not in the repo; the minter is `mint()` in `app/server/approval.ts`.
 - Every ADR is `Proposed` and carries an owner question, so the `Owner decision needed` column is `yes` for all 22.
