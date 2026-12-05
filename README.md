@@ -1,6 +1,6 @@
 <div align="center"><a name="readme-top"></a>
 
-[![flisk-code: a lean coding agent that runs on your machine, in one folder, and asks before it writes](docs/images/banner.png)](https://github.com/flisk-sh/code)
+[![flisk-code: plan first, then approve](docs/images/banner.png)](https://github.com/flisk-sh/code)
 
 # flisk-code
 
@@ -46,7 +46,7 @@ git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bi
 - [✨ Features](#-features)
   - [`Step 1` Start it in your project folder](#step-1-start-it-in-your-project-folder)
   - [`Step 2` Plan first, then approve each action](#step-2-plan-first-then-approve-each-action)
-  - [`Step 3` Point it at a provider](#step-3-point-it-at-a-provider)
+  - [`Step 3` Review the change, then undo it](#step-3-review-the-change-then-undo-it)
 - [🔐 Security model](#-security-model)
 - [🔄 Switching from Claude Code](#-switching-from-claude-code)
 - [📖 Documentation](#-documentation)
@@ -115,7 +115,7 @@ Open the launch link once, then paste your inference key in the app.
 >
 > **Star us** to get every release as it ships ⭐️
 
-[![Star flisk-code on GitHub: you get every release the day it ships](docs/images/star.png)](https://github.com/flisk-sh/code/stargazers)
+[![Star flisk-code on GitHub](docs/images/star.png)](https://github.com/flisk-sh/code/stargazers)
 
 <details>
   <summary><kbd>Star History</kbd></summary>
@@ -137,6 +137,10 @@ Open the launch link once, then paste your inference key in the app.
 `--base-url` and `--model` only set the first-run defaults. Once you save provider settings in the app, `~/.flisk-code/provider.json` wins over these flags, so a later launch with different flags keeps the saved provider. Change it in the app's settings, or delete that file to go back to the flags.
 
 ### Configuration
+
+flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can also be changed in the app's settings.
+
+![Settings, Providers: use for chat, base URL, API key and model](docs/images/app-providers.png)
 
 | Setting | Where | What it changes |
 | --- | --- | --- |
@@ -191,7 +195,7 @@ Everything the agent does happens in your folder, and anything that changes it w
 
 Run the launcher from your project. flisk-code listens on a free loopback port and prints a one-time link. Open it and the app loads with your folder and its Git branch in the header.
 
-![The flisk-code home screen: task sidebar, the current folder and branch, and a composer](docs/images/app-home.png)
+![Step 1: the flisk-code home screen with the project folder and its Git branch in the header](docs/images/feature-1.png)
 
 <div align="right">
 
@@ -208,11 +212,11 @@ The composer has two modes, and the default is **Plan**. Read tools are `read_fi
 | Plan (default) | run automatically | denied | denied |
 | Ask | run automatically | each call waits for an approval card | each call waits for an approval card |
 
-![The permission mode menu in the composer, with Plan and Ask before changes](docs/images/app-modes.png)
+![Step 2: an approval card for write_file with the exact path and content, and Approve and Deny buttons](docs/images/feature-2.png)
+
+<sub>Screenshots 2 and 3 were taken against the repo's scripted mock provider (`scripts/mock-inference.ts`), so the model name and the reply text are the mock's.</sub>
 
 In Ask mode each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only.
-
-File writes are recorded in a pre-image journal under `~/.flisk-code`. `GET /api/undo?task=<id>` lists the files a task changed, and `POST /api/undo` with `{"task": "<id>"}` restores them. If undo cannot restore cleanly it refuses with `409` and a `reason`. It covers recorded file writes only, not shell commands or web fetches.
 
 <div align="right">
 
@@ -220,11 +224,11 @@ File writes are recorded in a pre-image journal under `~/.flisk-code`. `GET /api
 
 </div>
 
-### `Step 3` Point it at a provider
+### `Step 3` Review the change, then undo it
 
-flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, model `flisk-wolf-chat`), and never falls back to another model silently ([ADR-120](docs/adr/0120-egress-model-routing-no-silent-fallback.md)). Save the key on the first-run screen, or write it to `~/.flisk-code/key` with `chmod 600`. Providers, base URL and model can be changed in the app's settings.
+When a task finishes, the transcript shows which files changed and by how much, with an **Undo** button. File writes are recorded in a pre-image journal under `~/.flisk-code`. `GET /api/undo?task=<id>` lists the files a task changed, and `POST /api/undo` with `{"task": "<id>"}` restores them. If undo cannot restore cleanly it refuses with `409` and a `reason`. It covers recorded file writes only, not shell commands or web fetches.
 
-![Settings, Providers: use for chat, base URL, API key and model](docs/images/app-providers.png)
+![Step 3: a finished task with 1 file changed, +4 -0, and an Undo button](docs/images/feature-3.png)
 
 <div align="right">
 
