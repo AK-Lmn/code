@@ -30,6 +30,21 @@ test('PUT key stores it without echoing; chat uses it and redacts it from output
   expect(sentAuth).toBe('Bearer fi-secret123456')
   expect(JSON.stringify(r)).not.toContain('fi-secret123456')
 })
+test('a JSON body that is not an object is a 400 with a clear message, not a raw TypeError', async () => {
+  const raw = (path: string, body: string) =>
+    fetch(s.url + path, { method: 'PUT', headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body })
+  for (const path of ['/api/key', '/api/settings']) {
+    for (const body of ['null', '[]', '"text"', '42']) {
+      const res = await raw(path, body)
+      const err = ((await res.json()) as { error: string }).error
+      expect(res.status).toBe(400)
+      expect(err).toBe('body must be a JSON object')
+    }
+  }
+  const chat = await fetch(s.url + '/api/chat', { method: 'POST', headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: 'null' })
+  expect(chat.status).toBe(400)
+  expect(((await chat.json()) as { error: string }).error).not.toContain('evaluating')
+})
 test('chat route serves the exact CSP and frame headers', async () => {
   const r = await call('/', 'GET')
   expect(r.headers.get('content-security-policy')).toBe(
