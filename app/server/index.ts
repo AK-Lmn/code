@@ -34,6 +34,12 @@ const HEADERS = {
 }
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: HEADERS })
 
+/** Parsed JSON body if it is an object (not null, an array or a scalar), else null. */
+async function jsonObject(req: Request): Promise<Record<string, unknown> | null> {
+  const body: unknown = await req.json()
+  return body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null
+}
+
 export function start(port = 0, deps: Deps = {}) {
   const dataDir = deps.dataDir ?? join(homedir(), '.flisk-code')
   const keyPath = deps.keyPath ?? join(dataDir, 'key')
@@ -111,7 +117,8 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ hasKey: loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, project: basename(deps.projectRoot ?? process.cwd()) })
         }
         if (pathname === '/api/key' && req.method === 'PUT') {
-          const body = (await req.json()) as { key?: unknown; provider?: unknown }
+          const body = (await jsonObject(req)) as { key?: unknown; provider?: unknown } | null
+          if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const preset = presetOf(body.provider ?? settings.active)
           if (!preset) return json({ error: 'unknown provider' }, 400)
           try {
@@ -122,7 +129,8 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ ok: true }) // never echo the key
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await req.json()) as { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
+          const body = (await jsonObject(req)) as { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
+          if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const checked = validateSettings(body, settings)
           if (!checked.ok) return json({ error: checked.error }, 400)
           saveSettings(settingsPath, checked.value)
@@ -151,7 +159,8 @@ export function start(port = 0, deps: Deps = {}) {
           const a = activeProvider()
           const key = loadKey(a.keyPath)
           if (!key) return json({ error: 'no key' }, 400)
-          const body = (await req.json()) as { messages?: Msg[]; maxTokens?: number }
+          const body = (await jsonObject(req)) as { messages?: Msg[]; maxTokens?: number } | null
+          if (!body) return json({ error: 'body must be a JSON object' }, 400)
           if (!Array.isArray(body.messages) || body.messages.length === 0) return json({ error: 'messages required' }, 400)
           if (!a.model) return json({ error: 'choose a model' }, 400)
           const r = await chat({ baseUrl: a.baseUrl, key, model: a.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch })
