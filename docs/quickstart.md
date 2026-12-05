@@ -39,7 +39,7 @@ bun /path/to/flisk-code/bin/flisk-code.ts          # same as ... start
 
 The launcher listens on `127.0.0.1` on a free port chosen at launch. Use `--port <0-65535>` to pick a port, and `--open` to open the URL in your browser. Stop it with Ctrl-C.
 
-The launcher does not accept a project directory argument. Any extra word is an error (`unexpected argument`), so `cd` first.
+The launcher takes at most one optional project directory (`[dir]`, default: the current directory). A second word is an error (`unexpected argument`, exit 2), and so is a path that is not a folder (`not a project folder`). Either `cd` first or pass the folder.
 
 The launcher prints a one-time link of the form `http://127.0.0.1:<port>/index.html#<token>` to the terminal. Open that link. It works once: the page exchanges the token for a session cookie. Do not share it or paste it into logs. The bare `http://127.0.0.1:<port>/` URL returns `403` by design.
 
