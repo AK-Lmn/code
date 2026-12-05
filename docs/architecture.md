@@ -63,7 +63,7 @@ Modules are grouped by responsibility. Every module has a matching `*.test.ts` (
 - `routes-agent.ts`: the route handler factory for `/api/tasks`, `/api/tasks/:id/messages`, `/api/approvals`, and `/api/undo`. Every dependency is an injected narrow port, so this module does not import the executor and does not touch the filesystem. It is mounted behind `guard()` by the caller. It is not yet wired into `index.ts`, which is the other team's work. Approval decisions are not made here; they happen on the approval origin (ADR-105).
 - `approval.ts`: the approval route on the second loopback origin (ADR-105). It is the only minter of approvals. Each approval has a 128-bit id, is bound to the SHA-256 of the canonical payload, is single-use, and expires after 10 minutes. The approval origin ignores cookies; its only credential is the per-launch secret in `X-Approval-Nonce`. The loop and tool modules must not import it.
 
-Test files `routes.test.ts`, `routes-agent.test.ts`, `approval.test.ts`, and `guard.test.ts` sit beside their modules.
+Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit beside their modules. The guard's unit tests are in `hostile.test.ts`.
 
 ## 4. Module map: `app/web`
 

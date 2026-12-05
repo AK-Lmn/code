@@ -72,6 +72,23 @@ describe('README content', () => {
   })
 })
 
+describe('architecture doc names real test files', () => {
+  test('every backticked *.test.ts name in docs/architecture.md exists in the repo', () => {
+    const names = [...readFileSync(join(ROOT, 'docs', 'architecture.md'), 'utf8').matchAll(/`([\w.-]+\.test\.ts)`/g)].map((m) => m[1]!)
+    expect(names.length).toBeGreaterThan(0)
+    const found = new Set<string>()
+    const walk = (dir: string) => {
+      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        if (ent.name === 'node_modules' || ent.name === '.git') continue
+        if (ent.isDirectory()) walk(join(dir, ent.name))
+        else found.add(ent.name)
+      }
+    }
+    walk(ROOT)
+    for (const name of names) expect(found.has(name)).toBe(true)
+  })
+})
+
 describe('docs do not hard-code test counts', () => {
   test('README and quickstart state no pass count (run bun test instead)', () => {
     for (const file of [README, join(ROOT, 'docs', 'quickstart.md')]) {
