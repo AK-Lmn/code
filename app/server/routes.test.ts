@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { start } from './index'
 import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
+import { ASTRYX_STYLE_HASHES } from './static'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -32,7 +33,8 @@ test('PUT key stores it without echoing; chat uses it and redacts it from output
 test('chat route serves the exact CSP and frame headers', async () => {
   const r = await call('/', 'GET')
   expect(r.headers.get('content-security-policy')).toBe(
-    "default-src 'self'; script-src 'self'; img-src 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'",
+    "default-src 'self'; script-src 'self'; img-src 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'" +
+      `; style-src 'self' ${ASTRYX_STYLE_HASHES.map((h) => `'${h}'`).join(' ')}`,
   )
   expect(r.headers.get('x-frame-options')).toBe('DENY')
   expect(r.headers.get('cache-control')).toBe('no-store')
