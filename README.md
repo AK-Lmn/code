@@ -27,6 +27,8 @@ The agent works in the `[dir]` you pass, or the directory you run the launcher f
 - `--model <id>`: model id to request.
 - `--key-file <path>`: inference key file (`~` is expanded; must be mode 600); env `FLISK_KEY_FILE`.
 
+`--base-url` and `--model` only set the first-run defaults. Once you save provider settings in the app, `~/.flisk-code/provider.json` wins over these flags, so a later launch with different flags keeps the saved provider. Change it in the app's settings, or delete that file to go back to the flags.
+
 Example, OpenRouter (run it from your project folder, with the launcher path from the quickstart): `bun /path/to/flisk-code/bin/flisk-code.ts --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key`.
 
 `FLISK_INFERENCE_KEY` is NOT read by the app. Paste the key in the UI, or write it to `~/.flisk-code/key` with mode 600.
