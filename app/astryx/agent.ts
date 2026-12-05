@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from '../web/api.js'
 import { approvalCards, changeSummaryCard, goalCard, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
@@ -64,6 +64,16 @@ export function useAgent() {
   activeRef.current = activeId
   const busy = useRef(false)
   const again = useRef(false)
+  // Last serialized value per polled slice; a setter only runs when the data actually changed.
+  const lastRef = useRef({})
+  // Coarse clock so relative times ("3 min ago") and approval expiry refresh without a per-poll re-render.
+  const [clock, setClock] = useState(0)
+  const commit = useCallback((key, value, setter) => {
+    const json = JSON.stringify(value)
+    if (lastRef.current[key] === json) return
+    lastRef.current[key] = json
+    setter(value)
+  }, [])
 
   const refresh = useCallback(async () => {
     if (DEMO) {
@@ -79,33 +89,31 @@ export function useAgent() {
       return
     }
     busy.current = true
-    setRunning(true)
     try {
       const gitRes = await call(fetchImpl, '/api/git')
-      setGit(buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }))
+      commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       const list = await listTasks(fetchImpl)
-      setTasks(list)
+      commit('tasks', list, setTasks)
       let id = activeRef.current
       if (id && !list.some((t) => String(t.id) === id)) {
         id = null
         setActiveId(null)
       }
       if (!id) {
-        setMessages([])
-        setPending([])
-        setChanges(null)
+        commit('messages', [], setMessages)
+        commit('pending', [], setPending)
+        commit('changes', null, setChanges)
         return
       }
       const [m, p, c] = await Promise.all([listMessages(fetchImpl, id), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
       if (id !== activeRef.current) return
-      setMessages(m)
-      setPending(p)
-      setChanges(c)
+      commit('messages', m, setMessages)
+      commit('pending', p, setPending)
+      commit('changes', c, setChanges)
     } catch (err) {
       setNotice(describeError(err))
     } finally {
       busy.current = false
-      setRunning(false)
       if (again.current) {
         again.current = false
         refresh()
@@ -124,8 +132,21 @@ export function useAgent() {
         /* keep defaults */
       }
     })()
-    const t = setInterval(refresh, REFRESH_MS)
-    return () => clearInterval(t)
+    // Poll only while the page is visible; catch up once when it becomes visible again.
+    const tick = () => {
+      if (!document.hidden) refresh()
+    }
+    const onVisible = () => {
+      if (!document.hidden) refresh()
+    }
+    const t = setInterval(tick, REFRESH_MS)
+    const c = setInterval(() => setClock((n) => n + 1), 60000)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(t)
+      clearInterval(c)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [refresh])
 
   const select = useCallback(
@@ -145,12 +166,14 @@ export function useAgent() {
       try {
         const created = await createTask(fetchImpl, { text: goal, mode })
         select(created.id)
-        try {
-          await sendMessage(fetchImpl, String(created.id), goal)
-        } catch (err) {
-          setNotice(describeTurnError(err))
-        }
-        await refresh()
+        // Do not block the UI on the long agent turn: surface errors and refresh when it ends.
+        setRunning(true)
+        sendMessage(fetchImpl, String(created.id), goal)
+          .catch((err) => setNotice(describeTurnError(err)))
+          .finally(() => {
+            setRunning(false)
+            refresh()
+          })
       } catch (err) {
         setNotice(describeError(err))
       }
@@ -166,6 +189,7 @@ export function useAgent() {
         await startTask(text)
         return true
       }
+      setRunning(true)
       try {
         setNotice('')
         await sendMessage(fetchImpl, activeRef.current, text, effort)
@@ -174,6 +198,8 @@ export function useAgent() {
       } catch (err) {
         setNotice(describeTurnError(err))
         return false
+      } finally {
+        setRunning(false)
       }
     },
     [effort, refresh, startTask],
@@ -189,35 +215,50 @@ export function useAgent() {
     }
   }, [refresh])
 
-  const active = tasks.find((t) => String(t.id) === activeId) ?? null
-  const rows = groupSteps(transcriptRows(messages))
-  const doc = DEMO ? (activeId === DEMO_ACTIVE_ID ? { title: DEMO_DOC.title, sub: DEMO_DOC.sub, markdown: demoMarkdown(DEMO_DOC) } : null) : docFromMessages(active, messages)
-  return {
-    demo: DEMO,
-    tasks: sidebarTasks(tasks, activeId),
-    rawTasks: tasks,
-    active,
-    activeId,
-    rows,
-    approvals: approvalCards(pending, Date.now()),
-    changes: changeSummaryCard(changes),
-    goal: goalCard(active?.goal, active?.state),
-    git,
-    undo,
-    doc,
-    status,
-    notice,
-    running,
-    mode,
-    setMode,
-    effort,
-    setEffort,
-    branch: DEMO ? DEMO_BRANCH_CHIP : git?.branchLabel ?? '',
-    modelLabel: DEMO ? DEMO_COMPOSER.modelLabel : status.model,
-    select,
-    startTask,
-    send,
-    undoAll,
-    clearNotice: () => setNotice(''),
-  }
+  const clearNotice = useCallback(() => setNotice(''), [])
+  const active = useMemo(() => tasks.find((t) => String(t.id) === activeId) ?? null, [tasks, activeId])
+  const sidebar = useMemo(() => sidebarTasks(tasks, activeId), [tasks, activeId, clock])
+  const rows = useMemo(() => groupSteps(transcriptRows(messages)), [messages])
+  const approvals = useMemo(() => approvalCards(pending, Date.now()), [pending, clock])
+  const changesCard = useMemo(() => changeSummaryCard(changes), [changes])
+  const goal = useMemo(() => goalCard(active?.goal, active?.state), [active?.goal, active?.state])
+  const doc = useMemo(
+    () => (DEMO ? (activeId === DEMO_ACTIVE_ID ? { title: DEMO_DOC.title, sub: DEMO_DOC.sub, markdown: demoMarkdown(DEMO_DOC) } : null) : docFromMessages(active, messages)),
+    [activeId, active, messages],
+  )
+  const branch = DEMO ? DEMO_BRANCH_CHIP : git?.branchLabel ?? ''
+  const modelLabel = DEMO ? DEMO_COMPOSER.modelLabel : status.model
+  // Memoized so consumers get the same object between unchanged renders. App.tsx assigns agent.onUndo on it;
+  // that mutation is harmless because App re-assigns it on every render.
+  return useMemo(
+    () => ({
+      demo: DEMO,
+      tasks: sidebar,
+      rawTasks: tasks,
+      active,
+      activeId,
+      rows,
+      approvals,
+      changes: changesCard,
+      goal,
+      git,
+      undo,
+      doc,
+      status,
+      notice,
+      running,
+      mode,
+      setMode,
+      effort,
+      setEffort,
+      branch,
+      modelLabel,
+      select,
+      startTask,
+      send,
+      undoAll,
+      clearNotice,
+    }),
+    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, running, mode, effort, branch, modelLabel, select, startTask, send, undoAll, clearNotice],
+  )
 }
