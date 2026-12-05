@@ -3,7 +3,7 @@ import { createGoal, start } from '../../packages/core/src/goal'
 import type { PendingApproval } from '../../packages/core/src/session'
 import { approvalPayload } from './agent-runtime'
 import { payloadHash } from './approval'
-import { type AgentSession, createAgentRoutes } from './routes-agent'
+import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
 
 // In-process fakes only: no network, no filesystem, no executor.
 function fakeSession(id: string): AgentSession & { pendingList: PendingApproval[] } {
@@ -155,6 +155,34 @@ describe('/api/tasks/:id/messages', () => {
     const retry = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
     expect(retry.status).toBe(201)
     expect(await retry.json()).toMatchObject({ goal: { state: 'running' } })
+  })
+
+  test('an oversized message is refused with 413 before the transcript or a turn is touched', async () => {
+    let turns = 0
+    const { call, sessions } = setup({ runTurn: async () => { turns += 1 } })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/tasks/task-1/messages', 'POST', { content: 'a'.repeat(MAX_MESSAGE_CHARS + 1) })
+    expect(res.status).toBe(413)
+    expect(await res.json()).toMatchObject({ code: 'message-too-long' })
+    expect(sessions.get('task-1')!.messages).toEqual([])
+    expect(turns).toBe(0)
+    const atLimit = await call('/api/tasks/task-1/messages', 'POST', { content: 'a'.repeat(MAX_MESSAGE_CHARS) })
+    expect(atLimit.status).toBe(201)
+  })
+
+  test('a turn with no saved key returns 409 no-key with a next step, not the generic retry message', async () => {
+    const { call, sessions } = setup({
+      runTurn: async () => {
+        throw Object.assign(new Error('no key'), { code: 'no-key' })
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const res = await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
+    expect(res.status).toBe(409)
+    const body = (await res.json()) as { error: string; code: string }
+    expect(body.code).toBe('no-key')
+    expect(body.error).toContain('Add one in Settings')
+    expect(sessions.get('task-1')!.messages).toEqual([])
   })
 
   test('a failed turn is rolled out of the transcript and logged, so a retry shows one bubble', async () => {

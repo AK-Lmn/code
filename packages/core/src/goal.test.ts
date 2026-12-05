@@ -101,6 +101,11 @@ describe('createGoal', () => {
     ['empty arg', { text: 'x', verify: ['bun', ''], budget: b }],
     ['bad unit', { text: 'x', budget: { unit: 'minutes' as never, ceiling: 1 } }],
     ['negative ceiling', { text: 'x', budget: { unit: 'steps' as const, ceiling: -1 } }],
+    ['missing text', { budget: b } as never],
+    ['non-string text', { text: 42, budget: b } as never],
+    ['missing budget', { text: 'x' } as never],
+    ['non-object checklist item', { text: 'x', checklist: [null], budget: b } as never],
+    ['non-string checklist label', { text: 'x', checklist: [{ id: 'a', label: 7 }], budget: b } as never],
   ])('rejects %s with invalid-input', (_name, input) => {
     expect(codeOf(() => createGoal(input))).toBe('invalid-input')
   })

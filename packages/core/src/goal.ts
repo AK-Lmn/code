@@ -72,6 +72,9 @@ function invalid(message: string): GoalError {
 function buildChecklist(items: GoalInput['checklist']): ChecklistItem[] {
   const seen = new Set<string>()
   return (items ?? []).map((item) => {
+    if (typeof item !== 'object' || item === null || typeof item.id !== 'string' || typeof item.label !== 'string') {
+      throw invalid('checklist item needs a string id and label')
+    }
     const label = item.label.trim()
     if (item.id === '' || label === '') throw invalid('checklist item needs a non-empty id and label')
     if (seen.has(item.id)) throw invalid(`duplicate checklist id: ${item.id}`)
@@ -89,6 +92,8 @@ function buildVerify(argv: GoalInput['verify']): readonly string[] | null {
 }
 
 export function createGoal(input: GoalInput): Goal {
+  if (typeof input?.text !== 'string') throw invalid('goal text must be a string')
+  if (typeof input.budget !== 'object' || input.budget === null) throw invalid('goal budget is required')
   const text = input.text.trim()
   if (text === '') throw invalid('goal text must not be empty')
   if (input.budget.unit !== 'steps' && input.budget.unit !== 'tokens') {
