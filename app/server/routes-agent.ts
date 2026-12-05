@@ -74,6 +74,9 @@ class InputError extends Error {
 }
 
 // Domain errors that are safe to show to the client. Matches GoalError by name and code, without importing it.
+// Largest user message the server accepts, in characters. Longer input is refused before any turn runs.
+export const MAX_MESSAGE_CHARS = 20_000
+
 function clientCode(err: unknown): string | null {
   if (err instanceof InputError) return 'invalid-input'
   if (err instanceof Error && err.name === 'GoalError' && 'code' in err) return String((err as { code: unknown }).code)
@@ -128,6 +131,9 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   async function appendMessage(task: TaskRecord, req: Request): Promise<Response> {
     const body = await readJson(req)
     if (typeof body.content !== 'string' || body.content.trim() === '') throw new InputError('content must be a non-empty string')
+    if (body.content.length > MAX_MESSAGE_CHARS) {
+      return json({ error: `message is too long (${body.content.length} characters; the limit is ${MAX_MESSAGE_CHARS}). Shorten it or paste it as a file in the project.`, code: 'message-too-long' }, 413)
+    }
     const transcriptBefore = task.session.messages.length
     const goalBefore = task.goal
     task.session.append({ role: 'user', content: body.content })
@@ -139,6 +145,10 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       task.session.truncate?.(transcriptBefore)
       task.goal = goalBefore
       deps.log?.(`turn failed for task ${task.id}: ${describeError(err)}`)
+      // No key saved: say what to do, instead of the generic retry message.
+      if ((err as { code?: unknown }).code === 'no-key') {
+        return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
+      }
       const e = err as { name?: string; status?: unknown; kind?: unknown }
       const detail = e?.name === 'InferenceError' && typeof e.status === 'number' ? { status: e.status, kind: String(e.kind ?? '') } : undefined
       return json({ error: 'agent turn failed, retry the message', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)

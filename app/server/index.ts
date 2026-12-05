@@ -59,7 +59,7 @@ export function start(port = 0, deps: Deps = {}) {
   const chatFn: ChatFn = withTextTools(({ messages, tools }) => {
     const p = activeProvider()
     const key = loadKey(p.keyPath)
-    if (!key) return Promise.reject(new Error('no key'))
+    if (!key) return Promise.reject(Object.assign(new Error('no key'), { code: 'no-key' }))
     if (!p.model) return Promise.reject(new Error('choose a model'))
     return chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch })
   })
