@@ -24,6 +24,16 @@ The launcher uses the working directory as the project root unless you pass one 
 
 `FLISK_INFERENCE_KEY` is not read by the app. It only changes the report of `scripts/m0-gates.mjs`. The key is pasted in the UI or stored in `~/.flisk-code/key` (mode 0600).
 
+### Claude (this computer) is chat only
+
+The `claude-local` provider sends your messages to the local AI bridge from flisk-inference (`bridge/ai-bridge.mjs`, `http://127.0.0.1:17821`), which runs your own signed-in `claude` with every tool off. So with this provider the agent cannot read or edit files, run commands or browse; it only answers in text, and every call tells the model so. Use another provider for work that changes the project.
+
+- The bridge token is read from `~/.flisk-ai-bridge/token` by the server only. It is never shown in the page and cannot be pasted in Settings. The bridge URL must be exactly `http://127.0.0.1:<port>`.
+- Start the bridge first. If it is not running, not signed in, busy, or past its hourly limit, the turn fails with a sentence that says which.
+- Models are `sonnet`, `opus` and `haiku`. Replies are not streamed. The newest 40 messages (200,000 characters) are sent; older turns are dropped.
+- Start the bridge with `--allow-origin http://127.0.0.1:<this app's port>` (use `--port` on Flisk Code so the address is stable). The bridge accepts that origin only when asked; its default is inference's page alone (inference ADR 0003). The Origin check guards against web pages, not against another program run by you: the 0600 token file is the real gate. Flisk Code sends the token to whatever listens on the configured loopback port, so start the bridge before anything else can take port 17821.
+- Anthropic's terms for driving the Claude program from another app are not settled; see inference ADR 0002. Nothing is stored or sent to a Flisk server.
+
 ## Compared with Claude Code
 
 ### Streaming UI

@@ -3,6 +3,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { checkBaseUrl } from '../../bin/args'
+import { BRIDGE_MODELS, isBridgeUrl } from '../../packages/core/src/bridge-chat'
 
 export interface ProviderPreset {
   id: string
@@ -11,12 +12,18 @@ export interface ProviderPreset {
   model: string
   /** Key file name, next to the flisk inference key file. */
   keyFile: string
+  /** True when the provider cannot use tools: the agent can only chat. The UI and server say so. */
+  chatOnly?: boolean
 }
 
 export const PRESETS: readonly ProviderPreset[] = [
   { id: 'flisk', label: 'Flisk inference', baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat', keyFile: 'key' },
   { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/zen/go', model: '', keyFile: 'opencode-key' },
+  // Runs on this computer through the local AI bridge. There is no key file here: the bridge's own token file is read server-side.
+  { id: 'claude-local', label: 'Claude (this computer)', baseUrl: 'http://127.0.0.1:17821', model: 'sonnet', keyFile: '', chatOnly: true },
 ]
+
+export const CHAT_ONLY_NOTE = 'Chat only: this provider cannot edit files or run commands. It answers questions and drafts text; nothing in your project changes.'
 
 export interface ProviderState {
   baseUrl: string
@@ -44,11 +51,15 @@ export function defaultSettings(launch: { baseUrl?: string; model?: string } = {
 }
 
 /** Checks one provider's fields. Missing fields keep the current value. */
-export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, current: ProviderState): { ok: true; value: ProviderState } | { ok: false; error: string } {
+export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, current: ProviderState, id?: string): { ok: true; value: ProviderState } | { ok: false; error: string } {
   const baseUrl = input.baseUrl === undefined ? current.baseUrl : String(input.baseUrl).trim()
   const model = input.model === undefined ? current.model : String(input.model).trim()
   const url = checkBaseUrl(baseUrl)
   if (!url.ok) return { ok: false, error: url.error }
+  if (id === 'claude-local') {
+    if (!isBridgeUrl(url.value)) return { ok: false, error: 'the Claude bridge must be http://127.0.0.1:<port> (this computer only)' }
+    if (!(BRIDGE_MODELS as readonly string[]).includes(model)) return { ok: false, error: 'model must be sonnet, opus or haiku' }
+  }
   if (!MODEL_PATTERN.test(model)) return { ok: false, error: 'invalid model id' }
   return { ok: true, value: { baseUrl: url.value, model } }
 }
@@ -60,7 +71,7 @@ export function validateSettings(input: { active?: unknown; providers?: Record<s
   const providers = { ...current.providers }
   for (const [id, fields] of Object.entries(input.providers ?? {})) {
     if (!presetOf(id)) return { ok: false, error: 'unknown provider' }
-    const checked = validateProvider(fields ?? {}, providers[id])
+    const checked = validateProvider(fields ?? {}, providers[id], id)
     if (!checked.ok) return checked
     providers[id] = checked.value
   }

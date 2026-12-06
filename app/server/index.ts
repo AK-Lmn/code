@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { BridgeError, bridgeChat, BRIDGE_MODELS } from '../../packages/core/src/bridge-chat'
 import { chat, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
@@ -12,7 +13,7 @@ import { createAgentRuntime } from './agent-runtime'
 import { createAgentRoutes } from './routes-agent'
 import { serveFile, staticFor } from './static'
 import { handleGit } from './routes-git'
-import { defaultSettings, listCatalog, listModels, loadSettings, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
+import { defaultSettings, listCatalog, listModels, loadSettings, CHAT_ONLY_NOTE, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
 
 export interface Deps {
   keyPath?: string
@@ -20,6 +21,8 @@ export interface Deps {
   baseUrl?: string
   model?: string
   fetch?: typeof fetch
+  /** The AI bridge's token file. Defaults to ~/.flisk-ai-bridge/token. Read here only; never sent to the browser. */
+  bridgeTokenPath?: string
   /** Project folder the agent may read and write. Defaults to the working directory. */
   projectRoot?: string
   /** Port for the approval origin; 0 picks a free one. */
@@ -52,7 +55,8 @@ export function start(port = 0, deps: Deps = {}) {
     return { id: preset.id, label: preset.label, keyPath: keyPathFor(preset.keyFile), ...settings.providers[preset.id] }
   }
   // Each provider's key sits in its own 0600 file next to the flisk key (the flisk key keeps its original name).
-  const keyPathFor = (keyFile: string) => (keyFile === 'key' ? keyPath : join(dirname(keyPath), keyFile))
+  const bridgeTokenPath = deps.bridgeTokenPath ?? join(homedir(), '.flisk-ai-bridge', 'token')
+  const keyPathFor = (keyFile: string) => (keyFile === '' ? bridgeTokenPath : keyFile === 'key' ? keyPath : join(dirname(keyPath), keyFile))
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
@@ -62,13 +66,27 @@ export function start(port = 0, deps: Deps = {}) {
   const approvalSecret = randomBytes(24).toString('hex')
   const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret })
   const approvalsLink = `${approval.url}/#${approvalSecret}`
-  const chatFn: ChatFn = withTextTools(({ messages, tools }) => {
+  const keyed: ChatFn = withTextTools(({ messages, tools }) => {
     const p = activeProvider()
     const key = loadKey(p.keyPath)
     if (!key) return Promise.reject(Object.assign(new Error('no key'), { code: 'no-key' }))
     if (!p.model) return Promise.reject(new Error('choose a model'))
     return chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch })
   })
+  // Claude (this computer) is chat only: it skips withTextTools, so no tool prompt is sent and no <tool> text is run.
+  const chatFn: ChatFn = async (req) => {
+    const p = activeProvider()
+    if (p.id !== 'claude-local') return keyed(req)
+    let token: string | null
+    try {
+      token = loadKey(p.keyPath)
+    } catch {
+      throw new BridgeError('auth', 'The AI bridge token file is readable by others. Run chmod 600 ~/.flisk-ai-bridge/token, then try again.')
+    }
+    if (!token) throw new BridgeError('auth', 'The AI bridge is not set up on this computer. Start bridge/ai-bridge.mjs once, then try again.')
+    const r = await bridgeChat({ baseUrl: p.baseUrl, token, model: p.model, messages: req.messages, origin: `http://127.0.0.1:${opts.port}`, fetch: deps.fetch })
+    return { ...r, text: redact(r.text, token) }
+  }
   const runtime = createAgentRuntime({
     chat: chatFn,
     root: deps.projectRoot ?? process.cwd(),
@@ -112,7 +130,8 @@ export function start(port = 0, deps: Deps = {}) {
             label: preset.label,
             baseUrl: settings.providers[preset.id].baseUrl,
             model: settings.providers[preset.id].model,
-            hasKey: loadKey(keyPathFor(preset.keyFile)) !== null,
+            hasKey: (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
+            ...(preset.chatOnly ? { chatOnly: true, note: CHAT_ONLY_NOTE } : {}),
           }))
           return json({ hasKey: loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, project: basename(deps.projectRoot ?? process.cwd()) })
         }
@@ -121,6 +140,7 @@ export function start(port = 0, deps: Deps = {}) {
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const preset = presetOf(body.provider ?? settings.active)
           if (!preset) return json({ error: 'unknown provider' }, 400)
+          if (preset.id === 'claude-local') return json({ error: 'this provider uses the AI bridge token on this computer; it is never entered here' }, 400)
           try {
             saveKey(keyPathFor(preset.keyFile), String(body.key ?? '').trim()) // saveKey checks the key format
           } catch {
@@ -147,6 +167,7 @@ export function start(port = 0, deps: Deps = {}) {
         if (pathname === '/api/models' && req.method === 'GET') {
           const preset = presetOf(new URL(req.url).searchParams.get('provider') ?? settings.active)
           if (!preset) return json({ error: 'unknown provider' }, 400)
+          if (preset.id === 'claude-local') return json({ models: [...BRIDGE_MODELS] })
           const key = loadKey(keyPathFor(preset.keyFile))
           if (!key) return json({ error: 'no key' }, 400)
           try {
@@ -159,6 +180,7 @@ export function start(port = 0, deps: Deps = {}) {
           const a = activeProvider()
           const key = loadKey(a.keyPath)
           if (!key) return json({ error: 'no key' }, 400)
+          if (a.id === 'claude-local') return json({ error: 'plain chat for this provider runs through the agent only' }, 400)
           const body = (await jsonObject(req)) as { messages?: Msg[]; maxTokens?: number } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           if (!Array.isArray(body.messages) || body.messages.length === 0) return json({ error: 'messages required' }, 400)

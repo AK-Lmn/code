@@ -149,7 +149,9 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       if ((err as { code?: unknown }).code === 'no-key') {
         return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
       }
-      const e = err as { name?: string; status?: unknown; kind?: unknown }
+      const e = err as { name?: string; status?: unknown; kind?: unknown; hint?: unknown }
+      // A local-bridge failure carries its own safe sentence (never a token or a reply body).
+      if (e?.name === 'InferenceError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'bridge-failed' }, 502)
       const detail = e?.name === 'InferenceError' && typeof e.status === 'number' ? { status: e.status, kind: String(e.kind ?? '') } : undefined
       return json({ error: 'agent turn failed, retry the message', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
     }
