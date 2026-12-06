@@ -2,7 +2,7 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { autopilotState, call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, stopTask, undoTask } from '../web/api.js'
+import { autopilotState, call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask } from '../web/api.js'
 import { approvalCards, changeSummaryCard, goalCard, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
@@ -62,6 +62,8 @@ export function useAgent() {
   const [undo, setUndo] = useState(null)
   const [status, setStatus] = useState({ project: '', model: '', hasKey: true })
   const [notice, setNotice] = useState('')
+  // Set while the server this page belongs to is gone. Nothing on screen about modes or running work holds then.
+  const [lost, setLost] = useState('')
   const [retry, setRetry] = useState({})
   const [running, setRunning] = useState(false)
   // The mode for the next new task. A task that exists shows the mode the server holds for it.
@@ -115,13 +117,14 @@ export function useAgent() {
       const gitRes = await call(fetchImpl, '/api/git')
       commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       const list = await listTasks(fetchImpl)
-      commit('tasks', list, setTasks)
+      setLost('')
       let id = activeRef.current
       if (id && !list.some((t) => String(t.id) === id)) {
         id = null
         setActiveId(null)
       }
       if (!id) {
+        commit('tasks', list, setTasks)
         commit('messages', [], setMessages)
         commit('pending', [], setPending)
         commit('changes', null, setChanges)
@@ -129,11 +132,18 @@ export function useAgent() {
       }
       const [m, p, c] = await Promise.all([listMessages(fetchImpl, id), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
       if (id !== activeRef.current) return
+      // All in one render. A task that stops "working" before its reply is drawn shrinks the transcript and grows it
+      // again before the scroll event arrives, which ChatLayout takes for the reader scrolling up.
+      commit('tasks', list, setTasks)
       commit('messages', m, setMessages)
       commit('pending', p, setPending)
       commit('changes', c, setChanges)
     } catch (err) {
-      setNotice(describeError(err))
+      if (!lostServer(err)) return setNotice(describeError(err))
+      setLost(lostServerMessage(err, !!openApprovals))
+      setNewMode('ask')
+      confirmRef.current = null
+      setConfirming(null)
     } finally {
       busy.current = false
       if (again.current) {
@@ -144,8 +154,12 @@ export function useAgent() {
   }, [])
 
   useEffect(() => {
-    refresh()
-    if (DEMO) return undefined
+    if (DEMO) {
+      refresh()
+      return undefined
+    }
+    // A failure here shows on the refresh that follows, with the mode the server really holds.
+    resetModes(fetchImpl).catch(() => null).then(refresh)
     ;(async () => {
       try {
         const r = await call(fetchImpl, '/api/status')
@@ -258,7 +272,9 @@ export function useAgent() {
         if (err?.name !== 'ApiError' && (await listTasks(fetchImpl).catch(() => [])).some((t) => t.id === id && t.canStop)) {
           return true
         }
-        setNotice(describeTurnError(err))
+        // A lost server has its own line in the composer; the refresh below draws it.
+        if (lostServer(err)) refresh()
+        else setNotice(describeTurnError(err))
         // Hand the text back to this task's composer, even if the person has moved to another task meanwhile.
         setRetry((r) => ({ ...r, [id]: text }))
         return false
@@ -292,7 +308,7 @@ export function useAgent() {
   const clearNotice = useCallback(() => setNotice(''), [])
   const clearRetry = useCallback((id) => setRetry((r) => { const { [id]: _gone, ...rest } = r; return rest }), [])
   const active = useMemo(() => tasks.find((t) => String(t.id) === activeId) ?? null, [tasks, activeId])
-  const mode = activeId ? (active?.mode ?? 'ask') : newMode
+  const mode = lost ? 'ask' : activeId ? (active?.mode ?? 'ask') : newMode
   const sidebar = useMemo(() => sidebarTasks(tasks, activeId), [tasks, activeId, clock])
   const rows = useMemo(() => groupSteps(transcriptRows(messages)), [messages])
   const approvals = useMemo(() => approvalCards(pending, Date.now()), [pending, clock])
@@ -321,7 +337,8 @@ export function useAgent() {
       undo,
       doc,
       status,
-      notice,
+      notice: lost || notice,
+      lost: lost !== '',
       retry,
       clearRetry,
       running,
@@ -340,6 +357,6 @@ export function useAgent() {
       stop,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, retry, clearRetry, running, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, clearNotice],
+    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, lost, retry, clearRetry, running, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, clearNotice],
   )
 }

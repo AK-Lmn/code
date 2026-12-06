@@ -57,6 +57,8 @@ export class TaskAgent implements AgentSession {
   // User messages accepted but not yet in history. Drained at the start of the next queued run, so a run in
   // flight never overwrites history with a snapshot that predates them.
   private pendingUser: Msg[] = []
+  // Files the person put back with Undo that the outside agent has not been told about.
+  private readonly undonePaths = new Set<string>()
   private readonly cards = new Map<string, Card>()
   private queue: Promise<void> = Promise.resolve()
   // Task-scoped and sticky (ADR-115 T1/T2): carried across turns, cleared only by a UI action.
@@ -120,6 +122,10 @@ export class TaskAgent implements AgentSession {
     this.session.setMode(mode)
   }
 
+  undone(paths: readonly string[]): void {
+    for (const p of paths) this.undonePaths.add(p.replace(/\s+/g, ' '))
+  }
+
   busy(): boolean {
     return this.stopper !== null
   }
@@ -132,16 +138,21 @@ export class TaskAgent implements AgentSession {
   private async runExternal(external: ExternalTurn): Promise<void> {
     const turn = this.pendingUser.splice(0)
     this.stopper = new AbortController()
+    // Claude's own session still believes its edits are on disk.
+    const told = [...this.undonePaths]
+    const note = told.length ? [`Note from Flisk Code: the person used Undo. These files are back as they were before your changes (a file you created is gone): ${told.join(', ')}`] : []
     try {
       const text = await external({
         taskId: this.id,
         session: this.claudeSession,
-        prompt: turn.map((m) => m.content).join('\n\n'),
+        prompt: [...note, ...turn.map((m) => m.content)].join('\n\n'),
         say: (m) => this.session.append(m),
         approve: (call, gone) => this.awaitApproval(call, gone),
         signal: this.stopper.signal,
       })
       this.history.push(...turn, { role: 'assistant', content: text })
+      // A turn that failed throws before this line, so the note goes with the retry.
+      for (const p of told) this.undonePaths.delete(p)
     } finally {
       this.stopper = null
     }

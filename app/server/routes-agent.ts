@@ -31,6 +31,8 @@ export interface AgentSession {
   stop?(): boolean
   /** The permission mode of the turns from now on. Set by the UI only. */
   setMode?(mode: Mode): void
+  /** The person put these files back with Undo. The agent is told with the next message. */
+  undone?(paths: readonly string[]): void
 }
 
 export interface GoalOps {
@@ -200,22 +202,25 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     return json(summary(task), 201)
   }
 
+  // Journal paths are real paths; the project root may be a symlinked form of it (macOS /var -> /private/var).
+  function relative(summaryOut: ChangeSummary): ChangeSummary {
+    const root = deps.projectRoot
+    if (!root) return summaryOut
+    const prefixes = [...new Set([root, realpathOrSelf(root)])].map((r) => (r.endsWith('/') ? r : `${r}/`))
+    const files = summaryOut.files.map((f) => {
+      const hit = prefixes.find((pre) => f.path.startsWith(pre))
+      return hit ? { ...f, path: f.path.slice(hit.length) } : f
+    })
+    return { ...summaryOut, files }
+  }
+
   async function undoRoute(req: Request, searchParams: URLSearchParams): Promise<Response> {
     if (req.method === 'GET') {
       const task = searchParams.get('task') ?? ''
       if (task === '') throw new InputError('task query parameter required')
       if (!lookup(task)) return json({ error: 'unknown task' }, 404)
       const summaryOut = deps.undo.listChanges(deps.journalDir, task)
-      const root = deps.projectRoot
-      if (!root) return json(summaryOut)
-      // Journal paths are real paths; the project root may be a symlinked form of it (macOS /var -> /private/var).
-      const forms = new Set([root, realpathOrSelf(root)])
-      const prefixes = [...forms].map((r) => (r.endsWith('/') ? r : `${r}/`))
-      const files = summaryOut.files.map((f) => {
-        const hit = prefixes.find((pre) => f.path.startsWith(pre))
-        return hit ? { ...f, path: f.path.slice(hit.length) } : f
-      })
-      return json({ ...summaryOut, files })
+      return json(relative(summaryOut))
     }
     if (req.method === 'POST') {
       const body = await readJson(req)
@@ -226,6 +231,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return json({ status: 'refused', reason: 'Claude is still working on this task. Press Stop first.', summary: deps.undo.listChanges(deps.journalDir, body.task) }, 409)
       }
       const result = deps.undo.undoTask(deps.journalDir, body.task)
+      if (result.status === 'undone') task.session.undone?.(relative(result.summary).files.map((f) => f.path))
       return json(result, result.status === 'undone' ? 200 : 409)
     }
     return notAllowed()
