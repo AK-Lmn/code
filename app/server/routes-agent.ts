@@ -29,6 +29,8 @@ export interface AgentSession {
   busy?(): boolean
   /** Stops that turn. False when there was nothing to stop. */
   stop?(): boolean
+  /** The permission mode of the turns from now on. Set by the UI only. */
+  setMode?(mode: Mode): void
 }
 
 export interface GoalOps {
@@ -61,7 +63,9 @@ export interface AgentRouteDeps {
 
 interface TaskRecord {
   readonly id: string
-  readonly mode: Mode
+  mode: Mode
+  /** Turns running or queued for this task. */
+  turns: number
   goal: Goal
   readonly session: AgentSession
 }
@@ -109,7 +113,7 @@ function describeError(err: unknown): string {
 }
 
 function summary(t: TaskRecord) {
-  return { id: t.id, mode: t.mode, goal: t.goal, messages: t.session.messages.length, ...(t.session.busy?.() ? { canStop: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, goal: t.goal, messages: t.session.messages.length, ...(t.session.busy?.() ? { canStop: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
@@ -127,7 +131,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const goal = deps.goal.createGoal(body.goal as GoalInput)
     const id = newId()
     const session = deps.openSession(id, mode)
-    const task: TaskRecord = { id, mode, goal, session }
+    const task: TaskRecord = { id, mode, turns: 0, goal, session }
     tasks.set(id, task)
     return json(summary(task), 201)
   }
@@ -140,10 +144,15 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     }
     // A second turn would queue behind a long run, and its rollback could cut that run's transcript.
     if (task.session.busy?.()) return json({ error: 'Claude is still working on this task. Wait for it, or press Stop.', code: 'busy' }, 409)
+    if (body.mode !== undefined) {
+      task.mode = parseMode(body.mode)
+      task.session.setMode?.(task.mode)
+    }
     const transcriptBefore = task.session.messages.length
     const goalBefore = task.goal
     task.session.append({ role: 'user', content: body.content })
     if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
+    task.turns++
     try {
       if (deps.runTurn) await deps.runTurn(task.id)
     } catch (err) {
@@ -160,6 +169,8 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true } }, 502)
       const detail = e?.name === 'InferenceError' && typeof e.status === 'number' ? { status: e.status, kind: String(e.kind ?? '') } : undefined
       return json({ error: 'agent turn failed, retry the message', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
+    } finally {
+      task.turns--
     }
     return json(summary(task), 201)
   }

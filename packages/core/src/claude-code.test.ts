@@ -87,6 +87,12 @@ describe('the verdict on a call', () => {
     expect(kind('Read', null)).toBe('deny')
     expect(kind('constructor', {})).toBe('deny')
   })
+  test('a path Claude Code would read differently ("~", surrounding space) is refused', () => {
+    for (const path of ['~', '~/outside', ' ~/outside', ' /etc', '\t/etc', 'a.txt ']) {
+      expect([path, kind('Grep', { pattern: 'x', path }), kind('Glob', { pattern: '*', path }), kind('Read', { file_path: path })]).toEqual([path, 'deny', 'deny', 'deny'])
+      expect([path, kind('Write', { file_path: path, content: '' })]).toEqual([path, 'deny'])
+    }
+  })
   test('writes and commands card in ask mode, are refused in plan mode, and nothing may be too long to show', () => {
     expect(kind('Bash', { command: 'ls' })).toBe('card')
     expect(kind('Bash', { command: 'ls' }, { ...w, mode: 'plan' })).toBe('deny')
@@ -104,6 +110,8 @@ describe('the verdict on a call', () => {
   test('transcript lines use the words the UI groups by', () => {
     expect(toolLine('Edit', { file_path: join(root, 'src/a.ts') }, root)).toBe('Updated src/a.ts')
     expect(toolLine('Bash', { command: 'a\nb' }, root)).toBe('Ran a b')
+    // A call that never ran must not borrow the words of one that did.
+    expect(toolLine('Write', { file_path: join(root, 'n.md') }, root, 'not approved')).toBe('Not done: Write n.md (not approved)')
   })
 })
 

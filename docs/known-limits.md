@@ -34,7 +34,8 @@ Off unless you start with `--ai-login claude`. It is your own Claude Code (2.1.2
 - **Searches over a folder** are kept away from secret files by Claude Code's own deny rules, not by Flisk Code. Treat that as best effort.
 - **An approved command can see the run's hook token.** With it, it can raise extra approval cards in that run. It cannot approve them.
 - **Your Claude settings do not apply:** no user or project settings, hooks, permissions, MCP servers, skills, `CLAUDE.md` or `AGENTS.md`. Managed settings still apply; if they turn hooks off, the run is refused.
-- Only Read, Glob, Grep, Edit, Write and Bash. No background commands, no web, no subagents.
+- Only Read, Glob, Grep, Edit, Write and Bash. No web, no subagents, and Claude Code's own background-command option is off.
+- **An approved command can leave processes running** after the turn ends or after Stop, for example with a trailing `&`. Flisk Code does not track or stop them. Read the command on the card.
 - A project that is your home folder, or contains it, is refused. Writes to `.git`, `.github`, `.claude` and `.mcp.json` are refused, as are writes through a symbolic link and arguments too long for the approval page (100,000 characters).
 - A turn can run for 30 minutes and can be stopped. A browser may drop the request before that; the run goes on and the page keeps polling. While it runs, the task takes no second message and no undo.
 - Claude Code keeps its own session for the task. Turns made with another provider are not part of it.

@@ -83,6 +83,22 @@ export function transcriptRows(messages = []) {
   return rows
 }
 
+const LINE_VERB = /^(Not done|Ran|Wrote|Updated|Explored|Edited|Read)\b:?\s*/
+const LINE_FILE = /[\w.-]+\.(?:html|css|js|ts|tsx|json|md)/g
+
+// One tool line, taken apart for the renderer. `failed` is true however the line is then drawn, and a call that
+// never ran ("Not done: ...") keeps those words instead of a file chip.
+export function toolLineView(text, fallback = 'Other') {
+  const s = String(text ?? '')
+  const m = s.match(LINE_VERB)
+  const verb = m?.[1] ?? fallback
+  const rest = s.slice(m?.[0].length ?? 0).replace(/\s*Failed$/, '')
+  const files = verb === 'Wrote' || verb === 'Updated' || verb === 'Edited' ? (rest.match(LINE_FILE) ?? []) : []
+  const stat = rest.match(/\+\d+(?: -\d+)?$/)?.[0] ?? ''
+  const [added, removed] = stat ? stat.split(' ') : []
+  return { verb, rest, files, added, removed, failed: /\sFailed$/.test(s), refused: verb === 'Not done' }
+}
+
 // Cheap keys for skipping re-renders: equal keys mean the rendered DOM would be identical.
 export function taskListKey(tasks = [], activeId = null) {
   return JSON.stringify(sidebarTasks(tasks, activeId).map((t) => [t.id, t.title, t.state, t.active]))

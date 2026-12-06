@@ -110,6 +110,10 @@ export class TaskAgent implements AgentSession {
     return next
   }
 
+  setMode(mode: Mode): void {
+    this.session.setMode(mode)
+  }
+
   busy(): boolean {
     return this.stopper !== null
   }

@@ -160,6 +160,9 @@ const PROTECTED = ['.git', '.github', '.claude', '.mcp.json']
 
 const deny = (reason: string): Verdict => ({ kind: 'deny', reason })
 
+// Claude Code trims a path and reads a leading "~" as HOME, which would not be the path judged here.
+const notPlain = (path: string): boolean => path !== path.trim() || path.startsWith('~')
+
 // A search pattern can leave the folder on its own, whatever `path` says.
 const leavesFolder = (glob: string): boolean => /\\/.test(glob) || /(^|[{,])\s*[/~]/.test(glob) || /(^|[/{,])\s*\.\.\s*($|[/},])/.test(glob)
 
@@ -182,6 +185,9 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   const extra = Object.keys(input).filter((k) => !allowedKeys.includes(k))
   if (extra.length > 0) return deny(`unsupported argument: ${extra.join(', ').slice(0, 120)}`)
   const text = (key: string): string | null => (typeof input[key] === 'string' ? (input[key] as string) : null)
+  for (const key of tool === 'Glob' || tool === 'Grep' ? ['path'] : ['file_path']) {
+    if (notPlain(text(key) ?? '')) return deny(`${key} must be a plain path: no leading "~" and no space around it`)
+  }
   const realRoot = realpathSync(resolve(w.root))
   const inProject = (p: string) => resolveInProject(realRoot, p, w.dataDir)
   const shown = (real: string) => relative(realRoot, real) || '.'
@@ -245,11 +251,13 @@ export function decide(tool: string, input: unknown, w: Where): Verdict {
 
 const VERB: Record<string, string> = { Read: 'Read', Glob: 'Explored', Grep: 'Explored', Edit: 'Updated', Write: 'Wrote', Bash: 'Ran' }
 
-/** One transcript line for a tool call, in the words the UI already groups by. */
-export function toolLine(tool: string, input: unknown, root: string): string {
+/** One transcript line for a tool call, in the words the UI groups by. `refused` says why a call never ran. */
+export function toolLine(tool: string, input: unknown, root: string, refused?: string): string {
   const a = (input ?? {}) as Record<string, unknown>
   const raw = String(a.command ?? a.file_path ?? a.pattern ?? '')
   const prefix = `${resolve(root)}${sep}`
   const target = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
-  return `${VERB[tool] ?? tool} ${target.replace(/\s+/g, ' ').slice(0, 200)}`.trim()
+  const what = target.replace(/\s+/g, ' ').slice(0, 200)
+  if (refused !== undefined) return `Not done: ${`${tool} ${what}`.trim()} (${refused.replace(/\s+/g, ' ').slice(0, 200)})`
+  return `${VERB[tool] ?? tool} ${what}`.trim()
 }

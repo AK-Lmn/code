@@ -29,7 +29,9 @@ export function toTask(summary) {
   return {
     id: String(summary?.id ?? ''),
     title: goal?.text ?? '',
-    state: taskState(goal?.state),
+    // A finished turn leaves the goal 'running'. The server says whether anything is still working on it.
+    state: summary?.working === false && goal?.state === 'running' ? 'idle' : taskState(goal?.state),
+    ...(summary?.mode === 'plan' || summary?.mode === 'ask' ? { mode: summary.mode } : {}),
     goal,
     updatedAt: Number(summary?.updatedAt) || 0,
     ...(typeof project === 'string' && project ? { project } : {}),
@@ -85,10 +87,10 @@ export function listMessages(fetchImpl, taskId) {
 }
 
 // effort is optional ('low' | 'medium' | 'high'). When given it is sent as a body field; the server
-// does not read it yet, so it is ignored there for now.
-export function sendMessage(fetchImpl, taskId, content, effort) {
+// does not read it yet, so it is ignored there for now. mode is sent only when the person picked one for this task.
+export function sendMessage(fetchImpl, taskId, content, effort, mode) {
   const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
-  const body = effort === undefined ? { content } : { content, effort }
+  const body = { content, ...(effort === undefined ? {} : { effort }), ...(mode === undefined ? {} : { mode }) }
   return call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then(must)
 }
 

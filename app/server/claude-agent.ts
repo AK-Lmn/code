@@ -177,8 +177,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
       throw new AgentError(`Claude Code ${definition.minVersion} or later is needed (found ${version.slice(0, 20) || 'none'}). Update it, then try again.`)
     }
     const status: Event | null = eventOf((await ask(['auth', 'status', '--json'])).text)
-    if (!status) throw new AgentError('Could not check the Claude sign-in. Run `claude auth status` in a terminal.')
-    if (status.loggedIn !== true) throw new AgentError(`Claude Code is not signed in on this computer. Run \`${definition.signIn}\` in a terminal, then try again.`)
+    if (!status) throw new AgentError('Could not check the Claude sign-in. Run claude auth status in a terminal.')
+    if (status.loggedIn !== true) throw new AgentError(`Claude Code is not signed in on this computer. Run ${definition.signIn} in a terminal, then try again.`)
     const method = String(status.authMethod ?? '')
     return { version, auth: /^[\w. -]{1,40}$/.test(method) ? method : 'unknown' }
   }
@@ -231,6 +231,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     const seen = new Set<string>()
     const allowed = new Set<string>()
     const uses = new Map<string, { name: string; input: unknown }>()
+    const refusals = new Map<string, string>()
     const writes = new Map<string, { path: string; key: string }>()
     let hooked = false
     let started = false
@@ -259,6 +260,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       const id = String(body.tool_use_id ?? '')
       const tool = String(body.tool_name ?? '').slice(0, 60)
       const no = (reason: string): HookDecision => {
+        refusals.set(id, reason)
         log(tool, id.slice(0, 128), 'deny', reason)
         return { decision: 'deny', reason }
       }
@@ -332,7 +334,10 @@ export function createClaudeAgent(o: ClaudeOpts) {
             return 'a tool ran without an approval from Flisk Code'
           }
           settle(id)
-          if (use && use.name !== 'EndConversation') t.say({ role: 'tool', content: clean(toolLine(use.name, use.input, o.root)) + (ran ? '' : ' Failed') })
+          // Without an allow the call never ran. With one it ran and failed.
+          const refused = ran || allowed.has(id) ? undefined : (refusals.get(id) ?? 'Claude Code did not run it')
+          const failed = !ran && refused === undefined ? ' Failed' : ''
+          if (use && use.name !== 'EndConversation') t.say({ role: 'tool', content: clean(toolLine(use.name, use.input, o.root, refused)) + failed })
         }
       }
       return null
@@ -384,7 +389,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     if (!definition.models.includes(model)) throw new AgentError(`Choose one of: ${definition.models.join(', ')}.`)
     checkRoot()
     const bin = locate()
-    if (!bin) throw new AgentError(`Claude Code is not installed on this computer. Install it, run \`${definition.signIn}\`, then try again.`)
+    if (!bin) throw new AgentError(`Claude Code is not installed on this computer. Install it, run ${definition.signIn}, then try again.`)
     const stopped = () => {
       t.say({ role: 'assistant', content: 'Stopped by you.' })
       return 'Stopped by you.'

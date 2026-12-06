@@ -167,6 +167,23 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await turn).status).toBe(201)
     expect(read('a.txt')).toBe('blue')
     expect(existsSync(at('no.txt'))).toBe(false)
+    const lines = (await a.transcript(id)).filter((m) => m.role === 'tool').map((m) => m.content)
+    expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*did not approve/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
+  })
+
+  test('the mode can be changed on a task: the next turn runs in the new one and the task says so', async () => {
+    const a = app()
+    const id = await a.task('plan')
+    const write = JSON.stringify({ steps: [{ tool: 'Write', input: { file_path: at('m.txt'), content: 'm' } }] })
+    const turn = a.api(`/api/tasks/${id}/messages`, 'POST', { content: write, mode: 'ask' })
+    await a.decide(await a.nextCard(), '/approve')
+    expect((await turn).status).toBe(201)
+    expect(read('m.txt')).toBe('m')
+    const [task] = ((await (await a.api('/api/tasks')).json()) as any).tasks
+    expect(task).toMatchObject({ mode: 'ask', working: false, goal: { state: 'running' } })
+    expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: write, mode: 'auto' })).status).toBe(400)
+    expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: write.replace('m.txt', 'p.txt'), mode: 'plan' })).status).toBe(201)
+    expect(existsSync(at('p.txt'))).toBe(false)
   })
 
   test('an expired card changes nothing', async () => {
@@ -264,7 +281,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     const turn = a.send(id, [{ tool: 'Write', input: { file_path: at('w.txt'), content: 'w' } }, { hang: true }])
     await a.decide(await a.nextCard(), '/approve')
     for (let i = 0; i < 300 && !existsSync(at('w.txt')); i++) await Bun.sleep(10)
-    expect(((await (await a.api('/api/tasks')).json()) as any).tasks[0].canStop).toBe(true)
+    expect(((await (await a.api('/api/tasks')).json()) as any).tasks[0]).toMatchObject({ canStop: true, working: true })
     expect((await a.send(id, [])).status).toBe(409)
     expect((await a.api('/api/undo', 'POST', { task: id })).status).toBe(409)
     expect(await (await a.api(`/api/tasks/${id}/stop`, 'POST', {})).json()).toEqual({ stopped: true })
