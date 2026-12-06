@@ -330,9 +330,12 @@ function ModelPicker({ label, onOpenSettings }) {
   for (const m of cat) if (!groups.find((g) => g.id === m.provider)) groups.push({ id: m.provider, name: m.providerName })
   if (!groups.length) groups.push({ id: 'flisk', name: 'Flisk' })
   groups.push({ id: 'opencode-go', name: 'OpenCode Go' })
+  groups.push({ id: 'claude-local', name: 'Claude (this computer)' })
   const active = groups.find((g) => g.id === tab) ?? groups[0]
   const q = query.trim().toLowerCase()
-  const rows = active.id === 'opencode-go'
+  const rows = active.id === 'claude-local'
+    ? ['sonnet', 'opus', 'haiku'].map((id) => ({ id, name: id, model: id, free: true, price: '', local: 'claude-local' }))
+    : active.id === 'opencode-go'
     ? (ocModels ?? []).map((id) => ({ id, name: id, model: id, free: true, price: '', local: 'opencode-go' }))
     : cat.filter((m) => m.provider === active.id).map((m) => ({ ...m, local: m.free ? 'flisk' : '' }))
   const shown = rows.filter((r) => r.name.toLowerCase().includes(q))
@@ -351,7 +354,8 @@ function ModelPicker({ label, onOpenSettings }) {
     ? <svg viewBox={LOGOS[id].viewBox} className="fl-mk" aria-hidden="true" fill="currentColor">{LOGOS[id].d.map((d, i) => <path key={i} d={d} />)}</svg>
     : <Icon icon={CommandLineIcon} size="sm" />
   let empty = ''
-  if (catalog === null && active.id !== 'opencode-go') empty = 'Loading models…'
+  if (catalog === null && active.id !== 'opencode-go' && active.id !== 'claude-local') empty = 'Loading models…'
+  else if (active.id === 'claude-local') empty = ''
   else if (active.id === 'opencode-go' && !oc?.hasKey) empty = 'Add an OpenCode key in Settings.'
   else if (active.id === 'opencode-go' && ocModels === null) empty = 'Loading models…'
   else if (!shown.length) empty = 'No models match.'
@@ -375,6 +379,7 @@ function ModelPicker({ label, onOpenSettings }) {
             </button>
           ))}
         </div>
+        {active.id === 'claude-local' && <div className="fl-mp-empty">Chat only: Claude here cannot edit files or run commands. Needs the AI bridge running on this computer.</div>}
         {error && <div className="fl-mp-empty">{error}</div>}
       </div>
     }>
@@ -851,7 +856,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   useEffect(() => {
     setKeyValue('')
     setMessage('')
-    if (!current?.hasKey || DEMO) return
+    if (!(current?.hasKey || current?.chatOnly) || DEMO) return
     if (models[tab]) return
     setLoadingModels(true)
     call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
@@ -901,6 +906,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             <Text type="label" weight="semibold">Base URL</Text>
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
           </HStack>
+          {current?.chatOnly ? <><Divider /><Text color="secondary">{current.note} {current.hasKey ? 'The AI bridge token was found on this computer; it is never shown here.' : 'The AI bridge is not set up yet: start bridge/ai-bridge.mjs once.'}</Text></> : <>
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
@@ -909,10 +915,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             </VStack>
             <TextInput label="API key" isLabelHidden type="password" value={keyValue} onChange={setKeyValue} placeholder={current?.hasKey ? 'Replace key' : 'Paste key'} autoComplete="off" width={260} />
           </HStack>
+          </>}
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
-            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey ? 'Choose a model' : 'Save a key to list models'} width={260} />
+            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.chatOnly ? 'Choose a model' : 'Save a key to list models'} width={260} />
           </HStack>
         </VStack>
       </Card>

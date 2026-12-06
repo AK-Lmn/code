@@ -76,3 +76,15 @@ describe('listModels', () => {
     await expect(listModels('https://x.example', 'sk-test-123456', f)).rejects.toThrow('provider answered 401')
   })
 })
+
+describe('claude-local preset', () => {
+  test('is listed and defaults to the local bridge', () => {
+    expect(base.providers['claude-local']).toEqual({ baseUrl: 'http://127.0.0.1:17821', model: 'sonnet' })
+  })
+  test('accepts only the 127.0.0.1 bridge and a Claude model', () => {
+    const cur = base.providers['claude-local']
+    expect(validateProvider({ baseUrl: 'http://127.0.0.1:9000', model: 'opus' }, cur, 'claude-local').ok).toBe(true)
+    for (const baseUrl of ['https://example.com', 'http://localhost:17821', 'http://127.0.0.1:17821/x']) expect(validateProvider({ baseUrl }, cur, 'claude-local').ok).toBe(false)
+    expect(validateProvider({ model: 'gpt-4' }, cur, 'claude-local').ok).toBe(false)
+  })
+})
