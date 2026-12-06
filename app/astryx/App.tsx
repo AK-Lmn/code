@@ -110,6 +110,7 @@ import {
 import { useAgent, DEMO } from './agent'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
+import { mergeDraft } from '../web/task-start.js'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Switch } from '@astryxdesign/core/Switch'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -503,14 +504,24 @@ function Composer({ agent, value, setValue, onOpenSettings }) {
   const mode = MODES.find((m) => m.value === agent.mode) ?? MODES[0]
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
+  // A first turn that failed (429, offline) hands its text back so the person does not retype it.
+  useEffect(() => {
+    const lost = agent.activeId == null ? undefined : agent.retry[agent.activeId]
+    if (lost === undefined) return
+    setValue((v) => mergeDraft(v, lost))
+    agent.clearRetry(agent.activeId)
+  }, [agent.retry, agent.activeId])
   return (
     <ChatComposer
       value={value}
       onChange={setValue}
       onSubmit={async (text) => {
         if (agent.demo) return
+        const hadTask = agent.activeId != null
         const ok = await agent.send(text)
-        if (ok) setValue('')
+        // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through
+        // agent.retry; a failed create (no task yet, so no retry slot) puts the text back here.
+        if (!ok && !hadTask && text.trim() !== '') setValue((v) => mergeDraft(v, text))
       }}
       placeholder={agent.activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
       status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
@@ -789,12 +800,20 @@ function Details({ agent }) {
 
 function NewTaskDialog({ agent, isOpen, onOpenChange }) {
   const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
   const submit = async () => {
     const goal = text.trim()
-    if (goal === '') return
-    setText('')
-    onOpenChange(false)
-    await agent.startTask(goal)
+    if (goal === '' || busy) return
+    // Keep the text and the dialog until the task exists: a failed create must not lose the goal.
+    setBusy(true)
+    try {
+      if (await agent.startTask(goal)) {
+        setText('')
+        onOpenChange(false)
+      }
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={520}>
@@ -803,7 +822,7 @@ function NewTaskDialog({ agent, isOpen, onOpenChange }) {
         <TextArea label="Task goal" value={text} onChange={setText} rows={3} maxLength={500} placeholder="What should the agent do?" hasAutoFocus />
         <HStack gap={2} hAlign="end">
           <Button label="Cancel" variant="ghost" onClick={() => onOpenChange(false)} />
-          <Button label="Start task" variant="primary" isDisabled={text.trim() === ''} onClick={submit} />
+          <Button label="Start task" variant="primary" isDisabled={text.trim() === '' || busy} onClick={submit} />
         </HStack>
       </VStack>
     </Dialog>

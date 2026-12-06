@@ -8,6 +8,7 @@ import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
 import { describeError } from '../web/dom.js'
+import { startNewTask } from '../web/task-start.js'
 
 const REFRESH_MS = 3000
 export const DEMO = new URLSearchParams(location.search).get('demo') === '1'
@@ -57,6 +58,7 @@ export function useAgent() {
   const [undo, setUndo] = useState(null)
   const [status, setStatus] = useState({ project: '', model: '', hasKey: true })
   const [notice, setNotice] = useState('')
+  const [retry, setRetry] = useState({})
   const [running, setRunning] = useState(false)
   const [mode, setMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'plan')
   const [effort, setEffort] = useState(DEMO ? DEMO_COMPOSER.effortValue : 'medium')
@@ -160,24 +162,18 @@ export function useAgent() {
   )
 
   const startTask = useCallback(
-    async (text) => {
-      const goal = text.trim()
-      if (goal === '' || DEMO) return
-      try {
-        const created = await createTask(fetchImpl, { text: goal, mode })
-        select(created.id)
-        // Do not block the UI on the long agent turn: surface errors and refresh when it ends.
-        setRunning(true)
-        sendMessage(fetchImpl, String(created.id), goal)
-          .catch((err) => setNotice(describeTurnError(err)))
-          .finally(() => {
-            setRunning(false)
-            refresh()
-          })
-      } catch (err) {
-        setNotice(describeError(err))
-      }
-    },
+    (text) =>
+      DEMO
+        ? Promise.resolve(false)
+        : startNewTask(text, {
+            create: (goal) => createTask(fetchImpl, { text: goal, mode }),
+            select,
+            deliver: (id, goal) => sendMessage(fetchImpl, id, goal),
+            onNotice: setNotice,
+            onRunning: setRunning,
+            onDone: refresh,
+            onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
+          }),
     [mode, refresh, select],
   )
 
@@ -186,17 +182,19 @@ export function useAgent() {
       const text = content.trim()
       if (text === '' || DEMO) return false
       if (!activeRef.current) {
-        await startTask(text)
-        return true
+        return startTask(text)
       }
+      const id = activeRef.current
       setRunning(true)
       try {
         setNotice('')
-        await sendMessage(fetchImpl, activeRef.current, text, effort)
+        await sendMessage(fetchImpl, id, text, effort)
         await refresh()
         return true
       } catch (err) {
         setNotice(describeTurnError(err))
+        // Hand the text back to this task's composer, even if the person has moved to another task meanwhile.
+        setRetry((r) => ({ ...r, [id]: text }))
         return false
       } finally {
         setRunning(false)
@@ -216,6 +214,7 @@ export function useAgent() {
   }, [refresh])
 
   const clearNotice = useCallback(() => setNotice(''), [])
+  const clearRetry = useCallback((id) => setRetry((r) => { const { [id]: _gone, ...rest } = r; return rest }), [])
   const active = useMemo(() => tasks.find((t) => String(t.id) === activeId) ?? null, [tasks, activeId])
   const sidebar = useMemo(() => sidebarTasks(tasks, activeId), [tasks, activeId, clock])
   const rows = useMemo(() => groupSteps(transcriptRows(messages)), [messages])
@@ -246,6 +245,8 @@ export function useAgent() {
       doc,
       status,
       notice,
+      retry,
+      clearRetry,
       running,
       mode,
       setMode,
@@ -259,6 +260,6 @@ export function useAgent() {
       undoAll,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, running, mode, effort, branch, modelLabel, select, startTask, send, undoAll, clearNotice],
+    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, retry, clearRetry, running, mode, effort, branch, modelLabel, select, startTask, send, undoAll, clearNotice],
   )
 }
