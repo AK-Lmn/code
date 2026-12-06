@@ -4406,38 +4406,51 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main > :first-child { padding-
 .fl-models-paid { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .fl-models-meta { color: var(--color-text-secondary); font-size: 12px; white-space: nowrap; }
 
-/* Model picker, matched to the reference: icon tabs, search with a glass, plain rows */
-.fl-mp { display: flex; flex-direction: column; padding: 8px; }
-.fl-mp-tabs { display: flex; align-items: center; gap: 4px; padding-bottom: 4px; overflow-x: auto; scrollbar-width: none; }
-.fl-mp-tab { display: inline-flex; align-items: center; gap: 8px; height: 36px; min-width: 36px; justify-content: center; padding: 0 10px; border: 0; border-radius: 12px; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
-.fl-mp-tab:hover { background: var(--color-background-surface); }
-.fl-mp-tab.is-on { background: var(--color-background-surface); padding: 0 14px 0 10px; }
-.fl-mk { width: 18px; height: 18px; flex: none; color: var(--color-text-primary); }
-.fl-mk-text { display: inline-grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--color-text-secondary); }
-.fl-mp-add { margin-left: auto; flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: var(--color-background-surface); color: var(--color-text-secondary); display: grid; place-items: center; cursor: pointer; }
-.fl-mp-search { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px; color: var(--color-text-secondary); }
-.fl-mp-search input { flex: 1; border: 0; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 13px; outline: none; }
-.fl-mp-list { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; }
-.fl-mp-row { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.fl-mp-row:hover, .fl-mp-row[aria-selected="true"] { background: var(--color-background-surface); }
-.fl-mp-meta { color: var(--color-text-secondary); font-size: 13px; }
-.fl-mp-empty { padding: 10px; color: var(--color-text-secondary); font-size: 13px; }
-
 /* One scale for every menu and popover: 13px text, 12px secondary, 16px icons, 32px rows. */
 :root { --fl-menu-text: 13px; --fl-menu-meta: 12px; --fl-menu-icon: 16px; --fl-menu-row: 32px; }
-.fl-mp-tab, .fl-mp-search input, .fl-mp-row, .fl-plus-row, .fl-effort-row, .fl-models-tab, .fl-models-row { font-size: var(--fl-menu-text) !important; font-weight: 400; }
-.fl-mp-meta, .fl-effort-title, .fl-kbd, .fl-mp-empty { font-size: var(--fl-menu-meta) !important; }
-.fl-mp-row, .fl-plus-row, .fl-effort-row { height: var(--fl-menu-row) !important; border-radius: 8px; }
-.fl-mp-tab { height: var(--fl-menu-row); min-width: var(--fl-menu-row); border-radius: 8px; }
-.fl-mp-search { height: 36px; }
-.fl-mk, .fl-mp svg, .fl-plus-row svg, .fl-effort-row svg, .fl-mp-add svg { width: var(--fl-menu-icon) !important; height: var(--fl-menu-icon) !important; flex: none; }
-.fl-mp-add { width: var(--fl-menu-row); height: var(--fl-menu-row); }
+.fl-plus-row, .fl-effort-row, .fl-models-tab, .fl-models-row { font-size: var(--fl-menu-text) !important; font-weight: 400; }
+.fl-effort-title, .fl-kbd { font-size: var(--fl-menu-meta) !important; }
+.fl-plus-row, .fl-effort-row { height: var(--fl-menu-row) !important; border-radius: 8px; }
+.fl-plus-row svg, .fl-effort-row svg { width: var(--fl-menu-icon) !important; height: var(--fl-menu-icon) !important; flex: none; }
 /* + menu: the popover already draws the frame; no second border. Disabled rows stay readable. */
 .fl-plus-menu { border: 0 !important; padding: 4px !important; }
 .fl-plus-row:disabled { opacity: 1 !important; color: var(--color-text-secondary) !important; }
 .fl-plus-row:disabled svg { opacity: 0.7; }
+/* Model picker. The popover draws the frame, so the inline palette inside it has none. */
+.fl-mp.fl-mp { border: 0; box-shadow: none; background: transparent; margin: 0; min-width: 0; }
+.fl-mp [role="option"] { padding-block: 2px; min-height: 30px; }
+.fl-mp .astryx-command-palette-group-heading { padding-block: 6px 2px; }
+.fl-mp-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; font-size: var(--fl-menu-text); }
+.fl-mp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-mp-meta { color: var(--color-text-secondary); font-size: var(--fl-menu-meta); white-space: nowrap; }
+.fl-mp-end { color: var(--color-text-secondary); flex: none; }
+.fl-mp-check { color: var(--color-accent); flex: none; }
+.fl-mp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; }
+.fl-mark { position: relative; display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 7px; background: var(--color-overlay-hover); color: var(--color-text-primary); }
+.fl-mark svg { fill: currentColor; }
+.fl-mark svg.is-line { fill: none; stroke: currentColor; stroke-width: 4.5; stroke-linecap: round; }
+.fl-mark.is-key, .fl-mark.is-settings { background: transparent; box-shadow: inset 0 0 0 1px var(--color-border); color: var(--color-text-secondary); }
+.fl-mark.is-local { background: color-mix(in srgb, var(--color-success) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-success) 55%, transparent); }
+.fl-mark .fl-mark-badge { position: absolute; right: -4px; bottom: -3px; width: 12px; height: 12px; padding: 1px; border-radius: 4px; background: var(--color-success); color: var(--color-background-body); fill: none; }
+.fl-mp-btn.fl-mp-btn { padding-inline: 4px; gap: 4px; min-width: 0; }
+.fl-mp-btn > * { margin-inline: 0; }
+.fl-mp-btn .fl-mark { width: 18px; height: 18px; background: transparent; box-shadow: none; }
+.fl-mp-btn .fl-mark.is-local svg:first-child { color: var(--color-success); }
+.fl-mp-btn .fl-mark .fl-mark-badge { display: none; }
+.fl-mp-short { display: none; }
+/* Narrow windows: the mark already says the company, so the closed button drops that word. */
+@media (max-width: 880px) { .fl-mp-long { display: none; } .fl-mp-short { display: inline-block; max-width: 96px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; } }
+.fl-mp-split { display: flex; min-width: 0; }
+.fl-mp-split > .fl-mp { flex: 1; }
+.fl-mp-rail { display: flex; flex-direction: column; gap: 2px; width: 136px; flex: none; padding: 6px; border-right: 1px solid var(--color-border); overflow-y: auto; max-height: min(400px, calc(100vh - 96px)); }
+.fl-mp-rail button { display: flex; align-items: center; gap: 8px; flex: none; padding: 3px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: var(--fl-menu-meta); text-align: left; cursor: pointer; white-space: nowrap; }
+.fl-mp-rail button:hover, .fl-mp-rail button[aria-pressed="true"] { background: var(--color-overlay-pressed); color: var(--color-text-primary); }
+.fl-mp-rail button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.fl-mp-rail-name { overflow: hidden; text-overflow: ellipsis; }
+/* Narrow windows: the rail keeps the marks only, so model names are not cut. */
+@media (max-width: 560px) { .fl-mp-rail { width: auto; } .fl-mp-rail-name { display: none; } }
 /* Icons: 16px everywhere in the chrome (sidebar, header, panels, composer). */
-.fl-window svg:not(.fl-mk):not([width]) { width: 16px; height: 16px; }
+.fl-window svg:not([width]) { width: 16px; height: 16px; }
 
 /* ===== Final size pass. Last in the file on purpose: these win over older per-part rules.
    Text 13px (labels, buttons, menus), 12px (secondary, section titles, chips, shortcuts).
@@ -4460,3 +4473,7 @@ nav[aria-label="Side navigation"] [aria-current], nav[aria-label="Side navigatio
 .fl-details .fl-h, .fl-details [class*="secondary"], .fl-details .astryx-text { font-size: 12px !important; }
 .fl-details .astryx-item { font-size: 13px !important; }
 nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-text { font-size: 12px !important; }
+
+/* Narrow windows: the composer row has no room for the effort arrows (the effort menu does the same) or the microphone,
+   which is not available yet. Without them Send and the mode stay in view. */
+@media (max-width: 880px) { .fl-mic-wrap, .astryx-chat-composer button[aria-label="Lower effort"], .astryx-chat-composer button[aria-label="Raise effort"] { display: none; } }

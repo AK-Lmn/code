@@ -20,7 +20,6 @@ import { NavIcon } from '@astryxdesign/core/NavIcon'
 import { ProgressBar } from '@astryxdesign/core/ProgressBar'
 import { Popover } from '@astryxdesign/core/Popover'
 import { Tooltip } from '@astryxdesign/core/Tooltip'
-import { LOGOS } from './logos'
 import { TreeList } from '@astryxdesign/core/TreeList'
 import { Item } from '@astryxdesign/core/Item'
 import { Kbd } from '@astryxdesign/core/Kbd'
@@ -108,6 +107,7 @@ import {
   CodeBracketIcon,
 } from '@heroicons/react/24/outline'
 import { useAgent, DEMO } from './agent'
+import { ModelPicker } from './ModelPicker'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
 import { mergeDraft } from '../web/task-start.js'
@@ -294,99 +294,6 @@ function ToolLine({ text, fallback }) {
       )}
       {failed && <span className="fl-failed"><Badge variant="error" label="Failed" /></span>}
     </HStack>
-  )
-}
-
-// Spec item 6: model picker. Provider tabs from /api/status, a search field, the provider's model list.
-// Picking saves through PUT /api/settings, the same path the Settings dialog uses.
-function ModelPicker({ label, onChanged, onOpenSettings }) {
-  // Tabs: one per catalog provider (Flisk, Anthropic, OpenAI, OpenRouter) plus OpenCode Go from Settings.
-  // Flisk models are picked here; the others run on your own key saved on inference.flisk.si, so they open that page.
-  const [open, setOpen] = useState(false)
-  const [status, setStatus] = useState(null)
-  const [catalog, setCatalog] = useState(null)
-  const [ocModels, setOcModels] = useState(null)
-  const [tab, setTab] = useState('flisk')
-  const [query, setQuery] = useState('')
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (!open || DEMO) return
-    // Open on the provider in use when its models are not in the catalog, so they are not behind another tab.
-    call(keyFetch, '/api/status').then((r) => {
-      if (!r?.ok) return
-      setStatus(r.body)
-      const inUse = r.body?.providers?.find((p) => p.id === r.body.active)
-      setTab(inUse && (inUse.agent || inUse.id === 'opencode-go') ? inUse.id : 'flisk')
-    })
-    if (!catalog) call(keyFetch, '/api/catalog').then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setCatalog([]))
-  }, [open])
-  const oc = status?.providers?.find((p) => p.id === 'opencode-go')
-  // Present only when the app was started with the Claude login turned on. Its models come from the connector file.
-  const own = status?.providers?.find((p) => p.agent)
-  useEffect(() => {
-    if (!open || tab !== 'opencode-go' || ocModels || !oc?.hasKey) return
-    call(keyFetch, '/api/models?provider=opencode-go').then((r) => setOcModels(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setOcModels([]))
-  }, [open, tab, oc?.hasKey])
-  const cat = catalog ?? []
-  const groups = []
-  for (const m of cat) if (!groups.find((g) => g.id === m.provider)) groups.push({ id: m.provider, name: m.providerName })
-  if (!groups.length) groups.push({ id: 'flisk', name: 'Flisk' })
-  groups.push({ id: 'opencode-go', name: 'OpenCode Go' })
-  if (own) groups.push({ id: own.id, name: own.label })
-  const active = groups.find((g) => g.id === tab) ?? groups[0]
-  const q = query.trim().toLowerCase()
-  const rows = active.id === own?.id
-    ? own.models.map((id) => ({ id, name: id, model: id, free: true, price: '', local: own.id }))
-    : active.id === 'opencode-go'
-    ? (ocModels ?? []).map((id) => ({ id, name: id, model: id, free: true, price: '', local: 'opencode-go' }))
-    : cat.filter((m) => m.provider === active.id).map((m) => ({ ...m, local: m.free ? 'flisk' : '' }))
-  const shown = rows.filter((r) => r.name.toLowerCase().includes(q))
-  const current = label || 'Model'
-  const choose = async (r) => {
-    if (!r.local) { setOpen(false); window.open('https://inference.flisk.si/?section=model', '_blank', 'noopener'); return }
-    setError('')
-    const p = status?.providers?.find((x) => x.id === r.local)
-    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.local, providers: { [r.local]: { baseUrl: p?.baseUrl ?? '', model: r.model } } }) })
-    if (!res?.ok) { setError('Could not switch model. Try again.'); return }
-    onChanged()
-    setOpen(false)
-  }
-  const mark = (id) => id === 'flisk' ? <Icon icon={CpuChipIcon} size="sm" />
-    : LOGOS[id]
-    ? <svg viewBox={LOGOS[id].viewBox} className="fl-mk" aria-hidden="true" fill="currentColor">{LOGOS[id].d.map((d, i) => <path key={i} d={d} />)}</svg>
-    : <Icon icon={CommandLineIcon} size="sm" />
-  let empty = ''
-  if (catalog === null && active.id !== 'opencode-go' && active.id !== own?.id) empty = 'Loading models…'
-  else if (active.id === own?.id) empty = ''
-  else if (active.id === 'opencode-go' && !oc?.hasKey) empty = 'Add an OpenCode key in Settings.'
-  else if (active.id === 'opencode-go' && ocModels === null) empty = 'Loading models…'
-  else if (!shown.length) empty = 'No models match.'
-  return (
-    <Popover placement="top" alignment="end" width={380} label="Choose model" isOpen={open} onOpenChange={setOpen} content={
-      <div className="fl-mp">
-        <div className="fl-mp-tabs" role="tablist">
-          {groups.map((g) => (
-            <button key={g.id} type="button" role="tab" aria-selected={g.id === active.id} aria-label={g.name} title={g.name} className={g.id === active.id ? 'fl-mp-tab is-on' : 'fl-mp-tab'} onClick={() => { setTab(g.id); setQuery('') }}>
-              {mark(g.id)}{g.id === active.id && <span>{g.name}</span>}
-            </button>
-          ))}
-          <button type="button" className="fl-mp-add" aria-label="Add a provider" title="Add a provider" onClick={() => { setOpen(false); onOpenSettings?.() }}><Icon icon={PlusIcon} size="sm" /></button>
-        </div>
-        <label className="fl-mp-search"><Icon icon={MagnifyingGlassIcon} size="sm" /><input placeholder="Search models" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search models" autoFocus /></label>
-        <div className="fl-mp-list" role="listbox" aria-label="Models">
-          {empty && <div className="fl-mp-empty">{empty}</div>}
-          {shown.map((r) => (
-            <button key={r.id} type="button" role="option" aria-selected={r.model === current} className="fl-mp-row" onClick={() => choose(r)}>
-              <span>{r.name}</span>{r.price && r.price !== 'free' && <span className="fl-mp-meta">{r.price}</span>}{!r.local && <span className="fl-mp-meta">your key</span>}
-            </button>
-          ))}
-        </div>
-        {active.id === own?.id && <div className="fl-mp-empty">{own.note}</div>}
-        {error && <div className="fl-mp-empty">{error}</div>}
-      </div>
-    }>
-      {(trigger) => <Button label={`Model: ${current}`} variant="ghost" size="sm" className="fl-mp-btn" {...trigger}>{current}</Button>}
-    </Popover>
   )
 }
 
