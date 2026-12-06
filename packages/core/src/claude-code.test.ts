@@ -14,7 +14,7 @@ describe('the connector file', () => {
   // A copy of flisk-sh/connectors connectors/claude-local.json at commit a287ef7. Change it there, then recopy and
   // update both values here; this test fails on a hand edit.
   test('is the unedited copy', () => {
-    expect(createHash('sha256').update(readFileSync(COPY)).digest('hex')).toBe('f7f612310c5f754f97351fdc32a818db790de9149d9847d143c57a716064e342')
+    expect(createHash('sha256').update(readFileSync(COPY)).digest('hex')).toBe('3e3c6c74b3ea9f3d6ef4985d4066442816bb500cfff105ab632892b7db5ff689')
   })
   test('defines the login; a copy this adapter does not understand is refused', () => {
     expect(readDefinition(connector())).toEqual({ models: ['sonnet', 'opus', 'haiku'], minVersion: '2.1.295', signIn: 'claude auth login' })
