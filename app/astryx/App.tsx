@@ -107,6 +107,7 @@ import {
   CodeBracketIcon,
 } from '@heroicons/react/24/outline'
 import { useAgent, DEMO } from './agent'
+import { ModelPicker } from './ModelPicker'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
 import { mergeDraft } from '../web/task-start.js'
@@ -293,88 +294,6 @@ function ToolLine({ text, fallback }) {
       )}
       {failed && <span className="fl-failed"><Badge variant="error" label="Failed" /></span>}
     </HStack>
-  )
-}
-
-// Spec item 6: model picker. One searchable Selector with the models under their provider's heading: programs on this
-// computer first, then Flisk, then the providers that need your own key. Picking saves through PUT /api/settings.
-function ModelPicker({ label, onChanged, onOpenSettings }) {
-  const toast = useToast()
-  const [status, setStatus] = useState(null)
-  const [catalog, setCatalog] = useState(null)
-  const [ocModels, setOcModels] = useState(null)
-  const [wanted, setWanted] = useState(false) // model lists are fetched once the picker is first used
-  const loadStatus = () => {
-    if (!DEMO) call(keyFetch, '/api/status').then((r) => { if (r?.ok) setStatus(r.body) }).catch(() => {})
-  }
-  const load = () => {
-    if (DEMO) return
-    loadStatus()
-    setWanted(true)
-    if (!catalog?.length) call(keyFetch, '/api/catalog').then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setCatalog([]))
-  }
-  useEffect(loadStatus, [label])
-  const providers = status?.providers ?? []
-  const oc = providers.find((p) => p.id === 'opencode-go')
-  useEffect(() => {
-    if (!wanted || ocModels || !oc?.hasKey) return
-    call(keyFetch, '/api/models?provider=opencode-go').then((r) => setOcModels(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setOcModels([]))
-  }, [wanted, oc?.hasKey])
-
-  const rows = new Map() // option value -> what picking it does and what the row shows
-  const row = (value, text, extra = {}) => { rows.set(value, extra); return { value, label: text, disabled: extra.isNote } }
-  const section = (title, options) => ({ type: 'section', title, options })
-  const options = []
-  // `agent` marks a program on this computer, with its own sign-in. Its models come from the connector file.
-  for (const p of providers.filter((x) => x.agent)) {
-    const short = p.label.replace(/ \(.*\)$/, '')
-    options.push(section(p.label, [
-      ...p.models.map((m) => row(`${p.id}/${m}`, `${short} ${m.charAt(0).toUpperCase()}${m.slice(1)}`, { provider: p.id, model: m })),
-      row(`note/${p.id}`, p.note, { isNote: true }),
-    ]))
-  }
-  const cat = catalog ?? []
-  const names = new Map([['flisk', 'Flisk']])
-  for (const m of cat) names.set(m.provider, m.providerName)
-  for (const [id, name] of names) {
-    const models = cat.filter((m) => m.provider === id)
-    const items = models.map((m) => m.free
-      ? row(`flisk/${m.model}`, m.name, { provider: 'flisk', model: m.model })
-      : row(`key/${id}/${m.id}`, m.name, { needsKey: true, meta: [m.price, 'your API key'].filter(Boolean).join(' · ') }))
-    if (!items.length) items.push(row(`note/${id}`, catalog ? 'Could not load the model list.' : 'Loading models…', { isNote: true }))
-    options.push(section(models.length && models.every((m) => !m.free) ? `${name} (your API key)` : name, items))
-  }
-  if (oc) {
-    const items = !oc.hasKey ? [row('add/opencode-go', 'Add an OpenCode Go key in Settings', { isSettings: true })]
-      : ocModels?.length ? ocModels.map((m) => row(`opencode-go/${m}`, m, { provider: 'opencode-go', model: m }))
-      : [row('note/opencode-go', ocModels ? 'Could not load the model list.' : 'Loading models…', { isNote: true })]
-    options.push(section('OpenCode Go (your API key)', items))
-  }
-  options.push({ type: 'divider' }, row('add/provider', 'Add a provider…', { isSettings: true }))
-  const value = status ? `${status.active}/${status.model}` : 'current'
-  // The saved model is shown even before its list has arrived, or when the list no longer has it.
-  if (!rows.has(value)) options.unshift({ value, label: status?.model || label || 'Model' })
-
-  const choose = async (next) => {
-    const r = rows.get(next)
-    if (!r) return
-    if (r.needsKey) { window.open('https://inference.flisk.si/?section=model', '_blank', 'noopener'); return }
-    if (r.isSettings) { onOpenSettings?.(); return }
-    const p = providers.find((x) => x.id === r.provider)
-    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.provider, providers: { [r.provider]: { baseUrl: p?.baseUrl ?? '', model: r.model } } }) })
-    if (!res?.ok) { toast({ body: 'Could not switch model. Try again.', type: 'error', uniqueID: 'model' }); return }
-    loadStatus()
-    onChanged()
-  }
-  return (
-    <Selector label="Model" isLabelHidden variant="ghost" size="sm" placement="above" hasSearch searchPlaceholder="Search models"
-      options={options} value={value} onChange={choose} onClick={load} onFocus={load}
-      renderOption={(o) => {
-        const r = rows.get(o.value)
-        if (r?.isNote) return <span className="fl-model-note">{o.label}</span>
-        return <HStack gap={2} vAlign="center"><span>{o.label}</span>{r?.meta && <Text type="supporting" color="secondary">{r.meta}</Text>}</HStack>
-      }}
-    />
   )
 }
 
