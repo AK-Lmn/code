@@ -2,7 +2,7 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from '../web/api.js'
+import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, stopTask, undoTask } from '../web/api.js'
 import { approvalCards, changeSummaryCard, goalCard, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
@@ -192,6 +192,11 @@ export function useAgent() {
         await refresh()
         return true
       } catch (err) {
+        // A browser gives up on a request that stays quiet for minutes while a long run goes on. If the server says
+        // the task is still working, the message was delivered: do not offer to send it again.
+        if (err?.name !== 'ApiError' && (await listTasks(fetchImpl).catch(() => [])).some((t) => t.id === id && t.canStop)) {
+          return true
+        }
         setNotice(describeTurnError(err))
         // Hand the text back to this task's composer, even if the person has moved to another task meanwhile.
         setRetry((r) => ({ ...r, [id]: text }))
@@ -207,6 +212,16 @@ export function useAgent() {
     if (!activeRef.current || DEMO) return
     try {
       setUndo(undoCard(await undoTask(fetchImpl, activeRef.current)))
+      await refresh()
+    } catch (err) {
+      setNotice(describeError(err))
+    }
+  }, [refresh])
+
+  const stop = useCallback(async () => {
+    if (!activeRef.current || DEMO) return
+    try {
+      await stopTask(fetchImpl, activeRef.current)
       await refresh()
     } catch (err) {
       setNotice(describeError(err))
@@ -258,8 +273,9 @@ export function useAgent() {
       startTask,
       send,
       undoAll,
+      stop,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, retry, clearRetry, running, mode, effort, branch, modelLabel, select, startTask, send, undoAll, clearNotice],
+    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, retry, clearRetry, running, mode, effort, branch, modelLabel, select, startTask, send, undoAll, stop, clearNotice],
   )
 }

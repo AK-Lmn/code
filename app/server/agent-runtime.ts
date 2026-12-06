@@ -1,6 +1,7 @@
 // Per-task agent runtime: wires session.ts (mode, transcript), the executor (tools/executor.ts), the agent
 // loop (loop.ts) and the provider chat into the object routes-agent.ts expects. Approvals are minted on the
 // approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
@@ -10,12 +11,17 @@ import { TOOLS, CLEAN, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, undoTask } from '../../packages/core/src/undo'
+import type { ClaudeTurn } from './claude-agent'
 import type { AgentSession } from './routes-agent'
 
 export interface ApprovalPort {
   open(payload: unknown): string
   status(id: string): string
+  cancel?(id: string): void
 }
+
+/** An outside agent that runs the whole turn itself, behind the same approval cards. Returns its answer text. */
+export type ExternalTurn = (turn: ClaudeTurn) => Promise<string>
 
 export interface RuntimeOpts {
   chat: ChatFn
@@ -27,6 +33,8 @@ export interface RuntimeOpts {
   approvalTtlMs?: number
   pollMs?: number
   maxSteps?: number
+  /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
+  external?: () => ExternalTurn | null
 }
 
 // The exact object the approval page must hash and echo back. Keys are canonicalised by approval.ts.
@@ -49,6 +57,9 @@ export class TaskAgent implements AgentSession {
   private queue: Promise<void> = Promise.resolve()
   // Task-scoped and sticky (ADR-115 T1/T2): carried across turns, cleared only by a UI action.
   private taint: TaintState = CLEAN
+  private readonly claudeSession = { id: randomUUID() as string, started: false }
+  // Set while an outside agent runs a turn: it can take minutes, so it can be stopped.
+  private stopper: AbortController | null = null
   private readonly exec: ReturnType<typeof createExecutor>
   private readonly o: RuntimeOpts
 
@@ -99,7 +110,37 @@ export class TaskAgent implements AgentSession {
     return next
   }
 
+  busy(): boolean {
+    return this.stopper !== null
+  }
+
+  stop(): boolean {
+    this.stopper?.abort()
+    return this.stopper !== null
+  }
+
+  private async runExternal(external: ExternalTurn): Promise<void> {
+    const turn = this.pendingUser.splice(0)
+    this.stopper = new AbortController()
+    try {
+      const text = await external({
+        taskId: this.id,
+        mode: this.session.mode,
+        session: this.claudeSession,
+        prompt: turn.map((m) => m.content).join('\n\n'),
+        say: (m) => this.session.append(m),
+        approve: (call, gone) => this.awaitApproval(call, gone),
+        signal: this.stopper.signal,
+      })
+      this.history.push(...turn, { role: 'assistant', content: text })
+    } finally {
+      this.stopper = null
+    }
+  }
+
   private async runOnce(): Promise<void> {
+    const external = this.o.external?.()
+    if (external) return this.runExternal(external)
     const snapshot = [...this.history]
     this.history.push(...this.pendingUser.splice(0))
     const before = this.history.length
@@ -131,9 +172,13 @@ export class TaskAgent implements AgentSession {
   }
 
   // Mints an approval on the approval origin and polls its status until a decision or expiry.
-  private async awaitApproval(call: ProviderCall): Promise<boolean> {
+  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean> {
     const approvalId = this.o.approvals.open(approvalPayload(this.id, call))
     this.cards.set(approvalId, { call, expiresAt: Date.now() + (this.o.approvalTtlMs ?? 10 * 60 * 1000) })
+    // The asker gave up (stopped, or Claude Code no longer waits): expire the card at once.
+    const drop = () => this.o.approvals.cancel?.(approvalId)
+    gone?.addEventListener('abort', drop, { once: true })
+    if (gone?.aborted) drop()
     try {
       for (;;) {
         const st = this.o.approvals.status(approvalId)
@@ -142,6 +187,7 @@ export class TaskAgent implements AgentSession {
         await sleep(this.o.pollMs ?? 250)
       }
     } finally {
+      gone?.removeEventListener('abort', drop)
       this.cards.delete(approvalId)
     }
   }

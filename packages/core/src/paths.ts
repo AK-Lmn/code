@@ -49,7 +49,7 @@ function isDanglingLink(p: string): boolean {
 }
 
 // Plaintext credential files that the auto-run read tools must never return.
-const PLAIN_CREDENTIAL_FILES = new Set(['.pypirc', '.htpasswd', '.my.cnf', '.dockercfg', '.s3cfg'])
+const PLAIN_CREDENTIAL_FILES = new Set(['.pypirc', '.htpasswd', '.my.cnf', '.dockercfg', '.s3cfg', '.claude.json'])
 
 // Secret-path deny list (ADR-117). Checks every segment of the real path.
 // Matching is case-insensitive: the default APFS volume on darwin is case-insensitive,
@@ -61,10 +61,11 @@ export function isSecretPath(p: string): boolean {
   if (PLAIN_CREDENTIAL_FILES.has(base)) return true
   return segs.some((seg, i) => {
     if (/^\.env(\.|$)/.test(seg)) return true
-    if (['.ssh', '.aws', '.netrc', '.npmrc', '.git-credentials', '.pgpass', '.gnupg', '.kube', '.azure'].includes(seg)) {
+    if (['.ssh', '.aws', '.netrc', '.npmrc', '.git-credentials', '.pgpass', '.gnupg', '.kube', '.azure', '.flisk-ai-bridge'].includes(seg)) {
       return true
     }
     if (seg === '.docker' && segs[i + 1] === 'config.json') return true
+    if (seg === '.claude' && segs[i + 1] === '.credentials.json') return true
     if (seg === '.config' && (segs[i + 1] === 'gh' || segs[i + 1] === 'gcloud')) return true
     return seg === 'library' && segs[i + 1] === 'keychains'
   })

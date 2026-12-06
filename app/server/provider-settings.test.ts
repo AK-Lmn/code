@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defaultSettings, listModels, loadSettings, saveSettings, validateProvider, validateSettings } from './provider-settings'
+import { CLAUDE_MODELS, defaultSettings, listModels, loadSettings, saveSettings, validateProvider, validateSettings } from './provider-settings'
 
 const base = defaultSettings()
 
@@ -78,13 +78,13 @@ describe('listModels', () => {
 })
 
 describe('claude-local preset', () => {
-  test('is listed and defaults to the local bridge', () => {
-    expect(base.providers['claude-local']).toEqual({ baseUrl: 'http://127.0.0.1:17821', model: 'sonnet' })
+  test('has no URL and takes its models from the connector file', () => {
+    expect(base.providers['claude-local']).toEqual({ baseUrl: '', model: 'sonnet' })
+    expect(CLAUDE_MODELS).toEqual(['sonnet', 'opus', 'haiku'])
   })
-  test('accepts only the 127.0.0.1 bridge and a Claude model', () => {
+  test('accepts only a listed model and drops a bridge URL saved by the old chat-only provider', () => {
     const cur = base.providers['claude-local']
-    expect(validateProvider({ baseUrl: 'http://127.0.0.1:9000', model: 'opus' }, cur, 'claude-local').ok).toBe(true)
-    for (const baseUrl of ['https://example.com', 'http://localhost:17821', 'http://127.0.0.1:17821/x']) expect(validateProvider({ baseUrl }, cur, 'claude-local').ok).toBe(false)
-    expect(validateProvider({ model: 'gpt-4' }, cur, 'claude-local').ok).toBe(false)
+    expect(validateProvider({ baseUrl: 'http://127.0.0.1:17821', model: 'opus' }, cur, 'claude-local')).toEqual({ ok: true, value: { baseUrl: '', model: 'opus' } })
+    for (const model of ['gpt-4', '--dangerously', '']) expect(validateProvider({ model }, cur, 'claude-local').ok).toBe(false)
   })
 })

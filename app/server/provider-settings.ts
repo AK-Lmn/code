@@ -3,27 +3,31 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { checkBaseUrl } from '../../bin/args'
-import { BRIDGE_MODELS, isBridgeUrl } from '../../packages/core/src/bridge-chat'
+import { readDefinition } from '../../packages/core/src/claude-code'
+import claudeLocal from '../connectors/claude-local.json'
 
 export interface ProviderPreset {
   id: string
   label: string
   baseUrl: string
   model: string
-  /** Key file name, next to the flisk inference key file. */
+  /** Key file name, next to the flisk inference key file. Empty for an outside agent, which has no key here. */
   keyFile: string
-  /** True when the provider cannot use tools: the agent can only chat. The UI and server say so. */
-  chatOnly?: boolean
+  /** True for a program on this computer that runs the whole turn itself. Off unless the launcher turns it on. */
+  agent?: boolean
 }
+
+/** The models of "Claude (this computer)", from its connector file. */
+export const CLAUDE_MODELS: readonly string[] = readDefinition(claudeLocal).models
 
 export const PRESETS: readonly ProviderPreset[] = [
   { id: 'flisk', label: 'Flisk inference', baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat', keyFile: 'key' },
   { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/zen/go', model: '', keyFile: 'opencode-key' },
-  // Runs on this computer through the local AI bridge. There is no key file here: the bridge's own token file is read server-side.
-  { id: 'claude-local', label: 'Claude (this computer)', baseUrl: 'http://127.0.0.1:17821', model: 'sonnet', keyFile: '', chatOnly: true },
+  // The person's own Claude Code and its own login (ADR-125). No URL and no key: Flisk Code starts the program.
+  { id: 'claude-local', label: 'Claude (this computer)', baseUrl: '', model: CLAUDE_MODELS[0], keyFile: '', agent: true },
 ]
 
-export const CHAT_ONLY_NOTE = 'Chat only: this provider cannot edit files or run commands. It answers questions and drafts text; nothing in your project changes.'
+export const AGENT_NOTE = 'Your own Claude Code, with its own sign-in. It reads and changes files in this project and runs commands; you approve every change and every command. What it reads goes to Anthropic under your own account.'
 
 export interface ProviderState {
   baseUrl: string
@@ -54,12 +58,12 @@ export function defaultSettings(launch: { baseUrl?: string; model?: string } = {
 export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, current: ProviderState, id?: string): { ok: true; value: ProviderState } | { ok: false; error: string } {
   const baseUrl = input.baseUrl === undefined ? current.baseUrl : String(input.baseUrl).trim()
   const model = input.model === undefined ? current.model : String(input.model).trim()
+  // An outside agent has no URL. Whatever was sent or saved before is dropped.
+  if (presetOf(id)?.agent) {
+    return CLAUDE_MODELS.includes(model) ? { ok: true, value: { baseUrl: '', model } } : { ok: false, error: `model must be one of: ${CLAUDE_MODELS.join(', ')}` }
+  }
   const url = checkBaseUrl(baseUrl)
   if (!url.ok) return { ok: false, error: url.error }
-  if (id === 'claude-local') {
-    if (!isBridgeUrl(url.value)) return { ok: false, error: 'the Claude bridge must be http://127.0.0.1:<port> (this computer only)' }
-    if (!(BRIDGE_MODELS as readonly string[]).includes(model)) return { ok: false, error: 'model must be sonnet, opus or haiku' }
-  }
   if (!MODEL_PATTERN.test(model)) return { ok: false, error: 'invalid model id' }
   return { ok: true, value: { baseUrl: url.value, model } }
 }

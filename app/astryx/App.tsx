@@ -321,6 +321,8 @@ function ModelPicker({ label, onOpenSettings }) {
     if (!catalog) call(keyFetch, '/api/catalog').then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setCatalog([]))
   }, [open])
   const oc = status?.providers?.find((p) => p.id === 'opencode-go')
+  // Present only when the app was started with the Claude login turned on. Its models come from the connector file.
+  const own = status?.providers?.find((p) => p.agent)
   useEffect(() => {
     if (!open || tab !== 'opencode-go' || ocModels || !oc?.hasKey) return
     call(keyFetch, '/api/models?provider=opencode-go').then((r) => setOcModels(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setOcModels([]))
@@ -330,11 +332,11 @@ function ModelPicker({ label, onOpenSettings }) {
   for (const m of cat) if (!groups.find((g) => g.id === m.provider)) groups.push({ id: m.provider, name: m.providerName })
   if (!groups.length) groups.push({ id: 'flisk', name: 'Flisk' })
   groups.push({ id: 'opencode-go', name: 'OpenCode Go' })
-  groups.push({ id: 'claude-local', name: 'Claude (this computer)' })
+  if (own) groups.push({ id: own.id, name: own.label })
   const active = groups.find((g) => g.id === tab) ?? groups[0]
   const q = query.trim().toLowerCase()
-  const rows = active.id === 'claude-local'
-    ? ['sonnet', 'opus', 'haiku'].map((id) => ({ id, name: id, model: id, free: true, price: '', local: 'claude-local' }))
+  const rows = active.id === own?.id
+    ? own.models.map((id) => ({ id, name: id, model: id, free: true, price: '', local: own.id }))
     : active.id === 'opencode-go'
     ? (ocModels ?? []).map((id) => ({ id, name: id, model: id, free: true, price: '', local: 'opencode-go' }))
     : cat.filter((m) => m.provider === active.id).map((m) => ({ ...m, local: m.free ? 'flisk' : '' }))
@@ -354,8 +356,8 @@ function ModelPicker({ label, onOpenSettings }) {
     ? <svg viewBox={LOGOS[id].viewBox} className="fl-mk" aria-hidden="true" fill="currentColor">{LOGOS[id].d.map((d, i) => <path key={i} d={d} />)}</svg>
     : <Icon icon={CommandLineIcon} size="sm" />
   let empty = ''
-  if (catalog === null && active.id !== 'opencode-go' && active.id !== 'claude-local') empty = 'Loading models…'
-  else if (active.id === 'claude-local') empty = ''
+  if (catalog === null && active.id !== 'opencode-go' && active.id !== own?.id) empty = 'Loading models…'
+  else if (active.id === own?.id) empty = ''
   else if (active.id === 'opencode-go' && !oc?.hasKey) empty = 'Add an OpenCode key in Settings.'
   else if (active.id === 'opencode-go' && ocModels === null) empty = 'Loading models…'
   else if (!shown.length) empty = 'No models match.'
@@ -379,7 +381,7 @@ function ModelPicker({ label, onOpenSettings }) {
             </button>
           ))}
         </div>
-        {active.id === 'claude-local' && <div className="fl-mp-empty">Chat only: Claude here cannot edit files or run commands. Needs the AI bridge running on this computer.</div>}
+        {active.id === own?.id && <div className="fl-mp-empty">{own.note}</div>}
         {error && <div className="fl-mp-empty">{error}</div>}
       </div>
     }>
@@ -532,7 +534,8 @@ function Composer({ agent, value, setValue, onOpenSettings }) {
       status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
       sendActions={
         <>
-          {(agent.demo || agent.running) && <Spinner size="sm" label="Working" isLabelHidden />}
+          {(agent.demo || agent.running || agent.active?.canStop) && <Spinner size="sm" label="Working" isLabelHidden />}
+          {agent.active?.canStop && <Button label="Stop" variant="ghost" size="sm" onClick={agent.stop} />}
           <ModelPicker label={agent.modelLabel} onOpenSettings={onOpenSettings} />
           <EffortPicker value={effort.value} onChange={agent.setEffort} />
           <Tooltip content="Voice input coming soon"><span className="fl-mic-wrap"><Button label="Voice input" variant="ghost" size="sm" isIconOnly isDisabled className="fl-mic" icon={<Icon icon={MicrophoneIcon} size="sm" />} /></span></Tooltip>
@@ -842,7 +845,7 @@ const PROVIDER_ICON = ServerStackIcon
 
 function ProviderPanel({ status, setStatus, onSaved }) {
   const providers = status?.providers ?? []
-  const [tab, setTab] = useState(status?.active ?? providers[0]?.id ?? 'flisk')
+  const [tab, setTab] = useState(providers.find((p) => p.id === status?.active)?.id ?? providers[0]?.id ?? 'flisk')
   const [drafts, setDrafts] = useState({})
   const [keyValue, setKeyValue] = useState('')
   const [models, setModels] = useState({})
@@ -856,7 +859,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   useEffect(() => {
     setKeyValue('')
     setMessage('')
-    if (!(current?.hasKey || current?.chatOnly) || DEMO) return
+    if (!(current?.hasKey || current?.agent) || DEMO) return
     if (models[tab]) return
     setLoadingModels(true)
     call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
@@ -902,11 +905,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             <Switch label="Use for chat" isLabelHidden value={isActive} onChange={(on) => on && save()} />
           </HStack>
           <Divider />
+          {current?.agent ? <Text color="secondary">{current.note} {current.hasKey ? 'Claude Code was found on this computer. If it is not signed in, run claude auth login in a terminal.' : 'Claude Code was not found: install it, then run claude auth login in a terminal.'}</Text> : <>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Base URL</Text>
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
           </HStack>
-          {current?.chatOnly ? <><Divider /><Text color="secondary">{current.note} {current.hasKey ? 'The AI bridge token was found on this computer; it is never shown here.' : 'The AI bridge is not set up yet: start bridge/ai-bridge.mjs once.'}</Text></> : <>
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
@@ -919,7 +922,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
-            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.chatOnly ? 'Choose a model' : 'Save a key to list models'} width={260} />
+            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
           </HStack>
         </VStack>
       </Card>

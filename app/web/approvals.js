@@ -27,8 +27,11 @@ function card(a) {
   c.append(el('strong', '', String(tool ?? 'unknown')))
   const a2 = args && typeof args === 'object' ? args : {}
   if (typeof a2.path === 'string') c.append(el('div', 'muted', `path: ${a2.path}`))
-  const detail = a2.command ?? a2.argv ?? a2.content ?? a2.diff
-  c.append(el('pre', '', typeof detail === 'string' ? detail : JSON.stringify(a2, null, 2)))
+  // Every other argument is shown, so nothing the person approves is hidden (a flag, a timeout, a second text).
+  for (const [key, value] of Object.entries(a2)) {
+    if (key === 'path' && typeof value === 'string') continue
+    c.append(el('div', 'muted', key), el('pre', '', typeof value === 'string' ? value : JSON.stringify(value, null, 2)))
+  }
   const row = el('div', 'row')
   for (const [label, path] of [['Approve', '/approve'], ['Deny', '/deny']]) {
     const b = el('button', label.toLowerCase(), label)

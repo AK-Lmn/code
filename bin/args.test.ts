@@ -86,7 +86,7 @@ const launchFail = (argv: string[], env: Record<string, string | undefined> = {}
 
 describe('parseLaunchArgs defaults', () => {
   test('no args: current directory, platform default for open, no overrides', () => {
-    expect(launchOk([])).toEqual({ port: 0, open: true, help: false, dir: null, baseUrl: null, model: null, keyFile: null })
+    expect(launchOk([])).toEqual({ port: 0, open: true, help: false, dir: null, baseUrl: null, model: null, keyFile: null, aiLogin: null })
     expect(launchOk([], false).open).toBe(false)
   })
   test('--no-open disables the default, --open re-enables it, last one wins', () => {
@@ -209,5 +209,14 @@ describe('--key-file and FLISK_KEY_FILE', () => {
   test('expandHome expands a leading ~ only', () => {
     expect(expandHome('~/.flisk-code/k', '/h')).toBe('/h/.flisk-code/k')
     expect(expandHome('/a/~/k', '/h')).toBe('/a/~/k')
+  })
+})
+
+describe('--ai-login', () => {
+  test('is off by default, accepts claude only', () => {
+    expect(launchOk(['--ai-login', 'claude']).aiLogin).toBe('claude')
+    expect(launchOk(['--ai-login=claude', 'dir']).aiLogin).toBe('claude')
+    expect(parseLaunchArgs(['--ai-login', 'codex'], { defaultOpen: false }).ok).toBe(false)
+    expect(parseLaunchArgs(['--ai-login'], { defaultOpen: false }).ok).toBe(false)
   })
 })

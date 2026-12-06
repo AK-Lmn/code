@@ -133,6 +133,7 @@ Open the launch link once, then paste your inference key in the app.
 - `--base-url <url>`: inference endpoint (https, or http on localhost); env `FLISK_INFERENCE_URL`.
 - `--model <id>`: model id to request.
 - `--key-file <path>`: inference key file (`~` is expanded; must be mode 600); env `FLISK_KEY_FILE`.
+- `--ai-login claude`: add "Claude (this computer)", off by default. See below.
 
 `--base-url` and `--model` only set the first-run defaults. Once you save provider settings in the app, `~/.flisk-code/provider.json` wins over these flags, so a later launch with different flags keeps the saved provider. Change it in the app's settings, or delete that file to go back to the flags.
 
@@ -149,6 +150,10 @@ flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, mo
 | `--model <id>` | flag | Model id to request. Default `flisk-wolf-chat`. |
 | `~/.flisk-code/provider.json` | file, saved from the app | Wins over `--base-url` and `--model` once saved. |
 | `~/.flisk-code/key` | file, mode 600 | The inference key, or paste it in the app. |
+
+### Claude (this computer)
+
+Start with `--ai-login claude` and pick "Claude (this computer)" to code with your own Claude Code and its own sign-in (`claude auth login`). It reads and edits files in the project and runs commands; every change and command waits for your approval. What it reads goes to Anthropic under your own account. For the owner of the computer only. Limits: [known limits](docs/known-limits.md#claude-this-computer).
 
 ### Examples
 
@@ -297,6 +302,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-122](docs/adr/0122-optional-playwright-egress-browser-driver.md) Optional Playwright egress driver
 - [ADR-123](docs/adr/0123-astryx-react-ui.md) Astryx (React) UI as a pre-built bundle
 - [ADR-124](docs/adr/0124-hosted-code-flisk-si.md) Hosted code.flisk.si, signed in through login.flisk.si (proposed)
+- [ADR-125](docs/adr/0125-external-agent-behind-our-approvals.md) The person's own Claude Code as the agent, behind Flisk Code's approvals (proposed)
 
 </details>
 

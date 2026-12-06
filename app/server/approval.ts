@@ -5,6 +5,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { APPROVAL_FILES, serveFile } from './static'
 
 export const APPROVAL_TTL_MS = 10 * 60 * 1000
+/** Longest argument string the approval page shows. A caller that must not be approved partly unseen refuses longer ones. */
+export const CARD_MAX_CHARS = 100_000
 export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
 
 export interface ApprovalOpts { port: number; secret: string; now?: () => number; ttlMs?: number }
@@ -106,9 +108,14 @@ export function startApprovalServer(opts: ApprovalOpts) {
     return r.state
   }
 
+  // The asker gave up (stopped run, hook timeout): the card can no longer be decided.
+  function cancel(id: string): void {
+    if (status(id) === 'pending') records.get(id)!.state = 'expired'
+  }
+
   // Pending rows for the approval page. Strings are capped so one huge argument cannot flood the page.
   const cap = (v: unknown): unknown =>
-    typeof v === 'string' ? (v.length > 4000 ? `${v.slice(0, 4000)}... (${v.length - 4000} more characters)` : v)
+    typeof v === 'string' ? (v.length > CARD_MAX_CHARS ? `${v.slice(0, CARD_MAX_CHARS)}... (${v.length - CARD_MAX_CHARS} more characters)` : v)
       : Array.isArray(v) ? v.map(cap)
       : v !== null && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cap(x)]))
       : v
@@ -167,7 +174,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   })
   // Port 0 asks the OS for a free port; the Origin check reads opts.port on every request, so record it.
   if (opts.port === 0) opts.port = server.port as number
-  return { server, url: `http://127.0.0.1:${server.port}`, mint, status, recordCount: () => records.size }
+  return { server, url: `http://127.0.0.1:${server.port}`, mint, status, cancel, recordCount: () => records.size }
 }
 
 /** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */
@@ -178,6 +185,7 @@ export function startApprovals(opts: ApprovalOpts) {
     url: s.url,
     secret: opts.secret,
     status: s.status,
+    cancel: s.cancel,
     open: (payload: unknown): string => s.mint(payload).approvalId,
   }
 }

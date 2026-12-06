@@ -1,4 +1,4 @@
-// Agent route handler factory for /api/tasks, /api/tasks/:id/messages, /api/approvals and /api/undo.
+// Agent route handler factory for /api/tasks, /api/tasks/:id/messages and /stop, /api/approvals and /api/undo.
 // Mounted by index.ts behind guard(). Every dependency is injected as a narrow port, so this module never
 // imports the executor and never touches the filesystem directly. GET /api/approvals is the ADR-109 Decision 6 re-plan.
 // Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
@@ -25,6 +25,10 @@ export interface AgentSession {
   /** Drops transcript entries after `length`; a failed turn is rolled back this way. */
   truncate?(length: number): void
   pending(): readonly PendingApproval[]
+  /** True while a turn that can be stopped is running. */
+  busy?(): boolean
+  /** Stops that turn. False when there was nothing to stop. */
+  stop?(): boolean
 }
 
 export interface GoalOps {
@@ -105,7 +109,7 @@ function describeError(err: unknown): string {
 }
 
 function summary(t: TaskRecord) {
-  return { id: t.id, mode: t.mode, goal: t.goal, messages: t.session.messages.length }
+  return { id: t.id, mode: t.mode, goal: t.goal, messages: t.session.messages.length, ...(t.session.busy?.() ? { canStop: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
@@ -134,6 +138,8 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (body.content.length > MAX_MESSAGE_CHARS) {
       return json({ error: `message is too long (${body.content.length} characters; the limit is ${MAX_MESSAGE_CHARS}). Shorten it or paste it as a file in the project.`, code: 'message-too-long' }, 413)
     }
+    // A second turn would queue behind a long run, and its rollback could cut that run's transcript.
+    if (task.session.busy?.()) return json({ error: 'Claude is still working on this task. Wait for it, or press Stop.', code: 'busy' }, 409)
     const transcriptBefore = task.session.messages.length
     const goalBefore = task.goal
     task.session.append({ role: 'user', content: body.content })
@@ -150,8 +156,8 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return json({ error: 'No API key is saved. Add one in Settings, then send your message again.', code: 'no-key' }, 409)
       }
       const e = err as { name?: string; status?: unknown; kind?: unknown; hint?: unknown }
-      // A local-bridge failure carries its own safe sentence (never a token or a reply body).
-      if (e?.name === 'InferenceError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'bridge-failed' }, 502)
+      // An outside agent's failure carries its own safe sentence (never a token or a credential).
+      if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true } }, 502)
       const detail = e?.name === 'InferenceError' && typeof e.status === 'number' ? { status: e.status, kind: String(e.kind ?? '') } : undefined
       return json({ error: 'agent turn failed, retry the message', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
     }
@@ -178,7 +184,11 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (req.method === 'POST') {
       const body = await readJson(req)
       if (typeof body.task !== 'string' || body.task === '') throw new InputError('task must be a non-empty string')
-      if (!lookup(body.task)) return json({ error: 'unknown task' }, 404)
+      const task = lookup(body.task)
+      if (!task) return json({ error: 'unknown task' }, 404)
+      if (task.session.busy?.()) {
+        return json({ status: 'refused', reason: 'Claude is still working on this task. Press Stop first.', summary: deps.undo.listChanges(deps.journalDir, body.task) }, 409)
+      }
       const result = deps.undo.undoTask(deps.journalDir, body.task)
       return json(result, result.status === 'undone' ? 200 : 409)
     }
@@ -214,7 +224,8 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const url = new URL(req.url)
     const { pathname, searchParams } = url
     const msgMatch = /^\/api\/tasks\/([^/]+)\/messages$/.exec(pathname)
-    const owned = pathname === '/api/tasks' || msgMatch !== null || pathname === '/api/approvals' || pathname === '/api/undo'
+    const stopMatch = /^\/api\/tasks\/([^/]+)\/stop$/.exec(pathname)
+    const owned = pathname === '/api/tasks' || msgMatch !== null || stopMatch !== null || pathname === '/api/approvals' || pathname === '/api/undo'
     if (!owned) return null
     try {
       if (pathname === '/api/tasks') {
@@ -226,6 +237,12 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         const task = lookup(msgMatch[1])
         if (!task) return json({ error: 'unknown task' }, 404)
         return await taskMessages(task, req)
+      }
+      if (stopMatch) {
+        if (req.method !== 'POST') return notAllowed()
+        const task = lookup(stopMatch[1])
+        if (!task) return json({ error: 'unknown task' }, 404)
+        return json({ stopped: task.session.stop?.() ?? false })
       }
       if (pathname === '/api/approvals') return approvalsRoute(req, searchParams)
       return await undoRoute(req, searchParams)

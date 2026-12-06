@@ -47,6 +47,7 @@ Until a release exists, only the current `main` branch receives fixes.
 
 - Any process running as the same OS user that reads the 0600 key file or the app data directory. This exposure is accepted and recorded in ADR-106.
 - Secrets reached through an approved `run_command` (for example `cat ~/.npmrc`) and writes to the app data directory by an approved command. These are accepted residuals in ADR-119 until the sandbox decision is recorded.
+- Secrets reached through an approved command of Claude (this computer), which runs with your home folder (ADR-125, off by default). A way to run one without an approved card is in scope.
 - Secrets in files that the path deny list does not cover, such as a token pasted into a source file or README, or a key shape that redaction does not match (ADR-117, residuals 1 and 2).
 - Output quality, model mistakes and prompt-injection results that a user approved after reading the card. Report them as ordinary bugs unless the approval card itself misstated the action.
 - Vulnerabilities in the upstream provider (flisk-inference), in Bun, or in the operating system.

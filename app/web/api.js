@@ -33,6 +33,7 @@ export function toTask(summary) {
     goal,
     updatedAt: Number(summary?.updatedAt) || 0,
     ...(typeof project === 'string' && project ? { project } : {}),
+    ...(summary?.canStop === true ? { canStop: true } : {}),
   }
 }
 
@@ -91,6 +92,11 @@ export function sendMessage(fetchImpl, taskId, content, effort) {
   return call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then(must)
 }
 
+// Stops a long run (Claude on this computer).
+export function stopTask(fetchImpl, taskId) {
+  return call(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}/stop`, { method: 'POST', body: '{}' }).then(must)
+}
+
 // Lists pending approvals for a task. Decisions are made on the approval origin, never here.
 export function listApprovals(fetchImpl, taskId) {
   const url = `/api/approvals?task=${encodeURIComponent(taskId)}`
@@ -114,7 +120,7 @@ export async function undoTask(fetchImpl, taskId) {
 
 // Short human reason for a failed message or turn, shown in the composer status line. Never includes keys or bodies.
 export function describeTurnError(err) {
-  if (err?.name !== 'ApiError' || err.status !== 502) return err?.message ?? String(err)
+  if (err?.name !== 'ApiError' || err.status !== 502 || err.detail?.agent === true) return err?.message ?? String(err)
   const s = err.detail?.status
   if (s === 402) return 'The model provider refused the request (402: out of credits). Check your key balance.'
   if (s === 413) return 'The request was too large for the model (413). Try a smaller question or start a new task.'

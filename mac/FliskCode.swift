@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if let u = defaults.string(forKey: "baseURL"), !u.isEmpty { args += ["--base-url", u] }
     if let m = defaults.string(forKey: "model"), !m.isEmpty { args += ["--model", m] }
     if let k = keyFile() { args += ["--key-file", k] }
+    // Off by default. The owner turns it on with: defaults write sh.flisk.code aiLogin claude
+    if defaults.string(forKey: "aiLogin") == "claude" { args += ["--ai-login", "claude"] }
     let home = NSHomeDirectory()
     var env = ProcessInfo.processInfo.environment
     // Apps start with a bare PATH; add where git, bun and the agent CLIs usually live.
