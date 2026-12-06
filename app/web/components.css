@@ -443,6 +443,13 @@ button:disabled {
   background: #2c2c2c;
 }
 
+/* Autopilot is on: warm, so it is never on unnoticed. */
+.select-pill:has(option[value="autopilot"]:checked) {
+  background: #3a2a0a;
+  color: #fbbf24;
+  box-shadow: inset 0 0 0 1px #f59e0b;
+}
+
 .select-pill select {
   appearance: none;
   -webkit-appearance: none;

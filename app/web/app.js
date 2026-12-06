@@ -1,6 +1,6 @@
 // Static UI wiring for the agent shell: state, refresh cycle and event handlers.
 // Rendering lives in panels.js, DOM helpers in dom.js, server calls in api.js, view models in model.js.
-import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from './api.js'
+import { autopilotState, call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, undoTask } from './api.js'
 import { $, describeError, el, icon, setStatus } from './dom.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoAvatar, demoTasks } from './demo.js'
 import { isEffort } from './effort.js'
@@ -63,6 +63,8 @@ async function refreshActive() {
   const task = state.tasks.find((t) => String(t.id) === state.activeId)
   $('active-title').textContent = task ? task.title || 'Untitled task' : 'No task selected'
   renderGoal(task?.goal, task?.state)
+  // The select shows the mode of the task on screen, so Autopilot is never on unseen.
+  if (task?.mode) $('mode').value = task.mode
   if (!state.activeId) {
     renderTranscript([], false)
     renderPreview(null)
@@ -246,6 +248,8 @@ function wire() {
     try {
       const created = await createTask(fetchImpl, { text, mode: $('mode').value })
       input.value = ''
+      // Autopilot is picked per task, never carried to the next one.
+      $('mode').value = 'ask'
       selectTask(created.id)
       $('composer-text').value = ''
       try {
@@ -298,6 +302,24 @@ function wire() {
   })
 }
 
+// Autopilot needs one confirmation on the approvals page per launch (ADR-126); until then the select goes back.
+async function chooseMode(mode) {
+  if (DEMO) return
+  try {
+    if (mode === 'autopilot' && (await autopilotState(fetchImpl, { request: true })) !== 'on') {
+      $('mode').value = 'ask'
+      setStatus('composer-status', 'Confirm Autopilot on the approvals page (link in your terminal), then pick it again.')
+      return
+    }
+    setStatus('composer-status', '')
+    if (state.activeId) await setTaskMode(fetchImpl, state.activeId, mode)
+  } catch (err) {
+    // Never show Autopilot when the server did not take it.
+    if (mode === 'autopilot') $('mode').value = 'ask'
+    setStatus('composer-status', describeError(err))
+  }
+}
+
 // Shows the model the launcher was started with (GET /api/status). The select is read-only: the model comes from the launcher.
 async function showServerModel() {
   try {
@@ -314,7 +336,7 @@ async function showServerModel() {
 }
 
 wire()
-bindModeControl($('mode'))
+bindModeControl($('mode'), ({ mode }) => chooseMode(mode))
 wireKeyboard(document)
 if (DEMO) {
   $('mode').value = DEMO_COMPOSER.mode

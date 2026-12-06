@@ -14,7 +14,7 @@ The launcher uses the working directory as the project root unless you pass one 
 
 ### Smoke script needs a person for the write
 
-`bun bin/smoke.ts --mock` exists. It runs one Ask-mode task against the mock provider on a temp project. The task writes a file, so the run stops at the `write_file` approval card, which the smoke never decides. It fails after 120 seconds with `FAIL agent idle` and exits 1. It is not an unattended green check. The unattended readiness checks are `bun test`, `node scripts/check-budget.mjs`, `bun bin/flisk-code.ts doctor` and `node scripts/m0-gates.mjs`.
+`bun bin/smoke.ts --mock` exists. It runs one Co-pilot task against the mock provider on a temp project. The task writes a file, so the run stops at the `write_file` approval card, which the smoke never decides. It fails after 120 seconds with `FAIL agent idle` and exits 1. It is not an unattended green check. The unattended readiness checks are `bun test`, `node scripts/check-budget.mjs`, `bun bin/flisk-code.ts doctor` and `node scripts/m0-gates.mjs`.
 
 ### `version` exits 1
 
@@ -26,7 +26,7 @@ The launcher uses the working directory as the project root unless you pass one 
 
 ### Claude (this computer)
 
-Off unless you start with `--ai-login claude`. It is your own Claude Code (2.1.295 or later, signed in with `claude auth login`) working in the project, behind Flisk Code's approval cards ([ADR-125](adr/0125-external-agent-behind-our-approvals.md)). Open the approvals page, or a run waits and each card expires after 10 minutes.
+Off unless you start with `--ai-login claude`. It is your own Claude Code (2.1.295 or later, signed in with `claude auth login`) working in the project, behind Flisk Code's approval step ([ADR-125](adr/0125-external-agent-behind-our-approvals.md)). Open the approvals page, or a run waits and each card expires after 10 minutes.
 
 - **What it reads goes to Anthropic** under your own account, without Flisk Code's output redaction (ADR-117).
 - **An approved command is not sandboxed, and this is wider than `run_command` (ADR-119).** It is a shell string with your `HOME` and `USER`, and it can read anything your account can.
@@ -67,7 +67,18 @@ Not supported. ADR-112 excludes skills from the MVP. There is no MCP client, no 
 
 ### Modes
 
-Only Plan and Ask are offered. Plan (the default) denies writes and shell calls. Ask cards each one. Autonomous auto-writes are not offered until ADR-115 is decided.
+Two modes. **Co-pilot** (the default) shows an approval card for every change and command. **Autopilot** runs them without asking, after one confirmation on the approvals page per launch ([ADR-126](adr/0126-co-pilot-and-autopilot.md)). There is no read-only mode.
+
+In Autopilot:
+
+- **A shell command is not sandboxed and nobody reads it first.** It can read and send anything your account can: keys, other projects, the network. This holds for Claude's `Bash` above all, and for `run_command`. Text in a file or a web page can talk the model into it.
+- **Refusals cover the file tools, not commands.** A command can write outside the project, into `.git` or `.claude`, or read secret files.
+- **Build files are not special.** `package.json`, a `Makefile` or a script can be changed, and run later by you.
+- **Only file edits can be undone**, and the decision log shows what ran (`auto: true`) only if no command altered the log.
+- **A command can reach Flisk Code itself.** It runs as you, so it can read the app's data folder.
+- **One confirmation covers the launch.** After it, the main page can switch any task to Autopilot without asking again.
+- `web_fetch` still asks.
+- **Stop** exists for Claude (this computer). A turn of a hosted model has no Stop button; it ends after 6 steps, and switching to Co-pilot makes its next call ask.
 
 ### Model and provider
 
@@ -79,7 +90,7 @@ Undo covers file writes that the journal recorded for a task. It does not revers
 
 ### Git
 
-The Git panel is read-only. `git_read` is read-only too. `git_write` (commit, branch, checkout) is a write, so Ask mode cards it. Refused flags and repo-config execution keys are refused (ADR-116).
+The Git panel is read-only. `git_read` is read-only too. `git_write` (commit, branch, checkout) is a write, so it needs approval like any write. Refused flags and repo-config execution keys are refused (ADR-116).
 
 ### Platform
 

@@ -72,17 +72,21 @@ describe('routing', () => {
 })
 
 describe('/api/tasks', () => {
-  test('POST creates an idle task with a plan-mode session by default', async () => {
+  test('POST creates an idle task in the asking mode by default', async () => {
     const { call, sessions } = setup()
     const res = await call('/api/tasks', 'POST', { goal: goalBody })
     expect(res.status).toBe(201)
     const body = (await res.json()) as { id: string; mode: string; goal: { state: string; text: string } }
-    expect(body).toMatchObject({ id: 'task-1', mode: 'plan', goal: { state: 'idle', text: 'Fix the parser' } })
+    expect(body).toMatchObject({ id: 'task-1', mode: 'ask', goal: { state: 'idle', text: 'Fix the parser' } })
     expect(sessions.has('task-1')).toBe(true)
   })
 
-  test('POST accepts ask mode and rejects unknown modes', async () => {
+  test('POST accepts ask mode, loads the removed plan mode as ask, refuses unconfirmed autopilot and unknown modes', async () => {
     const { call } = setup()
+    expect((await (await call('/api/tasks', 'POST', { goal: goalBody, mode: 'plan' })).json() as { mode: string }).mode).toBe('ask')
+    const unconfirmed = await call('/api/tasks', 'POST', { goal: goalBody, mode: 'autopilot' })
+    expect(unconfirmed.status).toBe(403)
+    expect(await unconfirmed.json()).toMatchObject({ code: 'autopilot-not-confirmed' })
     expect((await (await call('/api/tasks', 'POST', { goal: goalBody, mode: 'ask' })).json() as { mode: string }).mode).toBe('ask')
     const bad = await call('/api/tasks', 'POST', { goal: goalBody, mode: 'autonomous' })
     expect(bad.status).toBe(400)

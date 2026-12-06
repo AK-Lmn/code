@@ -1,9 +1,9 @@
-# ADR index: ADR-101 to ADR-125
+# ADR index: ADR-101 to ADR-126
 
 Index of the Flisk Code decision records. Status, implementation and test columns are derived from the ADR files and the code in this repo. Pass counts come from `bun test <file>` run on 2026-12-02. The ADR files themselves are not edited by this index.
 
 Legend:
-- **Status**: as written in each ADR file. All 22 are `Proposed`.
+- **Status**: as written in each ADR file. Most are `Proposed`.
 - **Implemented by**: source files that carry the decision. `none` means docs or deferred work only.
 - **Tests**: test files that cover the decision, with pass / fail counts. `none` means no test yet.
 - **Owner decision needed**: `yes` when the ADR lists an owner question or sign-off. The item names the open question. Plan section 13 item numbers are given where the ADR cites them.
@@ -13,7 +13,7 @@ Legend:
 | 101 | Local web app and CLI on 127.0.0.1, no Electron or Tauri | Proposed | `app/server/index.ts`, `app/server/guard.ts`, `bin/flisk-code.ts` | `app/server/hostile.test.ts` 11/0 (2 todo) | yes: accept the decision (plan s17); desktop wrapper after M4 needs a new ADR |
 | 102 | Budgets in budget.json, with maintainer-gated growth | Proposed | `budget/budget.json`, `scripts/check-budget.mjs`, `.github/workflows/ci.yml` | `scripts/check-budget.test.mjs` (not run here) | yes: named CODEOWNERS and who may apply `budget-increase` (s13 item 7); web bundle cap value |
 | 103 | Two tool classes (R and W) with a pure gate | Proposed | `packages/core/src/gate.ts`, `packages/core/src/tools/registry.ts`, `packages/core/src/loop.ts` | `packages/core/src/tools/registry.test.ts` 6/0, `packages/core/src/matrix.test.ts` 7/0, `packages/core/src/loop.test.ts` 12/0 | yes: O-3, whether Autonomous auto-writes (T3, T4) are allowed (s13) |
-| 104 | Plan mode sends the model a read-only tool schema | Proposed | `packages/core/src/tools/schema.ts`, `packages/core/src/modes.ts` | `packages/core/src/modes.test.ts` 12/0, `packages/core/src/matrix.test.ts` 7/0 | yes: Q1, whether the 60-case corpus includes Plan cases; Q2, a turn limit for repeated W denials |
+| 104 | Plan mode sends the model a read-only tool schema | Superseded by 126 | none (removed) | none | no |
 | 105 | Approval UI on a second loopback origin with its own secret | Proposed | `app/server/approval.ts` (minter test asserts it is the only minter; `minter.ts` not in repo) | `app/server/approval.test.ts` 17/0, `packages/core/src/minter.test.ts` 3/0 | yes: accept the residual (s13 item 4); move minter to a separate process (deferred to ADR-119); port2 selection (fixed or random) |
 | 106 | Paste-key stored in a 0600 file under the app data dir | Proposed | `packages/core/src/keystore.ts`, `app/server/index.ts` | `app/server/sentinel.test.ts` 2/1 fail, `app/server/routes.test.ts` 2/3 fail | yes: accept the residual (s13 item 4); key rotation and revocation UX; warn on missing or wrong-mode key file |
 | 107 | Inference contract: Workers AI shim, asks PR1-PR6, no prompt caching | Proposed | `packages/core/src/provider.ts` (rejects truncated tool calls); PR1-PR6 are upstream asks | `packages/core/src/provider.test.ts` 7/0 | yes: file PR1-PR6 before M1; G1 thresholds (s13 item 11); fallback model name (item 6); whether PR5 is wanted (item 9) |
@@ -34,6 +34,7 @@ Legend:
 | 122 | Optional Playwright as a named browser driver for the image-egress test | Proposed | none (Vitest-only path not yet in repo) | none | yes: accept the Playwright exception, or keep Vitest only (s13 item 12) |
 | 124 | Hosted code.flisk.si on login.flisk.si, workspaces on fleet pods (supersedes ADR-101 for the hosted product, if accepted) | Proposed (draft, owner decisions open) | none (not implemented) | none | yes: sign-in scope; provider and public URL; fleet tenant binding; per-user keys; ADR-108 token storage; token handoff (POST or URL); hosted origin rules; session lifecycle |
 | 125 | The person's own Claude Code runs as the agent, behind Flisk Code's approvals | Proposed | `packages/core/src/claude-code.ts`, `app/server/claude-agent.ts`, `app/server/agent-hook.ts` | `packages/core/src/claude-code.test.ts`, `app/server/claude-agent.test.ts` (fake claude) | yes: Anthropic's terms; one real run by the owner |
+| 126 | Two modes, Co-pilot and Autopilot; Plan mode is removed | Accepted (owner's local app) | `app/server/approval.ts`, `app/server/agent-runtime.ts`, `app/server/routes-agent.ts` | `app/server/agent-e2e.test.ts`, `app/server/claude-agent.test.ts` | no |
 
 ## Notes
 

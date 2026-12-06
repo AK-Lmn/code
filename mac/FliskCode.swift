@@ -6,7 +6,7 @@ import WebKit
 let bakedRepoDir = "__BAKED_REPO_DIR__"
 let defaults = UserDefaults.standard
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
   var window: NSWindow!
   var web: WKWebView!
   var server: Process?
@@ -119,6 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   @objc func openApprovals() { if let u = approvals { NSWorkspace.shared.open(u) } }
 
+  // The page may ask for the approvals page to be shown. It opens in the browser; the page never learns the link.
+  func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) { openApprovals() }
+
   @objc func restart() { startServer() }
 
   @objc func providerSettings() {
@@ -161,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     window.setFrameAutosaveName("FliskCodeMain3")
     let cfg = WKWebViewConfiguration()
     cfg.userContentController.addUserScript(WKUserScript(source: "document.documentElement.classList.add('native')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    cfg.userContentController.add(self, name: "openApprovals")
     web = WKWebView(frame: window.contentView!.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]
     web.navigationDelegate = self; web.uiDelegate = self

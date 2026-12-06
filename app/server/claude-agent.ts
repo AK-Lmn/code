@@ -7,7 +7,6 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { checkInit, claudeArgs, claudeEnv, decide, hookSettings, INIT_MODE, readDefinition, toolLine, versionAtLeast, type Where } from '../../packages/core/src/claude-code'
-import type { Mode } from '../../packages/core/src/gate'
 import { appendDecision, beginWrite, heldWrites, settleWrite } from '../../packages/core/src/journal'
 import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
 import type { ToolCall } from '../../packages/core/src/provider'
@@ -34,12 +33,12 @@ export class AgentError extends Error {
 
 export interface ClaudeTurn {
   taskId: string
-  mode: Mode
   /** Claude Code's session for this task. `started` turns true once Claude has answered in it. */
   session: { id: string; started: boolean }
   prompt: string
   say(message: Message): void
-  approve(call: ToolCall, gone: AbortSignal): Promise<boolean>
+  /** 'auto' means Autopilot answered the approval step itself (ADR-126). */
+  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto'>
   /** Aborted by the Stop button. */
   signal: AbortSignal
 }
@@ -205,14 +204,14 @@ export function createClaudeAgent(o: ClaudeOpts) {
       pre: async () => ({ decision: 'deny', reason: 'preflight' }),
     })
     try {
-      const args = claudeArgs({ model, mode: t.mode, settingsPath, sessionId: randomUUID(), resume: false })
+      const args = claudeArgs({ model, settingsPath, sessionId: randomUUID(), resume: false })
       const r = await launch(bin, args, claudeEnv(o.env, searchPath(), token), 'preflight', (line) => {
         const ev = eventOf(line)
         if (ev?.type === 'assistant' && !hooked) return NO_HOOKS
         if (ev?.type === 'result' && ev.num_turns !== 0) return NO_HOOKS
         if (ev?.type !== 'system' || ev.subtype !== 'init') return null
         checked = true
-        return hooked ? checkInit(ev, t.mode) : NO_HOOKS
+        return hooked ? checkInit(ev) : NO_HOOKS
       }, t.signal, PREFLIGHT_TIMEOUT_MS)
       if (t.signal.aborted) return
       if (r.failure !== null) throw new AgentError(`${r.failure}.`)
@@ -223,7 +222,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
   }
 
   async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string }): Promise<string> {
-    const where: Where = { root: o.root, dataDir: o.dataDir, mode: t.mode, maxChars: CARD_MAX_CHARS }
+    const where: Where = { root: o.root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS }
     const clean = (s: string) => redact(s, o.knownKeys?.() ?? [])
     const token = randomBytes(32).toString('hex')
     const sessionId = t.session.id
@@ -241,8 +240,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let acted = false // an approved write or command: something in the project may have changed
     const resumed = t.session.started
 
-    const log = (tool: string, id: string, decision: string, detail: string) =>
-      appendDecision(o.dataDir, 'claude-tool', { task: t.taskId, tool, call: id, decision, detail: clean(detail).slice(0, 500) })
+    const log = (tool: string, id: string, decision: string, detail: string, auto = false) =>
+      appendDecision(o.dataDir, 'claude-tool', { task: t.taskId, tool, call: id, decision, detail: clean(detail).slice(0, 500), ...(auto ? { auto } : {}) })
 
     const settle = (id: string) => {
       const w = writes.get(id)
@@ -265,11 +264,12 @@ export function createClaudeAgent(o: ClaudeOpts) {
         return { decision: 'deny', reason }
       }
       if (over.signal.aborted) return no('the run is over')
-      if (body.session_id !== sessionId || body.permission_mode !== INIT_MODE[t.mode]) return no('this request is not from the run that was started')
+      if (body.session_id !== sessionId || body.permission_mode !== INIT_MODE) return no('this request is not from the run that was started')
       if (!/^[\w-]{1,128}$/.test(id) || seen.has(id)) return no('missing or repeated tool call id')
       seen.add(id)
       let v = decide(tool, body.tool_input, where)
       if (v.kind === 'deny') return no(v.reason)
+      let auto = false
       if (v.kind === 'card') {
         const left = AbortSignal.any([gone, over.signal, t.signal])
         const args = tool === 'Bash' ? { ...v.args, cwd: String(body.cwd ?? o.root) } : v.args
@@ -283,6 +283,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         const again = decide(tool, body.tool_input, where)
         if (again.kind !== 'card' || again.target !== v.target || left.aborted) return no('the target changed while the approval waited')
         v = again
+        auto = yes === 'auto'
         acted = true
         if (v.write) {
           const key = `${t.taskId}:${id}`
@@ -293,7 +294,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         }
       }
       allowed.add(id)
-      log(tool, id, 'allow', v.target)
+      log(tool, id, 'allow', v.target, auto)
       return { decision: 'allow', reason: 'allowed by Flisk Code' }
     }
 
@@ -302,13 +303,13 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (!ev) return null
       if (ev.type === 'system' && ev.subtype === 'init') {
         if (!hooked) return NO_HOOKS
-        const problem = checkInit(ev, t.mode)
+        const problem = checkInit(ev)
         if (problem) return problem
         started = true
         const source = String(ev.apiKeySource ?? 'none').slice(0, 40)
         const auth = source === 'none' ? `signed in with ${info.auth}` : `using an API key (${source}), which is billed to that key`
         if (!t.session.started) {
-          t.say({ role: 'assistant', content: `Claude Code ${info.version} on this computer, ${auth}. Mode: ${t.mode}. What it reads in this project goes to Anthropic under your own account.` })
+          t.say({ role: 'assistant', content: `Claude Code ${info.version} on this computer, ${auth}. What it reads in this project goes to Anthropic under your own account.` })
         }
         return null
       }
@@ -353,7 +354,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     })
     let end: { code: number | null; failure: string | null }
     try {
-      const args = claudeArgs({ model, mode: t.mode, settingsPath, sessionId, resume: resumed })
+      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed })
       end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), t.prompt, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS)
     } finally {
       over.abort()

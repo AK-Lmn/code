@@ -1,7 +1,6 @@
 // Executor (session.ts port): dispatches one emitted call by name through the registry. The gate is decideCall
-// from modes.ts, read against the live session mode and taint on every call. A 'card' decision is approved by
+// from modes.ts, read against the live taint on every call. A 'card' decision is approved by
 // Session.run before this executor is reached, so it runs here. Every failure becomes a result, never a throw.
-import type { Mode } from '../gate'
 import { decideCall, TOOLS, type TaintState, type ToolDef } from '../modes'
 import { PathError } from '../paths'
 import { redact } from '../redact'
@@ -10,13 +9,12 @@ import { ToolError } from './read-file'
 import { lookup, type ToolArgs, type ToolEnv } from './registry'
 
 export interface ExecutorState {
-  readonly mode: Mode
   readonly taint: TaintState
 }
 
 export interface ExecutorOptions {
   readonly env: ToolEnv
-  // Read on every call so the gate sees the session's current mode and taint.
+  // Read on every call so the gate sees the session's current taint.
   readonly state: () => ExecutorState
   readonly taskId?: string
   readonly tools?: readonly ToolDef[]
@@ -53,8 +51,8 @@ function dispatch(opts: ExecutorOptions): Executor {
 
   const run = async (call: ToolCall): Promise<ToolOutcome> => {
     const s = opts.state()
-    const decision = decideCall(call.name, s.mode, s.taint, tools)
-    if (decision === 'deny') return fail(`denied by gate: ${call.name} in ${s.mode} mode`)
+    const decision = decideCall(call.name, s.taint, tools)
+    if (decision === 'deny') return fail(`denied by gate: ${call.name}`)
 
     const entry = lookup(call.name)
     if (!entry) return fail(`no executor is registered for tool: ${call.name}`)

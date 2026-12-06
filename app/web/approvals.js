@@ -57,10 +57,18 @@ function visible(raw) {
   return { text: out.join('\n'), lines, notes }
 }
 
+// The one card that covers future calls (ADR-126), so it looks and reads unlike the card for a single action.
+function describeAutopilot(c) {
+  c.className = 'card autopilot'
+  c.append(el('strong', '', 'Turn on Autopilot?'))
+  c.append(el('p', '', 'Tasks you switch to Autopilot change files and run commands without asking you. Commands are not sandboxed: they can read and send anything your account can. This lasts until Flisk Code is restarted.'))
+}
+
 function card(a) {
-  const { tool, args } = a.payload ?? {}
+  const { tool, args, autopilot } = a.payload ?? {}
   const c = el('div', 'card')
-  c.append(el('strong', '', visible(String(tool ?? 'unknown')).text))
+  if (autopilot === true) describeAutopilot(c)
+  else c.append(el('strong', '', visible(String(tool ?? 'unknown')).text))
   const a2 = args && typeof args === 'object' ? args : {}
   if (typeof a2.path === 'string') c.append(el('div', 'muted', `path: ${visible(a2.path).text}`))
   // Every other argument is shown in full, so nothing the person approves is hidden (a flag, a timeout, a second text).
@@ -73,8 +81,9 @@ function card(a) {
     if (!shownAsPath) c.append(el('pre', '', v.text))
   }
   const row = el('div', 'row')
-  for (const [label, path] of [['Approve', '/approve'], ['Deny', '/deny']]) {
-    const b = el('button', label.toLowerCase(), label)
+  const labels = autopilot === true ? ['Turn on Autopilot', 'Keep Co-pilot'] : ['Approve', 'Deny']
+  for (const [label, path] of [[labels[0], '/approve'], [labels[1], '/deny']]) {
+    const b = el('button', path.slice(1) === 'approve' ? 'approve' : 'deny', label)
     b.type = 'button'
     b.addEventListener('click', async () => {
       b.disabled = true

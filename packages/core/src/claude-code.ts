@@ -3,7 +3,6 @@
 // command line, the environment, the tool list, and the verdict on each tool call. No process or network is touched.
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
-import type { Mode } from './gate'
 import { isSecretPath, resolveInProject } from './paths'
 
 export const PROTOCOL = 'claude-stream-json'
@@ -47,13 +46,10 @@ export function versionAtLeast(found: string, min: string): boolean {
   return true
 }
 
-export const TOOLS_BY_MODE: Record<Mode, readonly string[]> = {
-  plan: ['Read', 'Glob', 'Grep'],
-  ask: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'],
-}
+export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash']
 
 /** What `system/init` calls the permission mode: Manual arrives as "default". */
-export const INIT_MODE: Record<Mode, string> = { plan: 'plan', ask: 'default' }
+export const INIT_MODE = 'default'
 
 // An allow-list: nothing else is inherited, so an ANTHROPIC_* key or an outer Claude session's settings never reach it.
 const KEEP_ENV = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM']
@@ -82,7 +78,6 @@ export const DENY_RULES: readonly string[] = [...SECRET_FILES.map((f) => `Read(*
 
 export interface ArgsInput {
   model: string
-  mode: Mode
   settingsPath: string
   sessionId: string
   resume: boolean
@@ -93,7 +88,7 @@ export function claudeArgs(a: ArgsInput): string[] {
   return [
     '-p', '--model', a.model, '--output-format', 'stream-json', '--verbose',
     '--restricted', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--permission-prompts', 'none',
-    '--permission-mode', a.mode === 'plan' ? 'plan' : 'manual', '--tools', TOOLS_BY_MODE[a.mode].join(','),
+    '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     '--disallowedTools', ...DENY_RULES,
     // Last, because --disallowedTools takes a list.
@@ -118,13 +113,13 @@ export function hookSettings(port: number) {
 }
 
 /** Why a `system/init` event cannot be trusted, or null. */
-export function checkInit(init: Record<string, unknown>, mode: Mode): string | null {
+export function checkInit(init: Record<string, unknown>): string | null {
   const tools = Array.isArray(init.tools) ? init.tools.map(String) : null
   // EndConversation cannot be removed with --tools. It touches nothing.
-  const extra = tools?.find((t) => t !== 'EndConversation' && !TOOLS_BY_MODE[mode].includes(t))
+  const extra = tools?.find((t) => t !== 'EndConversation' && !AGENT_TOOLS.includes(t))
   if (!tools || extra) return `Claude Code offered a tool that was not asked for${extra ? `: ${extra.slice(0, 60)}` : ''}`
   if (!Array.isArray(init.mcp_servers) || init.mcp_servers.length > 0) return 'Claude Code loaded an MCP server'
-  if (init.permissionMode !== INIT_MODE[mode]) return 'Claude Code started in a different permission mode'
+  if (init.permissionMode !== INIT_MODE) return 'Claude Code started in a different permission mode'
   const plugins = (Array.isArray(init.plugins) ? init.plugins : []) as { source?: unknown }[]
   if (!plugins.every((p) => String(p?.source ?? '').endsWith('@builtin'))) return 'Claude Code loaded a plugin that is not built in'
   return null
@@ -133,7 +128,6 @@ export function checkInit(init: Record<string, unknown>, mode: Mode): string | n
 export interface Where {
   root: string
   dataDir: string
-  mode: Mode
   /** Longest argument the approval page shows in full. */
   maxChars: number
 }
@@ -181,7 +175,7 @@ function editResult(path: string, from: string, to: string, all: boolean): strin
 
 function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict {
   const allowedKeys = Object.hasOwn(KEYS, tool) ? KEYS[tool] : null
-  if (!allowedKeys || !TOOLS_BY_MODE[w.mode].includes(tool)) return deny(`${tool.slice(0, 60)} is not allowed in ${w.mode} mode`)
+  if (!allowedKeys || !AGENT_TOOLS.includes(tool)) return deny(`${tool.slice(0, 60)} is not allowed`)
   const extra = Object.keys(input).filter((k) => !allowedKeys.includes(k))
   if (extra.length > 0) return deny(`unsupported argument: ${extra.join(', ').slice(0, 120)}`)
   const text = (key: string): string | null => (typeof input[key] === 'string' ? (input[key] as string) : null)

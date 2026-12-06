@@ -42,11 +42,10 @@ describe('what runs', () => {
     expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'DISABLE_AUTOUPDATER', 'FLISK_HOOK_TOKEN', 'HOME', 'PATH'])
   })
   test('the command line never skips permissions, and every hook that can block does', () => {
-    for (const mode of ['plan', 'ask'] as const) {
-      const args = claudeArgs({ model: 'haiku', mode, settingsPath: '/s.json', sessionId: 'id', resume: false })
-      expect(args.join(' ')).not.toMatch(/dangerously|bypass|acceptEdits|dontAsk| auto |--allowed|--bare|--add-dir|--mcp-config|--plugin/)
-      expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
-    }
+    const args = claudeArgs({ model: 'haiku', settingsPath: '/s.json', sessionId: 'id', resume: false })
+    expect(args.join(' ')).not.toMatch(/dangerously|bypass|acceptEdits|dontAsk| auto |--allowed|--bare|--add-dir|--mcp-config|--plugin/)
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('manual')
     const { hooks } = hookSettings(1234)
     for (const h of [hooks.PreToolUse[0].hooks[0], hooks.UserPromptSubmit[0].hooks[0]]) {
       expect(h.onFailure).toBe('block')
@@ -55,10 +54,10 @@ describe('what runs', () => {
     expect(JSON.stringify(hooks)).not.toMatch(/Bearer (?!\$FLISK_HOOK_TOKEN)/)
   })
   test('init may list EndConversation and nothing else extra', () => {
-    const init = { tools: ['Read', 'Glob', 'Grep', 'EndConversation'], mcp_servers: [], permissionMode: 'plan', plugins: [] }
-    expect(checkInit(init, 'plan')).toBeNull()
-    expect(checkInit({ ...init, tools: ['Bash'] }, 'plan')).toContain('Bash')
-    expect(checkInit({}, 'plan')).not.toBeNull()
+    const init = { tools: ['Read', 'Glob', 'Grep', 'EndConversation'], mcp_servers: [], permissionMode: 'default', plugins: [] }
+    expect(checkInit(init)).toBeNull()
+    expect(checkInit({ ...init, tools: ['WebFetch'] })).toContain('WebFetch')
+    expect(checkInit({})).not.toBeNull()
   })
   test('every deny rule names a path the file tools treat as secret (or git metadata)', () => {
     for (const rule of DENY_RULES) {
@@ -72,7 +71,7 @@ describe('what runs', () => {
 describe('the verdict on a call', () => {
   const root = mkdtempSync(join(tmpdir(), 'cc-root-'))
   writeFileSync(join(root, 'a.txt'), 'one two one')
-  const w: Where = { root, dataDir: join(root, 'no-such-data'), mode: 'ask', maxChars: 100 }
+  const w: Where = { root, dataDir: join(root, 'no-such-data'), maxChars: 100 }
   const kind = (tool: string, input: unknown, where = w) => decide(tool, input, where).kind
 
   test('reads inside the project need no card; searches cannot leave it or aim at secrets', () => {
@@ -93,9 +92,8 @@ describe('the verdict on a call', () => {
       expect([path, kind('Write', { file_path: path, content: '' })]).toEqual([path, 'deny'])
     }
   })
-  test('writes and commands card in ask mode, are refused in plan mode, and nothing may be too long to show', () => {
+  test('writes and commands card, and nothing may be too long to show', () => {
     expect(kind('Bash', { command: 'ls' })).toBe('card')
-    expect(kind('Bash', { command: 'ls' }, { ...w, mode: 'plan' })).toBe('deny')
     expect(kind('Bash', { command: 'ls', run_in_background: false })).toBe('deny')
     expect(kind('Bash', { command: 'x'.repeat(101) })).toBe('deny')
     expect(kind('Write', { file_path: join(root, 'b'), content: 'x'.repeat(101) })).toBe('deny')

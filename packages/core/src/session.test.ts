@@ -12,7 +12,7 @@ function fakeExecutor(outsideRoot = false): { exec: Executor; calls: string[] } 
   return { exec, calls }
 }
 
-function make(opts: { mode?: 'plan' | 'ask'; ceiling?: number; ttl?: number; outsideRoot?: boolean } = {}) {
+function make(opts: { mode?: 'ask' | 'autopilot'; ceiling?: number; ttl?: number; outsideRoot?: boolean } = {}) {
   const { exec, calls } = fakeExecutor(opts.outsideRoot)
   const s = new Session({
     id: 'task-1',
@@ -180,41 +180,21 @@ describe('approval queue', () => {
     expect(calls).toEqual([])
   })
 
-  test('plan mode denies writes at the gate without queueing an approval', async () => {
-    const { s, calls } = make({ mode: 'plan' })
-    expect(await s.run(call('write_file', { path: 'a', content: 'x' }))).toEqual({
-      status: 'denied',
-      reason: 'gate',
-    })
-    expect(s.pending()).toEqual([])
-    expect(calls).toEqual([])
-  })
-
   test('unknown tool names are denied at the gate', async () => {
     const { s, calls } = make({ mode: 'ask' })
     expect(await s.run(call('rm_everything'))).toEqual({ status: 'denied', reason: 'gate' })
     expect(calls).toEqual([])
   })
 
-  test('switching to plan while a write card is pending blocks the approved write', async () => {
-    const { s, calls } = make({ mode: 'ask' })
-    const p = s.run(call('write_file', { path: 'a', content: 'x' }))
-    const id = s.pending()[0]!.id
-    s.setMode('plan')
-    expect(s.resolve(id, true)).toBe(true)
-    expect(await p).toEqual({ status: 'denied', reason: 'gate' })
-    expect(calls).toEqual([])
-    expect(s.messages.some((m) => m.role === 'tool')).toBe(false)
-  })
 })
 
 describe('messages and mode', () => {
   test('messages append in order; mode can be set by the UI', async () => {
-    const { s } = make({ mode: 'plan' })
+    const { s } = make({ mode: 'autopilot' })
     s.append({ role: 'user', content: 'hello' })
     await s.run(call('search', { pattern: 'x' }))
     expect(s.messages.map((m) => m.role)).toEqual(['user', 'tool'])
-    expect(s.mode).toBe('plan')
+    expect(s.mode).toBe('autopilot')
     s.setMode('ask')
     expect(s.mode).toBe('ask')
   })

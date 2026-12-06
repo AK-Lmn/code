@@ -1,7 +1,7 @@
-// Per-mode tool exposure (ADR-104) and the task taint model (ADR-115, rules T1-T5).
+// Tool definitions and the task taint model (ADR-115, rules T1-T5).
 // Pure: no IO. The gate (gate.ts) still makes the auto/card/deny call; this file
-// supplies the schema list a mode may send and the taint input the gate reads.
-import { gate, type Decision, type Mode, type ToolClass } from './gate'
+// supplies the schema list the model is sent and the taint input the gate reads.
+import { gate, type Decision, type ToolClass } from './gate'
 import type { ToolSpec } from './provider'
 
 export interface ToolDef extends ToolSpec { cls: ToolClass }
@@ -13,7 +13,7 @@ const P = (...keys: string[]) => ({
   required: keys,
 })
 
-// Class R is read-only (auto in every mode). Everything else is W; run_command is 'shell'.
+// Class R is read-only (auto). Everything else is W; run_command is 'shell'.
 export const TOOLS: readonly ToolDef[] = [
   { name: 'read_file', cls: 'read', description: 'Read a file under the project root.', parameters: P('path') },
   { name: 'list_dir', cls: 'read', description: 'List a directory under the project root.', parameters: P('path') },
@@ -26,17 +26,16 @@ export const TOOLS: readonly ToolDef[] = [
   { name: 'web_fetch', cls: 'write', description: 'Fetch a URL.', parameters: P('url') },
 ]
 
-// Plan sends only class R schemas; Ask sends every tool (each W call still gets a card).
-export function schemasFor(mode: Mode, tools: readonly ToolDef[] = TOOLS): ToolSpec[] {
-  const visible = mode === 'plan' ? tools.filter((t) => t.cls === 'read') : tools
-  return visible.map(({ name, description, parameters }) => ({ name, description, parameters }))
+// The model is offered every tool; each W call still reaches the approval step.
+export function schemasFor(tools: readonly ToolDef[] = TOOLS): ToolSpec[] {
+  return tools.map(({ name, description, parameters }) => ({ name, description, parameters }))
 }
 
-// Hard-refused at the write boundary (write_file and edit_file) in every mode: .git/** (hooks, config) and
-// root .github/** (CI workflows). Input is a project-relative path. Case-insensitive, like the default APFS volume.
+// Hard-refused at the write boundary (write_file and edit_file) in every mode: .git/** (hooks, config),
+// root .github/** (CI workflows), and .claude/** and .mcp.json (agent configuration). Input is a project-relative path. Case-insensitive, like the default APFS volume.
 export function isProtectedPath(rel: string): boolean {
   const parts = rel.replace(/\\/g, '/').split('/').filter(Boolean).map((s) => s.toLowerCase())
-  return parts.includes('.git') || parts[0] === '.github'
+  return parts[0] === '.github' || parts.some((p) => p === '.git' || p === '.claude' || p === '.mcp.json')
 }
 
 // Execution-sensitive paths: protected paths plus build and dependency config. These are not refused
@@ -76,14 +75,14 @@ export function finalDecision(d: Decision, cls: ToolClass, s: TaintState): Decis
 }
 
 // Full decision for one emitted call. Unknown tool names are denied before any gate lookup.
-export function decideCall(tool: string, mode: Mode, s: TaintState, tools: readonly ToolDef[] = TOOLS): Decision {
+export function decideCall(tool: string, s: TaintState, tools: readonly ToolDef[] = TOOLS): Decision {
   const def = tools.find((t) => t.name === tool)
   if (!def) return 'deny'
-  return finalDecision(gate(def.cls, mode, s.tainted), def.cls, s)
+  return finalDecision(gate(def.cls, s.tainted), def.cls, s)
 }
 
 // T3: auto write only in Autonomous, clean taint, inside the root, not denied, not execution-sensitive.
-// Not wired in MVP (Plan and Ask only; ADR-115 recommendation).
+// Not wired: Autopilot (ADR-126) is the owner's choice to run without asking, taint or not.
 export function canAutoWrite(i: { autonomous: boolean; taint: TaintState; rel: string; inRoot: boolean; denied: boolean }): boolean {
   return i.autonomous && !i.taint.tainted && i.inRoot && !i.denied && !isExecSensitive(i.rel)
 }

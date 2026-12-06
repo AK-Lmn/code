@@ -86,18 +86,18 @@ Run these in order. Each one is a real command in this repo.
 
 ## 7. Permission modes
 
-The composer has two modes. The default is **Plan**.
+The composer has two modes. The default is **Co-pilot**.
 
-| Mode | Reads | Writes (`write_file`, `edit_file`, `git_write`, `web_fetch`) | Shell (`run_command`) |
+| Mode | Reads | Writes (`write_file`, `edit_file`, `git_write`) | Shell (`run_command`) |
 |---|---|---|---|
-| Plan (default) | run automatically | denied | denied |
-| Ask | run automatically | each call waits for an approval card | each call waits for an approval card |
+| Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
+| Autopilot | run automatically | run without asking | run without asking |
 
-Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`. The **Autonomous** mode is not offered, because ADR-115 is not decided.
+Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`. The first time you pick **Autopilot** after a launch, confirm it on the approvals page (the `approvals:` link in your terminal; in the macOS app, Shift-Command-A). Read the [Autopilot limits](known-limits.md#modes) first.
 
 ## 8. Approvals
 
-In Ask mode, each write or shell call stops and shows a card. The card shows the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`.
+In Co-pilot, each write or shell call stops and shows a card. The card shows the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`.
 
 - An approval is single-use and expires after 10 minutes.
 - Decisions are made on a second loopback origin with its own secret (ADR-105). The UI only lists pending cards.

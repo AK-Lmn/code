@@ -271,3 +271,13 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 /* Narrow windows: the composer row has no room for the effort arrows (the effort menu does the same) or the microphone,
    which is not available yet. Without them Send and the mode stay in view. */
 @media (max-width: 880px) { .fl-mic-wrap, .astryx-chat-composer button[aria-label="Lower effort"], .astryx-chat-composer button[aria-label="Raise effort"] { display: none; } }
+
+/* Mode picker (ADR-126). Autopilot is warm wherever it shows, so it is never on unnoticed. */
+.fl-mode-menu { padding: 4px; }
+.fl-mode-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-primary); font: inherit; text-align: left; cursor: pointer; }
+.fl-mode-row:hover { background: var(--color-overlay-hover); }
+.fl-mode-text { display: flex; flex: 1; flex-direction: column; }
+.fl-mode-sub { color: var(--color-text-secondary); font-size: 12px; }
+.fl-mode-row.fl-mode-autopilot > svg, .fl-mode-row.fl-mode-autopilot > :first-child { color: #fbbf24; }
+button.fl-mode-btn.fl-mode-autopilot { background: #3a2a0a !important; color: #fbbf24 !important; box-shadow: inset 0 0 0 1px #f59e0b; }
+button.fl-mode-btn.fl-mode-autopilot * { color: #fbbf24 !important; }

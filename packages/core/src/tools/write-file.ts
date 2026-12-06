@@ -21,10 +21,10 @@ export const fail = (e: unknown): ToolResult => {
   return { ok: false, error: e instanceof Error ? e.message : String(e) }
 }
 
-// Refusal for a resolved target under .git or .github (modes.ts isProtectedPath). Shared with edit_file.
+// Refusal for a protected resolved target (.git, .github, .claude, .mcp.json) (modes.ts isProtectedPath). Shared with edit_file.
 export function protectedRefusal(root: string, real: string): ToolResult | null {
   const rel = relative(realpathSync(root), real)
-  return isProtectedPath(rel) ? { ok: false, error: 'secret: protected: writes under .git and .github are refused' } : null
+  return isProtectedPath(rel) ? { ok: false, error: 'secret: protected: writes under .git, .github, .claude and to .mcp.json are refused' } : null
 }
 
 export function writeFile(ctx: ToolCtx, input: WriteInput): ToolResult {

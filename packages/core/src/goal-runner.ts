@@ -1,5 +1,5 @@
 // Goal runner (backlog 6). Joins the goal state machine (goal.ts) to the agent loop (loop.ts): each
-// round is one runAgent call. Round 0 plans in read-only mode; later rounds act in the given mode.
+// round is one runAgent call. Round 0 plans with read tools only; later rounds have every tool.
 // The model ticks checklist items with `DONE: <id>` lines. Verify runs only when the model stops with
 // every item ticked. Pure: chat, execute, approve, verify and clock are injected; no IO of its own.
 import {
@@ -19,7 +19,7 @@ import {
   type VerifyResult,
 } from './goal'
 import { runAgent, type Approve, type ChatFn, type Executor } from './loop'
-import type { Mode } from './gate'
+import { TOOLS } from './modes'
 import type { Msg } from './provider'
 import { remaining } from './policy'
 import { estimateTokens } from './tools/truncate'
@@ -28,7 +28,6 @@ export type VerifyFn = (argv: readonly string[]) => Promise<VerifyResult>
 
 export interface RunGoalDeps {
   readonly input: GoalInput
-  readonly mode: Mode
   readonly chat: ChatFn
   readonly execute: Executor
   readonly approve?: Approve
@@ -119,7 +118,7 @@ export async function runGoal(d: RunGoalDeps): Promise<RunGoalResult> {
     const from = messages.length - 1
     const res = await runAgent({
       chat: d.chat,
-      mode: phase === 'plan' ? 'plan' : d.mode,
+      ...(phase === 'plan' ? { tools: TOOLS.filter((t) => t.cls === 'read') } : {}),
       execute: d.execute,
       approve: d.approve,
       messages,

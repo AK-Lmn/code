@@ -1,4 +1,4 @@
-// Agent route handler factory for /api/tasks, /api/tasks/:id/messages and /stop, /api/approvals and /api/undo.
+// Agent route handler factory for /api/tasks, /api/tasks/:id/messages, /mode and /stop, /api/autopilot, /api/approvals and /api/undo.
 // Mounted by index.ts behind guard(). Every dependency is injected as a narrow port, so this module never
 // imports the executor and never touches the filesystem directly. GET /api/approvals is the ADR-109 Decision 6 re-plan.
 // Approval decisions are NOT made here: they happen on the approval origin (ADR-105).
@@ -50,6 +50,8 @@ export interface AgentRouteDeps {
   undo: UndoOps
   /** Read-only lookup of an approval's state on the approval origin. */
   approvals: { status(id: string): string }
+  /** Autopilot on the approval origin: its state, and a request for the person to confirm it there. Absent: off. */
+  autopilot?: { state(): string; request(): string }
   /** Journal directory passed to undo.ts. */
   journalDir: string
   /** Project directory; change paths are shown relative to it. */
@@ -102,10 +104,11 @@ async function readJson(req: Request): Promise<Record<string, unknown>> {
   return body as Record<string, unknown>
 }
 
+// 'plan' no longer exists: a task or page saved with it gets the asking mode.
 function parseMode(v: unknown): Mode {
-  if (v === undefined) return 'plan'
-  if (v === 'plan' || v === 'ask') return v
-  throw new InputError('mode must be plan or ask')
+  if (v === undefined || v === 'plan' || v === 'ask') return 'ask'
+  if (v === 'autopilot') return v
+  throw new InputError('mode must be ask or autopilot')
 }
 
 function describeError(err: unknown): string {
@@ -124,10 +127,29 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     return tasks.get(id) ?? null
   }
 
+  // The main page renders model output, so it cannot turn Autopilot on by itself (ADR-105, ADR-126).
+  const unconfirmed = (mode: Mode): Response | null =>
+    mode === 'autopilot' && deps.autopilot?.state() !== 'on'
+      ? json({ error: 'Confirm Autopilot on the approvals page first.', code: 'autopilot-not-confirmed' }, 403)
+      : null
+
+  async function changeMode(task: TaskRecord, req: Request): Promise<Response> {
+    const body = await readJson(req)
+    if (body.mode === undefined) throw new InputError('mode is required')
+    const mode = parseMode(body.mode)
+    const refused = unconfirmed(mode)
+    if (refused) return refused
+    task.mode = mode
+    task.session.setMode?.(mode)
+    return json(summary(task))
+  }
+
   async function createTask(req: Request): Promise<Response> {
     const body = await readJson(req)
     if (body.goal === null || typeof body.goal !== 'object') throw new InputError('goal object required')
     const mode = parseMode(body.mode)
+    const refused = unconfirmed(mode)
+    if (refused) return refused
     const goal = deps.goal.createGoal(body.goal as GoalInput)
     const id = newId()
     const session = deps.openSession(id, mode)
@@ -145,7 +167,10 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     // A second turn would queue behind a long run, and its rollback could cut that run's transcript.
     if (task.session.busy?.()) return json({ error: 'Claude is still working on this task. Wait for it, or press Stop.', code: 'busy' }, 409)
     if (body.mode !== undefined) {
-      task.mode = parseMode(body.mode)
+      const mode = parseMode(body.mode)
+      const refused = unconfirmed(mode)
+      if (refused) return refused
+      task.mode = mode
       task.session.setMode?.(task.mode)
     }
     const transcriptBefore = task.session.messages.length
@@ -236,7 +261,8 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const { pathname, searchParams } = url
     const msgMatch = /^\/api\/tasks\/([^/]+)\/messages$/.exec(pathname)
     const stopMatch = /^\/api\/tasks\/([^/]+)\/stop$/.exec(pathname)
-    const owned = pathname === '/api/tasks' || msgMatch !== null || stopMatch !== null || pathname === '/api/approvals' || pathname === '/api/undo'
+    const modeMatch = /^\/api\/tasks\/([^/]+)\/mode$/.exec(pathname)
+    const owned = pathname === '/api/tasks' || msgMatch !== null || stopMatch !== null || modeMatch !== null || pathname === '/api/autopilot' || pathname === '/api/approvals' || pathname === '/api/undo'
     if (!owned) return null
     try {
       if (pathname === '/api/tasks') {
@@ -254,6 +280,17 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         const task = lookup(stopMatch[1])
         if (!task) return json({ error: 'unknown task' }, 404)
         return json({ stopped: task.session.stop?.() ?? false })
+      }
+      if (modeMatch) {
+        if (req.method !== 'POST') return notAllowed()
+        const task = lookup(modeMatch[1])
+        if (!task) return json({ error: 'unknown task' }, 404)
+        return await changeMode(task, req)
+      }
+      if (pathname === '/api/autopilot') {
+        if (req.method === 'GET') return json({ state: deps.autopilot?.state() ?? 'off' })
+        if (req.method === 'POST') return json({ state: deps.autopilot?.request() ?? 'off' })
+        return notAllowed()
       }
       if (pathname === '/api/approvals') return approvalsRoute(req, searchParams)
       return await undoRoute(req, searchParams)

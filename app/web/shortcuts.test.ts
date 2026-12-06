@@ -273,11 +273,11 @@ describe('handleKey default behaviour', () => {
 
   test('mod+shift+m toggles the mode select and leaves the new value in place', () => {
     const doc = fakeDoc(FULL_IDS)
-    doc.node('mode').value = 'plan'
+    doc.node('mode').value = 'ask'
     expect(handleKey(fakeEvent('M', { metaKey: true, shiftKey: true }), doc)).toBe('toggleMode')
-    expect(doc.node('mode').value).toBe('ask')
+    expect(doc.node('mode').value).toBe('autopilot')
     handleKey(fakeEvent('m', { ctrlKey: true, shiftKey: true }), doc)
-    expect(doc.node('mode').value).toBe('plan')
+    expect(doc.node('mode').value).toBe('ask')
   })
 
   test('escape blurs the focused element', () => {

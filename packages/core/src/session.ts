@@ -191,7 +191,7 @@ export class Session {
         return { status: 'denied', reason: 'expired' }
       }
       if (!approved) return { status: 'denied', reason: 'user' }
-      // The mode or taint may have changed while the card was pending: re-gate before executing.
+      // The taint may have changed while the card was pending: re-gate before executing.
       const recheck = this.gateDecision(call)
       if (recheck !== 'card' && recheck !== 'auto') return { status: 'denied', reason: 'gate' }
     }
@@ -201,13 +201,13 @@ export class Session {
     return { status: 'ran', output: outcome.output }
   }
 
-  // Current gate verdict for a call: deny list (ADR-103 rules 3 and 5) first, then the mode and taint gate.
+  // Current gate verdict for a call: deny list (ADR-103 rules 3 and 5) first, then the taint gate.
   // A tool with no runner is denied here too, so the user is never carded for an action that cannot run.
   private gateDecision(call: ToolCall): Decision {
     const def = this.tools.find((t) => t.name === call.name)
     if (def !== undefined && this.onDenyList(call, def.cls)) return 'deny'
     if (!this.canExecute(call.name)) return 'deny'
-    return decideCall(call.name, this._mode, this.taint, this.tools)
+    return decideCall(call.name, this.taint, this.tools)
   }
 
   // True when the call's path (if any) is a secret path or, for a non-read call, under .git.

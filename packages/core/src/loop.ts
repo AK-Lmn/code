@@ -3,7 +3,6 @@
 // Every tool call goes through decideCall (modes.ts). Deny becomes an error tool result;
 // card waits for approve(); only auto or an approved card reaches the executor.
 import { decideCall, afterResult, schemasFor, CLEAN, TOOLS, type TaintState, type ToolDef } from './modes'
-import type { Mode } from './gate'
 import type { Msg, Reply, ToolCall, ToolSpec } from './provider'
 
 export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[] }) => Promise<Reply>
@@ -12,7 +11,6 @@ export type Approve = (call: ToolCall) => Promise<boolean>
 
 export interface AgentOpts {
   chat: ChatFn
-  mode: Mode
   execute: Executor
   approve?: Approve // without it, every card call is treated as declined
   messages: Msg[]
@@ -104,7 +102,7 @@ export interface AgentResult {
 
 export async function runAgent(o: AgentOpts): Promise<AgentResult> {
   const tools = o.tools ?? TOOLS
-  const specs = schemasFor(o.mode, tools)
+  const specs = schemasFor(tools)
   const messages = [...o.messages]
   let taint: TaintState = CLEAN
   let text = ''
@@ -118,9 +116,9 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
 
     for (const call of reply.toolCalls) {
       // Deny list first (ADR-103 rules 3 and 5): a denied path never reaches the gate, so it never cards.
-      const decision = onDenyList(call, tools, o.denyPath) ? 'deny' : decideCall(call.name, o.mode, taint, tools)
+      const decision = onDenyList(call, tools, o.denyPath) ? 'deny' : decideCall(call.name, taint, tools)
       if (decision === 'deny') {
-        messages.push(toolMsg(call, `denied: "${call.name}" is not allowed in ${o.mode} mode`))
+        messages.push(toolMsg(call, `denied: "${call.name}" is not allowed`))
         continue
       }
       if (decision === 'card' && !(await approved(o.approve, call))) {

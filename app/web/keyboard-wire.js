@@ -41,7 +41,10 @@ function runDefault(action, doc, handlers) {
     return true
   }
   if (action === 'toggleMode') {
-    toggleModeControl(doc.getElementById('mode'))
+    const select = doc.getElementById('mode')
+    toggleModeControl(select)
+    // Setting .value fires nothing, and the app must hear of it: turning Autopilot on needs a confirmation.
+    select?.dispatchEvent?.(new Event('change'))
     return true
   }
   if (FOCUS_TARGETS[action]) return focusById(doc, FOCUS_TARGETS[action])

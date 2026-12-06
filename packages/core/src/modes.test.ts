@@ -3,36 +3,19 @@ import { CLEAN, afterResult, canAutoWrite, clearTaint, decideCall, finalDecision
 
 const names = (s: { name: string }[]) => s.map((t) => t.name)
 
-test('plan schema has only read tools and never serializes a write or shell name', () => {
-  const plan = schemasFor('plan')
-  expect(names(plan)).toEqual(['read_file', 'list_dir', 'search', 'git_read'])
-  const body = JSON.stringify({ tools: plan })
-  for (const w of ['write_file', 'edit_file', 'run_command', 'git_write', 'web_fetch']) expect(body).not.toContain(w)
+test('the model is offered every tool, with no internal class field', () => {
+  expect(names(schemasFor())).toEqual(TOOLS.map((t) => t.name))
+  expect(schemasFor().length).toBe(9)
+  for (const s of schemasFor()) expect(Object.keys(s).sort()).toEqual(['description', 'name', 'parameters'])
 })
 
-test('ask schema adds every write and shell tool', () => {
-  expect(names(schemasFor('ask'))).toEqual(TOOLS.map((t) => t.name))
-  expect(schemasFor('ask').length).toBe(9)
+test('every W call is carded, reads are auto', () => {
+  for (const w of ['write_file', 'edit_file', 'run_command', 'git_write', 'web_fetch']) expect(decideCall(w, CLEAN)).toBe('card')
+  for (const r of ['read_file', 'list_dir', 'search', 'git_read']) expect(decideCall(r, { tainted: true })).toBe('auto')
 })
 
-test('schemas carry no internal class field', () => {
-  for (const s of schemasFor('ask')) expect(Object.keys(s).sort()).toEqual(['description', 'name', 'parameters'])
-})
-
-test('plan denies every W call, ask carries it, reads are auto', () => {
-  for (const w of ['write_file', 'edit_file', 'run_command', 'git_write', 'web_fetch']) {
-    expect(decideCall(w, 'plan', CLEAN)).toBe('deny')
-    expect(decideCall(w, 'ask', CLEAN)).toBe('card')
-  }
-  for (const r of ['read_file', 'list_dir', 'search', 'git_read']) {
-    expect(decideCall(r, 'plan', CLEAN)).toBe('auto')
-    expect(decideCall(r, 'ask', { tainted: true })).toBe('auto')
-  }
-})
-
-test('unknown tool names are denied in every mode', () => {
-  expect(decideCall('rm_everything', 'ask', CLEAN)).toBe('deny')
-  expect(decideCall('rm_everything', 'plan', CLEAN)).toBe('deny')
+test('unknown tool names are denied', () => {
+  expect(decideCall('rm_everything', CLEAN)).toBe('deny')
 })
 
 test('content-bearing results taint; write results do not', () => {
@@ -67,7 +50,7 @@ test('tainted non-read calls never come out auto', () => {
 })
 
 test('execution-sensitive paths are detected at any depth where the rule applies', () => {
-  for (const p of ['.git/config', 'sub/.git/HEAD', '.github/workflows/check.yml', 'package.json', 'pkg/Makefile', 'bun.lock', 'a/.npmrc', '.github\\workflows\\x.yml']) {
+  for (const p of ['.git/config', 'sub/.git/HEAD', '.github/workflows/check.yml', '.claude/settings.json', 'sub/.mcp.json', 'package.json', 'pkg/Makefile', 'bun.lock', 'a/.npmrc', '.github\\workflows\\x.yml']) {
     expect(isExecSensitive(p)).toBe(true)
   }
   for (const p of ['src/a.ts', 'docs/github.md', 'notes/package.json.bak.txt']) expect(isExecSensitive(p)).toBe(false)
