@@ -85,7 +85,7 @@ async function live(): Promise<number> {
     const cookie = (sess.headers.get('set-cookie') ?? '').split(';')[0]
     const api = (path: string, method = 'GET', body?: unknown) =>
       fetch(url + path, { method, headers: { cookie, origin: url, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
-    const task = (await (await api('/api/tasks', 'POST', { goal: { text: 'live smoke', budget: { unit: 'steps', ceiling: 10 } }, mode: 'plan' })).json()) as { id: string }
+    const task = (await (await api('/api/tasks', 'POST', { goal: { text: 'live smoke', budget: { unit: 'steps', ceiling: 10 } }, mode: 'ask' })).json()) as { id: string }
     const res = await api(`/api/tasks/${task.id}/messages`, 'POST', { content: 'Read hello.txt and tell me its contents' })
     const { messages } = (await (await api(`/api/tasks/${task.id}/messages`)).json()) as { messages: { role: string; content: string }[] }
     const transcript = messages.map((m) => `${m.role}: ${m.content}`).join('\n').split(key).join('[redacted]')

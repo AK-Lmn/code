@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Mode } from '../gate'
 import { CLEAN, type TaintState } from '../modes'
 import { Session, type ToolCall } from '../session'
 import { createExecutor, type ExecutorState } from './executor'
@@ -13,13 +12,12 @@ import type { FetchRequest, FetchResponse } from './web-fetch'
 let base: string
 let root: string
 let env: ToolEnv
-let mode: Mode
 let taint: TaintState
 let ran: string[]
 
 const call = (name: string, args: Record<string, unknown> = {}, id = `c-${name}`): ToolCall => ({ id, name, args })
 const parse = (s: string) => JSON.parse(s) as Record<string, unknown>
-const state = (): ExecutorState => ({ mode, taint })
+const state = (): ExecutorState => ({ taint })
 const chunked = (text: string): AsyncIterable<Uint8Array> =>
   (async function* () {
     yield new TextEncoder().encode(text)
@@ -30,7 +28,6 @@ beforeEach(() => {
   root = join(base, 'proj')
   mkdirSync(root)
   writeFileSync(join(root, 'a.txt'), 'alpha beta\n')
-  mode = 'ask'
   taint = CLEAN
   ran = []
   env = {
@@ -83,23 +80,7 @@ describe('dispatch by name', () => {
 })
 
 describe('gating from decideCall', () => {
-  test('plan mode denies every write and shell call without running it', async () => {
-    mode = 'plan'
-    const out = await exec()(call('write_file', { path: 'new.txt', content: 'x' }))
-    expect(parse(out.output).error).toContain('denied by gate')
-    expect(existsSync(join(root, 'new.txt'))).toBe(false)
-    const sh = await exec()(call('run_command', { argv: ['ls'] }))
-    expect(parse(sh.output).error).toContain('denied by gate')
-    expect(ran).toEqual([])
-  })
-
-  test('plan mode still runs read tools', async () => {
-    mode = 'plan'
-    const out = await exec()(call('search', { pattern: 'beta' }))
-    expect(parse(out.output).ok).toBe(true)
-  })
-
-  test('ask mode with a card decision runs the call (approval happened in Session)', async () => {
+  test('a card decision runs the call (approval happened in Session)', async () => {
     const out = await exec()(call('edit_file', { path: 'a.txt', old: 'alpha', new: 'omega' }))
     expect(parse(out.output).ok).toBe(true)
     expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('omega beta\n')
@@ -111,13 +92,6 @@ describe('gating from decideCall', () => {
     expect(parse(out.output).ok).toBe(true)
   })
 
-  test('the gate reads the live state on every call', async () => {
-    let live: ExecutorState = { mode: 'ask', taint: CLEAN }
-    const dyn = createExecutor({ env, state: () => live })
-    expect(parse((await dyn(call('run_command', { argv: ['ls'] }))).output).ok).toBe(true)
-    live = { mode: 'plan', taint: CLEAN }
-    expect(parse((await dyn(call('run_command', { argv: ['ls'] }, 'c2'))).output).error).toContain('denied by gate')
-  })
 })
 
 describe('outsideRoot', () => {
@@ -134,14 +108,6 @@ describe('outsideRoot', () => {
     expect(parse(out.output).ok).toBe(false)
   })
 
-  test('a web_fetch denied by the gate in plan mode is refused before any fetch', async () => {
-    mode = 'plan'
-    let fetched = false
-    const e = { ...env, webFetch: { fetch: async () => ((fetched = true), { status: 200, body: chunked('x') }), resolve: async () => ['93.184.216.34'] } }
-    const out = await createExecutor({ env: e, state })(call('web_fetch', { url: 'https://example.com/' }))
-    expect(parse(out.output).error).toContain('denied by gate')
-    expect(fetched).toBe(false)
-  })
 })
 
 describe('Session integration', () => {
@@ -164,12 +130,6 @@ describe('Session integration', () => {
     session.resolve(session.pending()[0]!.id, false)
     expect(await pending).toEqual({ status: 'denied', reason: 'user' })
     expect(ran).toEqual([])
-  })
-
-  test('session mode changes reach the executor gate', async () => {
-    const session = new Session({ id: 's3', mode: 'ask', tokenCeiling: 1000, executor: createExecutor({ env, state: () => ({ mode: session.mode, taint: CLEAN }) }) })
-    session.setMode('plan')
-    expect(await session.run(call('run_command', { argv: ['ls'] }))).toEqual({ status: 'denied', reason: 'gate' })
   })
 
   test('a web_fetch result taints the session through the executor outcome', async () => {
@@ -231,9 +191,9 @@ describe('redaction at the executor boundary', () => {
 {
 // Unknown tool names fail inside the executor without touching env, so no IO happens here.
 const env = {} as ToolEnv
-const state = (): ExecutorState => ({ mode: 'ask', taint: CLEAN })
+const state = (): ExecutorState => ({ taint: CLEAN })
 const call = (name: string): ToolCall => ({ id: 'c1', name, args: {} })
-const raw = JSON.stringify({ ok: false, error: 'denied by gate: no_such_tool in ask mode' })
+const raw = JSON.stringify({ ok: false, error: 'denied by gate: no_such_tool' })
 
 describe('executor truncate hook', () => {
   test('without a hook the outcome is unchanged', async () => {

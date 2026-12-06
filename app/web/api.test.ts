@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ApiError, GOAL_BUDGET, createTask, getChanges, listApprovals, listMessages, listTasks, sendMessage, taskState, toApproval, toTask, undoTask, call } from './api.js'
+import { ApiError, GOAL_BUDGET, createTask, getChanges, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, taskState, toApproval, toTask, undoTask, call } from './api.js'
 import { EFFORTS, EFFORT_TOKENS, MAX_OUTPUT_TOKENS, effortToMaxTokens, isEffort } from './effort.js'
 
 type Seen = { url: string; init: RequestInit }
@@ -22,7 +22,7 @@ describe('state and shape adapters', () => {
   test('a task carries its mode, and a goal nothing is working on is idle', () => {
     const goal = { text: 'x', state: 'running' }
     expect(toTask({ id: 't', mode: 'ask', working: false, goal })).toMatchObject({ mode: 'ask', state: 'idle' })
-    expect(toTask({ id: 't', mode: 'plan', working: true, goal })).toMatchObject({ mode: 'plan', state: 'running' })
+    expect(toTask({ id: 't', mode: 'autopilot', working: true, goal })).toMatchObject({ mode: 'autopilot', state: 'running' })
     expect(toTask({ id: 't', goal })).not.toHaveProperty('mode')
   })
 
@@ -37,8 +37,8 @@ describe('state and shape adapters', () => {
   })
 
   test('turns a task summary into the sidebar input shape', () => {
-    const task = toTask({ id: 't1', mode: 'plan', messages: 2, goal: { text: 'Fix login', state: 'done' } })
-    expect(task).toEqual({ id: 't1', mode: 'plan', title: 'Fix login', state: 'done', goal: { text: 'Fix login', state: 'done' }, updatedAt: 0 })
+    const task = toTask({ id: 't1', mode: 'ask', messages: 2, goal: { text: 'Fix login', state: 'done' } })
+    expect(task).toEqual({ id: 't1', mode: 'ask', title: 'Fix login', state: 'done', goal: { text: 'Fix login', state: 'done' }, updatedAt: 0 })
     expect(toTask({ id: 't2' }).title).toBe('')
   })
 
@@ -373,10 +373,10 @@ describe('parity with packages/core/src/policy.ts', () => {
 })
 
 describe('sendMessage effort field', () => {
-  test('a picked mode is sent with the message', async () => {
+  test('a mode change goes to the task, not with the message', async () => {
     const { impl, seen } = fakeFetch(() => ({ body: {} }))
-    await sendMessage(impl, 't', 'hello', undefined, 'ask')
-    expect(JSON.parse(String(seen[0].init.body))).toEqual({ content: 'hello', mode: 'ask' })
+    await setTaskMode(impl, 't', 'ask')
+    expect(JSON.parse(String(seen[0].init.body))).toEqual({ mode: 'ask' })
   })
 
   test('sends effort in the body when given', async () => {

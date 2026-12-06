@@ -1,9 +1,9 @@
 // Permission mode state for the composer (backlog 2). Pure: no DOM, no storage, no network.
-// Only Plan and Ask are offered in the MVP. Autonomous is excluded until ADR-115 is decided.
+// Two modes (ADR-126): 'ask' is Co-pilot, 'autopilot' is Autopilot.
 // Every transition returns a new frozen object; the input state is never mutated.
 
-export const MODES = Object.freeze(['plan', 'ask'])
-export const DEFAULT_MODE = 'plan'
+export const MODES = Object.freeze(['ask', 'autopilot'])
+export const DEFAULT_MODE = 'ask'
 export const INVALID_MODE_CODE = 'INVALID_MODE'
 
 export class InvalidModeError extends Error {
@@ -37,7 +37,7 @@ export function set(state, mode) {
   return createModeState(mode)
 }
 
-// Returns a new state with the other mode (Plan <-> Ask).
+// Returns a new state with the other mode (Co-pilot <-> Autopilot).
 export function toggle(state) {
   assertValid(state?.mode)
   const i = MODES.indexOf(state.mode)

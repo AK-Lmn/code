@@ -14,7 +14,7 @@ export function writeMode(select, state) {
   select.value = state.mode
 }
 
-// Flips the select between Plan and Ask. Returns the new state.
+// Flips the select between Co-pilot and Autopilot. Returns the new state.
 export function toggleModeControl(select) {
   const next = toggle(readMode(select))
   writeMode(select, next)

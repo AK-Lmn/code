@@ -1,6 +1,6 @@
 # Architecture: module map and data flow
 
-Status: descriptive, current as of the Round-3 work. This document describes the code that exists in the repo and the decisions recorded in `docs/adr/` (ADR-101 to ADR-122). Where a module is planned but not wired, this document says so.
+Status: descriptive, current as of the Round-3 work. This document describes the code that exists in the repo and the decisions recorded in `docs/adr/` (ADR-101 to ADR-126). Where a module is planned but not wired, this document says so.
 
 This work is docs only. It does not edit `app/server/index.ts`, `app/server/guard.ts`, `app/server/provider.ts` (the provider lives in `packages/core/src/provider.ts`), or `gate.ts`, and it does not edit `ci.yml`. `app/server/index.ts` is owned by another team, and it is the owner-controlled wiring point for the server. The routes-agent factory is not yet wired into `index.ts`; that wiring is the other team's work.
 
@@ -21,8 +21,8 @@ Modules are grouped by responsibility. Every module has a matching `*.test.ts` (
 
 ### 2.1 Pure decision and state modules (no I/O)
 
-- `gate.ts`: the permission gate. Maps a mode (`plan` or `ask`) and a tool class (`read`, `write`, `shell`) to `auto`, `card` or `deny`. Plan mode can never auto-run or card a write. Gate is pure and is not edited by this work (see ADR-103).
-- `modes.ts`: per-mode tool exposure (ADR-104) and the task taint model T1 to T5 (ADR-115). Provides `schemasFor` (the schema list a mode may send to the model), taint state (`CLEAN`, `afterResult`, `clearTaint`) and `decideCall`, which combines the gate with taint to produce the final decision for one call.
+- `gate.ts`: the permission gate. Maps a tool class (`read`, `write`, `shell`) to `auto`, `card` or `deny`. The mode (`ask` or `autopilot`, ADR-126) is not an input: it only decides who answers a `card`. Gate is pure (ADR-103).
+- `modes.ts`: the tool list and the task taint model T1 to T5 (ADR-115). Provides `schemasFor` (the schema list sent to the model), taint state (`CLEAN`, `afterResult`, `clearTaint`) and `decideCall`, which combines the gate with taint to produce the final decision for one call.
 - `policy.ts`: provider egress guardrails (ADR-120, ADR-107). Output token clamp, response-model check, base-URL check, per-task token budget (`newBudget`, `charge`, `remaining`). These are client-side guardrails; gateway caps are the real limits.
 - `goal.ts`: a pure goal state machine. Each transition returns a new `Goal` and never mutates its input. Invalid transitions throw `GoalError` with a stable code. A verify command is stored as an argv array only.
 - `paths.ts`: path containment inside the project root, the secrets path deny list, and best-effort redaction (ADR-117).
@@ -37,11 +37,11 @@ Modules are grouped by responsibility. Every module has a matching `*.test.ts` (
 ### 2.3 Tools
 
 - `tools/registry.ts`: maps each executable tool name to its `ToolDef` class (from `modes.ts`) and to a runner that parses model-supplied arguments and calls the existing adapter. Gating is not done here. Tools with no runner (for example `git_write`) are absent, and the executor refuses them.
-- `tools/executor.ts`: dispatches one emitted call by name through the registry. It reads `decideCall` against the live session mode and taint on every call. A `card` decision has already been approved by `Session.run` before the executor is reached. Every failure becomes a result; nothing throws out of the executor.
+- `tools/executor.ts`: dispatches one emitted call by name through the registry. It reads `decideCall` against the live taint on every call. A `card` decision has already been approved by `Session.run` before the executor is reached. Every failure becomes a result; nothing throws out of the executor.
 - Tool adapters, one file each:
   - `read-file.ts`, `list-dir.ts`, `search.ts` (read class, auto)
   - `git-read.ts` (read class, wraps `git.ts`)
-  - `write-file.ts`, `edit-file.ts` (write class; card in Ask, auto only under ADR-115 in Autonomous)
+  - `write-file.ts`, `edit-file.ts` (write class; card; Autopilot answers it, ADR-126)
   - `run-command.ts` (shell class, carded; argv, `shell:false`, ADR-114)
   - `web-fetch.ts` (carded web class, ADR-113)
 
@@ -82,8 +82,8 @@ Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit 
 
 1. The user sends a message from the static UI shell through the server. The request passes `guard()` (Host, Origin, token) and reaches the agent routes (`routes-agent.ts`, once wired).
 2. The route calls into the `Session` (`session.ts`), which appends the message and runs one step.
-3. The session asks the provider (`provider.ts`) for the next reply, with the tool schema list that `schemasFor` returns for the live mode. Plan mode sends only read-only tools (ADR-104). The output token count is clamped by `policy.ts` and charged to the task budget.
-4. For each tool call the model emits, the executor (`tools/executor.ts`) calls `decideCall` (`modes.ts`), which reads the gate (`gate.ts`) against the live mode and taint. The result is `auto`, `card`, or `deny`.
+3. The session asks the provider (`provider.ts`) for the next reply, with the tool schema list from `schemasFor`. The output token count is clamped by `policy.ts` and charged to the task budget.
+4. For each tool call the model emits, the executor (`tools/executor.ts`) calls `decideCall` (`modes.ts`), which reads the gate (`gate.ts`) against the live taint. In Autopilot the server answers a `card` itself (ADR-126). The result is `auto`, `card`, or `deny`.
    - `deny` returns a refusal result to the model.
    - `auto` runs immediately through the registry (`tools/registry.ts`) to the tool adapter.
    - `card` creates a `PendingApproval` in the session queue. The card shows the exact arguments, for run_command the argv and cwd, and for web_fetch the URL.
@@ -127,7 +127,8 @@ Test files `routes.test.ts`, `routes-agent.test.ts`, and `approval.test.ts` sit 
 | 101 | Local web app and CLI on 127.0.0.1 | `bin/`, `app/server/index.ts` |
 | 102 | Budgets in `budget.json`, maintainer-gated | `budget/`, `scripts/check-budget.mjs` |
 | 103 | Two tool classes and a pure gate | `gate.ts` |
-| 104 | Plan mode read-only schema | `modes.ts`, `schemasFor` |
+| 104 | Plan mode read-only schema (superseded by 126) | none |
+| 126 | Co-pilot and Autopilot | `approval.ts`, `agent-runtime.ts` |
 | 105 | Approval UI on a second origin | `approval.ts`, `session.ts` |
 | 106 | Paste-key in a 0600 file | `keystore.ts` |
 | 107 | Inference contract, Workers AI shim | `provider.ts`, `policy.ts` |

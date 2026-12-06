@@ -105,8 +105,9 @@ import {
   XMarkIcon,
   ArrowUturnLeftIcon,
   CodeBracketIcon,
+  RocketLaunchIcon,
 } from '@heroicons/react/24/outline'
-import { useAgent, DEMO } from './agent'
+import { useAgent, openApprovals, DEMO } from './agent'
 import { ModelPicker } from './ModelPicker'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
@@ -119,8 +120,8 @@ import { ServerStackIcon } from '@heroicons/react/24/outline'
 
 const DOT = { idle: 'neutral', running: 'accent', done: 'success', stopped: 'warning' }
 const MODES = [
-  { value: 'plan', label: 'Plan' },
-  { value: 'ask', label: 'Ask before changes' },
+  { value: 'ask', label: 'Co-pilot', sub: 'Asks before every change and command', icon: HandRaisedIcon },
+  { value: 'autopilot', label: 'Autopilot', sub: 'Runs changes and commands without asking', icon: RocketLaunchIcon },
 ]
 const EFFORTS = [
   { value: 'low', label: 'Low' },
@@ -297,13 +298,13 @@ function ToolLine({ text, fallback }) {
   )
 }
 
-// Spec item 5: the composer + menu. Only Plan has a backend today; the rest show as disabled, never dead clicks.
+// Spec item 5: the composer + menu. None of these has a backend yet, so they show as disabled, never dead clicks.
 const PLUS_GROUPS = [
   [{ label: 'Attach files', icon: PaperClipIcon }],
-  [{ label: 'Skills', icon: BoltIcon }, { label: 'Plan', icon: ListBulletIcon, plan: true }, { label: 'Loop', icon: ArrowPathIcon }, { label: 'Plugin', icon: PuzzlePieceIcon }],
+  [{ label: 'Skills', icon: BoltIcon }, { label: 'Loop', icon: ArrowPathIcon }, { label: 'Plugin', icon: PuzzlePieceIcon }],
   [{ label: 'Save draft…', icon: PencilIcon }, { label: 'Send later…', icon: CalendarIcon }, { label: 'Insert snippet', icon: ScissorsIcon }],
 ]
-function PlusMenu({ onPlan }) {
+function PlusMenu() {
   const [open, setOpen] = useState(false)
   return (
     <Popover placement="top" alignment="start" width={240} label="Add" isOpen={open} onOpenChange={setOpen} content={
@@ -312,7 +313,7 @@ function PlusMenu({ onPlan }) {
           <VStack gap={0} key={gi}>
             {gi > 0 && <Divider />}
             {g.map((it) => (
-              <button key={it.label} type="button" className="fl-plus-row" disabled={!it.plan} onClick={() => { if (it.plan) { onPlan(); setOpen(false) } }}>
+              <button key={it.label} type="button" className="fl-plus-row" disabled>
                 <Icon icon={it.icon} size="sm" /><span>{it.label}</span>
               </button>
             ))}
@@ -321,6 +322,27 @@ function PlusMenu({ onPlan }) {
       </VStack>
     }>
       {(trigger) => <Button label="Add" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={PlusIcon} size="sm" />} {...trigger} />}
+    </Popover>
+  )
+}
+
+// Co-pilot or Autopilot (ADR-126). Autopilot is drawn warm, so it is never on unnoticed.
+function ModePicker({ value, onChange }) {
+  const [open, setOpen] = useState(false)
+  const mode = MODES.find((m) => m.value === value) ?? MODES[0]
+  return (
+    <Popover placement="top" alignment="start" width={300} label="Mode" isOpen={open} onOpenChange={setOpen} content={
+      <VStack gap={0} className="fl-mode-menu">
+        {MODES.map((m) => (
+          <button key={m.value} type="button" className={`fl-mode-row fl-mode-${m.value}`} aria-pressed={m.value === mode.value} onClick={() => { setOpen(false); onChange(m.value) }}>
+            <Icon icon={m.icon} size="sm" />
+            <span className="fl-mode-text"><span>{m.label}</span><span className="fl-mode-sub">{m.sub}</span></span>
+            {m.value === mode.value && <Icon icon={CheckIcon} size="sm" />}
+          </button>
+        ))}
+      </VStack>
+    }>
+      {(trigger) => <Button label={`Mode: ${mode.label}`} variant="ghost" size="sm" className={`fl-mode-btn fl-mode-${mode.value}`} icon={<Icon icon={mode.icon} size="sm" />} {...trigger}>{mode.label}</Button>}
     </Popover>
   )
 }
@@ -410,7 +432,7 @@ function Thread({ agent }) {
       )}
       {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}</ChatSystemMessage>}
       {waiting ? (
-        <ChatSystemMessage>Waiting for you: {waiting.title} Decide on the approvals page (link in your terminal).</ChatSystemMessage>
+        <ChatSystemMessage>Waiting for you: {waiting.title} Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(link in your terminal).'}</ChatSystemMessage>
       ) : (
         !agent.demo && agent.active?.state === 'running' && <ChatSystemMessage>Working…</ChatSystemMessage>
       )}
@@ -420,7 +442,6 @@ function Thread({ agent }) {
 
 function Composer({ agent, value, setValue, onOpenSettings }) {
   const toast = useToast()
-  const mode = MODES.find((m) => m.value === agent.mode) ?? MODES[0]
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
   // A first turn that failed (429, offline) hands its text back so the person does not retype it.
@@ -443,7 +464,7 @@ function Composer({ agent, value, setValue, onOpenSettings }) {
         if (!ok && !hadTask && text.trim() !== '') setValue((v) => mergeDraft(v, text))
       }}
       placeholder={agent.activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
-      status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
+      status={agent.notice ? { type: 'error', message: agent.notice } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
           {(agent.demo || agent.running || agent.active?.canStop) && <Spinner size="sm" label="Working" isLabelHidden />}
@@ -455,11 +476,9 @@ function Composer({ agent, value, setValue, onOpenSettings }) {
       }
       footerActions={
         <>
-          <PlusMenu onPlan={() => agent.setMode('plan')} />
-          <DropdownMenu
-            button={{ label: mode.label, variant: 'ghost', size: 'sm', icon: <Icon icon={HandRaisedIcon} size="sm" />, children: mode.label }}
-            items={MODES.map((m) => ({ label: m.label, onClick: () => agent.setMode(m.value) }))}
-          />
+          <PlusMenu />
+          <ModePicker value={agent.mode} onChange={agent.setMode} />
+          {agent.confirming && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
         </>
       }
     />
@@ -567,7 +586,7 @@ function EnvironmentPopover({ agent }) {
     { icon: FolderIcon, label: project || 'No project' },
     { icon: BranchGlyph, label: agent.branch || 'No branch' },
     { icon: CpuChipIcon, label: agent.modelLabel || 'Model set by the launcher' },
-    { icon: HandRaisedIcon, label: `Mode: ${agent.mode}` },
+    { icon: HandRaisedIcon, label: `Mode: ${agent.mode === 'autopilot' ? 'Autopilot' : 'Co-pilot'}` },
   ]
   const tokens = agent.demo ? DEMO_CONTEXT.used : agent.goal?.tokens ?? null
   return (

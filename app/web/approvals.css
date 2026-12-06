@@ -24,3 +24,7 @@ button { font: inherit; padding: 6px 16px; border-radius: 6px; border: 1px solid
 button:disabled { opacity: 0.5; cursor: default; }
 button.approve { background: var(--approve); color: #fff; border-color: var(--approve); }
 button.deny { background: transparent; color: var(--deny); border-color: var(--deny); }
+.card.autopilot { border-color: #f59e0b; background: #2a1f0b; }
+.card.autopilot strong { color: #fbbf24; }
+.card.autopilot button.approve { background: #f59e0b; border-color: #f59e0b; color: #1a1205; }
+.card.autopilot button.deny { color: var(--text); border-color: #555; }

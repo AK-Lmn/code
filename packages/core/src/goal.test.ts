@@ -313,7 +313,6 @@ function deps(over: Partial<RunGoalDeps> & { chat: ChatFn }): RunGoalDeps {
       verify: ['bun', 'test'],
       budget: { unit: 'steps', ceiling: 20 },
     },
-    mode: 'ask',
     execute: async () => 'ok',
     verify: fakeVerify([{ passed: true }]).verify,
     ...over,
@@ -370,7 +369,7 @@ describe('runGoal', () => {
     expect(r.rounds.filter((x) => x.phase === 'verify').length).toBe(2)
   })
 
-  test('plan round runs in plan mode (no write tools), act round in the given mode', async () => {
+  test('plan round has no write tools, act rounds have them', async () => {
     const { chat, seen } = scripted([reply('plan'), reply('DONE: a\nDONE: b')])
     await runGoal(deps({ chat, verify: fakeVerify([{ passed: true }]).verify }))
     expect(seen[0].tools).not.toContain('write_file')

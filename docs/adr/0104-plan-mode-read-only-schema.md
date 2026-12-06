@@ -1,6 +1,6 @@
 # ADR-104: Plan mode sends the model a read-only tool schema
 
-**Status:** Proposed
+**Status:** Superseded by [ADR-126](0126-co-pilot-and-autopilot.md): Plan mode was removed. The text below is history.
 **Date:** 2026-12-02
 
 ## Context

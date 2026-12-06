@@ -1,6 +1,8 @@
-// Pure permission gate: no IO. Plan mode can never auto-run or card a write.
+// Pure permission gate: no IO. A write or shell call is never 'auto' here: it always reaches the approval step.
 // The loop resolves the path and looks up the deny list before calling gateCall (ADR-103).
-export type Mode = 'plan' | 'ask'
+// Who answers the approval step (ADR-126): the person ('ask', "Co-pilot") or Flisk Code itself ('autopilot').
+// The gate and every refusal are the same in both, so the mode is not one of their inputs.
+export type Mode = 'ask' | 'autopilot'
 export type ToolClass = 'read' | 'write' | 'shell'
 export type Decision = 'auto' | 'card' | 'deny'
 
@@ -12,17 +14,15 @@ export interface ToolCall {
 
 const CLASSES: readonly string[] = ['read', 'write', 'shell']
 
-export function gate(toolClass: ToolClass, mode: Mode, _tainted = false): Decision {
-  if (toolClass === 'read') return 'auto'
-  if (mode === 'plan') return 'deny'
-  return 'card' // ask mode: every write/shell needs an approval card, taint or not
+export function gate(toolClass: ToolClass, _tainted = false): Decision {
+  return toolClass === 'read' ? 'auto' : 'card' // every write/shell reaches the approval step, taint or not
 }
 
 // Full decision for one call. denyResult is true when the loop's deny list matched
 // the resolved path (secret paths, app data, .git writes). Unknown classes are denied.
 // gate() never returns 'auto' for a non-read class, so a tainted write is never auto.
-export function gateCall(call: ToolCall, mode: Mode, taint: boolean, denyResult = false): Decision {
+export function gateCall(call: ToolCall, taint: boolean, denyResult = false): Decision {
   if (!CLASSES.includes(call.class)) return 'deny'
   if (denyResult) return 'deny'
-  return gate(call.class, mode, taint)
+  return gate(call.class, taint)
 }

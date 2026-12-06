@@ -35,7 +35,7 @@ describe('TaskAgent taint across turns', () => {
     const agent = new TaskAgent(
       { chat: scripted([readsNote(), says('read it'), says('second turn')]), root: taintRoot, dataDir: taintData, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 },
       'task-taint',
-      'plan',
+      'ask',
     )
 
     agent.append({ role: 'user', content: 'read note.txt' })
@@ -51,7 +51,7 @@ describe('TaskAgent taint across turns', () => {
     const agent = new TaskAgent(
       { chat: scripted([says('hi'), says('still clean')]), root: taintRoot, dataDir: taintData, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 },
       'task-clean',
-      'plan',
+      'ask',
     )
 
     agent.append({ role: 'user', content: 'hello' })
@@ -86,7 +86,7 @@ describe('TaskAgent overlapping user messages', () => {
         return { text: `reply to ${messages.filter((m) => m.role === 'user').at(-1)?.content}`, toolCalls: [] }
       },
     }
-    agent = new TaskAgent(opts, 'task-1', 'plan')
+    agent = new TaskAgent(opts, 'task-1', 'ask')
     agent.append({ role: 'user', content: 'u1' })
     await agent.run()
     await p2
@@ -117,7 +117,7 @@ describe('TaskAgent masks the stored paste key in tool output', () => {
         if (n === 1) return { text: '', toolCalls: [{ id: 'c1', name: 'read_file', args: { path: 'leak.txt' } }], model: 'test' }
         return says('done')
       }
-      const agent = new TaskAgent({ chat, root, dataDir, keyPath, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }, 'task-key', 'plan')
+      const agent = new TaskAgent({ chat, root, dataDir, keyPath, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }, 'task-key', 'ask')
       agent.append({ role: 'user', content: 'read leak.txt' })
       await agent.run()
 
@@ -140,7 +140,7 @@ describe('TaskAgent failed turns', () => {
       if (fail) throw new Error('network down')
       return says('ok')
     }
-    const agent = new TaskAgent({ chat, root: taintRoot, dataDir: taintData, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }, 'task-fail', 'plan')
+    const agent = new TaskAgent({ chat, root: taintRoot, dataDir: taintData, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 }, 'task-fail', 'ask')
     agent.append({ role: 'user', content: 'first try' })
     await expect(agent.run()).rejects.toThrow('network down')
     agent.truncate(0)

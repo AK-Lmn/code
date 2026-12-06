@@ -27,7 +27,7 @@ export const PRESETS: readonly ProviderPreset[] = [
   { id: 'claude-local', label: 'Claude (this computer)', baseUrl: '', model: CLAUDE_MODELS[0], keyFile: '', agent: true },
 ]
 
-export const AGENT_NOTE = 'Your own Claude Code, with its own sign-in. It reads and changes files in this project and runs commands; you approve every change and every command. What it reads goes to Anthropic under your own account.'
+export const AGENT_NOTE = 'Your own Claude Code, with its own sign-in. It reads and changes files in this project and runs commands; you approve every change and every command, unless you switch the task to Autopilot. What it reads goes to Anthropic under your own account.'
 
 export interface ProviderState {
   baseUrl: string

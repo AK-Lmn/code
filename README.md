@@ -1,6 +1,6 @@
 <div align="center"><a name="readme-top"></a>
 
-[![flisk-code: plan first, then approve](docs/images/banner.png)](https://github.com/flisk-sh/code)
+[![flisk-code: you approve, or Autopilot](docs/images/banner.png)](https://github.com/flisk-sh/code)
 
 # flisk-code
 
@@ -45,7 +45,7 @@ git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bi
   - [Examples](#examples)
 - [✨ Features](#-features)
   - [`Step 1` Start it in your project folder](#step-1-start-it-in-your-project-folder)
-  - [`Step 2` Plan first, then approve each action](#step-2-plan-first-then-approve-each-action)
+  - [`Step 2` Approve each action, or switch on Autopilot](#step-2-approve-each-action-or-switch-on-autopilot)
   - [`Step 3` Review the change, then undo it](#step-3-review-the-change-then-undo-it)
 - [🔐 Security model](#-security-model)
 - [🔄 Switching from Claude Code](#-switching-from-claude-code)
@@ -66,7 +66,7 @@ git clone https://github.com/flisk-sh/code flisk-code && cd flisk-code && bun bi
 
 ### What is flisk-code?
 
-flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a transcript, read tools, a read-only Git panel, and a composer with a permission mode. The runtime is Bun and TypeScript, with zero runtime dependencies.
+flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a transcript, read tools, a read-only Git panel, and a composer with a mode toggle (Co-pilot or Autopilot). The runtime is Bun and TypeScript, with zero runtime dependencies.
 
 **Status:** early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps are listed in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
 
@@ -181,7 +181,7 @@ Everything the agent does happens in your folder, and anything that changes it w
     </td>
     <td width="50%" valign="top">
       <b>🛡 Permission gate</b><br/>
-      Plan mode reads only. Ask mode waits for your approval on every write and every shell call.
+      Co-pilot waits for your approval on every write and every shell call. Autopilot runs them without asking.
     </td>
   </tr>
   <tr>
@@ -208,20 +208,22 @@ Run the launcher from your project. flisk-code listens on a free loopback port a
 
 </div>
 
-### `Step 2` Plan first, then approve each action
+### `Step 2` Approve each action, or switch on Autopilot
 
-The composer has two modes, and the default is **Plan**. Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`.
+The composer has two modes. The default is **Co-pilot**. Read tools are `read_file`, `list_dir`, `search` and `git_read`. The gate lives in `packages/core/src/gate.ts`.
 
-| Mode | Reads | Writes (`write_file`, `edit_file`, `git_write`, `web_fetch`) | Shell (`run_command`) |
+| Mode | Reads | Writes (`write_file`, `edit_file`, `git_write`) | Shell (`run_command`) |
 | --- | --- | --- | --- |
-| Plan (default) | run automatically | denied | denied |
-| Ask | run automatically | each call waits for an approval card | each call waits for an approval card |
+| Co-pilot (default) | run automatically | each call waits for an approval card | each call waits for an approval card |
+| Autopilot | run automatically | run without asking | run without asking |
+
+Autopilot needs one confirmation on the approvals page per launch, and is never saved. `web_fetch` asks in both modes. Path and secret refusals hold in both, but commands are not sandboxed ([ADR-126](docs/adr/0126-co-pilot-and-autopilot.md), [known limits](docs/known-limits.md)).
 
 ![Step 2: an approval card for write_file with the exact path and content, and Approve and Deny buttons](docs/images/feature-2.png)
 
 <sub>Screenshots 2 and 3 were taken against the repo's scripted mock provider (`scripts/mock-inference.ts`), so the model name and the reply text are the mock's.</sub>
 
-In Ask mode each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only.
+In Co-pilot each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only.
 
 <div align="right">
 
@@ -244,7 +246,7 @@ When a task finishes, the transcript shows which files changed and by how much, 
 ## 🔐 Security model
 
 - **Loopback only.** The server binds to 127.0.0.1 and nothing else. The request guard checks the Host header, the Origin header when present, Fetch-Metadata, and a per-launch token. Source: `app/server/guard.ts`. Decisions: [ADR-101](docs/adr/0101-local-web-app-on-loopback.md), [ADR-121](docs/adr/0121-host-origin-cookie-exchange.md).
-- **Permission gate.** A pure function maps the mode and the tool class (read, write, shell) to `auto`, `card` or `deny`. Plan mode never auto-runs or cards a write. Source: `packages/core/src/gate.ts`. Decisions: [ADR-103](docs/adr/0103-two-tool-classes-pure-gate.md), [ADR-104](docs/adr/0104-plan-mode-read-only-schema.md).
+- **Permission gate.** A pure function maps the tool class (read, write, shell) to `auto`, `card` or `deny`. It never returns `auto` for a write. The mode only decides who answers a card: you, or Code in Autopilot. Source: `packages/core/src/gate.ts`. Decisions: [ADR-103](docs/adr/0103-two-tool-classes-pure-gate.md), [ADR-126](docs/adr/0126-co-pilot-and-autopilot.md).
 - **Approval card.** Anything the gate cards waits for an explicit user decision. The card shows the exact arguments (argv and cwd for commands, the URL for web fetches). Approval happens only on a second loopback origin, and each approval is single-use and expires. Source: `packages/core/src/approval-card.ts`, `app/server/approval.ts`. Decision: [ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md).
 - **Secrets deny list.** File access checks every segment of the resolved path against a secret-path deny list, and output is redacted on a best-effort basis. Source: `packages/core/src/paths.ts`, `packages/core/src/redact.ts`. Decision: [ADR-117](docs/adr/0117-secrets-path-deny-list-redaction-residual.md).
 - **Key file 0600.** The provider key is stored in one file, written atomically with mode 0600, and refused when its permissions are too open. The key is sent only by the provider client and is never returned by the server or shown in the UI. Source: `packages/core/src/keystore.ts`. Decision: [ADR-106](docs/adr/0106-paste-key-in-0600-file.md).
@@ -259,7 +261,7 @@ When a task finishes, the transcript shows which files changed and by how much, 
 
 ## 🔄 Switching from Claude Code
 
-Chat works. Tools run through a `<tool>` text protocol fallback, because current flisk-wolf models ignore native `tool_calls`. Ask-mode writes are approved on a separate page whose link the launcher prints in the terminal. See [known limits](docs/known-limits.md).
+Chat works. Tools run through a `<tool>` text protocol fallback, because current flisk-wolf models ignore native `tool_calls`. Co-pilot writes are approved on a separate page whose link the launcher prints in the terminal. See [known limits](docs/known-limits.md).
 
 <div align="right">
 
@@ -281,7 +283,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-101](docs/adr/0101-local-web-app-on-loopback.md) Local web app and CLI on loopback
 - [ADR-102](docs/adr/0102-budgets-in-budget-json.md) Budgets in budget.json
 - [ADR-103](docs/adr/0103-two-tool-classes-pure-gate.md) Two tool classes and a pure gate
-- [ADR-104](docs/adr/0104-plan-mode-read-only-schema.md) Plan mode read-only schema
+- [ADR-104](docs/adr/0104-plan-mode-read-only-schema.md) Plan mode read-only schema (superseded by ADR-126)
 - [ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md) Approval UI on a second origin
 - [ADR-106](docs/adr/0106-paste-key-in-0600-file.md) Paste key in a 0600 file
 - [ADR-107](docs/adr/0107-inference-contract-workers-ai-shim.md) Inference contract and Workers AI shim
@@ -303,6 +305,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-123](docs/adr/0123-astryx-react-ui.md) Astryx (React) UI as a pre-built bundle
 - [ADR-124](docs/adr/0124-hosted-code-flisk-si.md) Hosted code.flisk.si, signed in through login.flisk.si (proposed)
 - [ADR-125](docs/adr/0125-external-agent-behind-our-approvals.md) The person's own Claude Code as the agent, behind Flisk Code's approvals (proposed)
+- [ADR-126](docs/adr/0126-co-pilot-and-autopilot.md) Two modes, Co-pilot and Autopilot
 
 </details>
 

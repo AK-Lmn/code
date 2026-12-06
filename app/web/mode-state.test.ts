@@ -3,21 +3,21 @@ import { assertValid, createModeState, DEFAULT_MODE, INVALID_MODE_CODE, InvalidM
 import { bindModeControl, readMode, toggleModeControl, writeMode } from './mode-control.js'
 
 describe('modes', () => {
-  test('offers plan and ask only, with plan as the default', () => {
-    expect(MODES).toEqual(['plan', 'ask'])
-    expect(DEFAULT_MODE).toBe('plan')
+  test('offers ask and autopilot only, with ask as the default', () => {
+    expect(MODES).toEqual(['ask', 'autopilot'])
+    expect(DEFAULT_MODE).toBe('ask')
     expect(Object.isFrozen(MODES)).toBe(true)
   })
 
-  test('autonomous is not a valid mode (ADR-115 undecided)', () => {
-    expect(isValid('autonomous')).toBe(false)
-    expect(() => createModeState('autonomous')).toThrow(InvalidModeError)
+  test('the removed plan mode is not valid', () => {
+    expect(isValid('plan')).toBe(false)
+    expect(() => createModeState('plan')).toThrow(InvalidModeError)
   })
 
   test('isValid accepts only the exact strings', () => {
-    expect(isValid('plan')).toBe(true)
     expect(isValid('ask')).toBe(true)
-    expect(isValid('Plan')).toBe(false)
+    expect(isValid('autopilot')).toBe(true)
+    expect(isValid('Ask')).toBe(false)
     expect(isValid(' ask')).toBe(false)
     expect(isValid(undefined)).toBe(false)
     expect(isValid(null)).toBe(false)
@@ -25,15 +25,15 @@ describe('modes', () => {
   })
 
   test('assertValid returns the mode or throws', () => {
-    expect(assertValid('ask')).toBe('ask')
+    expect(assertValid('autopilot')).toBe('autopilot')
     expect(() => assertValid('run')).toThrow(InvalidModeError)
   })
 })
 
 describe('createModeState', () => {
-  test('defaults to plan and is frozen', () => {
+  test('defaults to ask and is frozen', () => {
     const s = createModeState()
-    expect(s).toEqual({ mode: 'plan' })
+    expect(s).toEqual({ mode: 'ask' })
     expect(Object.isFrozen(s)).toBe(true)
   })
 
@@ -52,40 +52,40 @@ describe('createModeState', () => {
 })
 
 describe('toggle', () => {
-  test('flips plan to ask and back', () => {
-    const a = createModeState('plan')
+  test('flips ask to autopilot and back', () => {
+    const a = createModeState('ask')
     const b = toggle(a)
-    expect(b.mode).toBe('ask')
-    expect(toggle(b).mode).toBe('plan')
+    expect(b.mode).toBe('autopilot')
+    expect(toggle(b).mode).toBe('ask')
   })
 
   test('does not mutate the input and returns a new frozen object', () => {
-    const a = createModeState('plan')
+    const a = createModeState('ask')
     const b = toggle(a)
-    expect(a.mode).toBe('plan')
+    expect(a.mode).toBe('ask')
     expect(b).not.toBe(a)
     expect(Object.isFrozen(b)).toBe(true)
   })
 
   test('throws on a corrupt input state', () => {
-    expect(() => toggle({ mode: 'autonomous' })).toThrow(InvalidModeError)
+    expect(() => toggle({ mode: 'plan' })).toThrow(InvalidModeError)
     expect(() => toggle(undefined)).toThrow(InvalidModeError)
   })
 })
 
 describe('set', () => {
   test('returns a new state with the given mode', () => {
-    const a = createModeState('plan')
-    const b = set(a, 'ask')
-    expect(b.mode).toBe('ask')
-    expect(a.mode).toBe('plan')
-    expect(set(b, 'ask')).toEqual({ mode: 'ask' })
+    const a = createModeState('ask')
+    const b = set(a, 'autopilot')
+    expect(b.mode).toBe('autopilot')
+    expect(a.mode).toBe('ask')
+    expect(set(b, 'autopilot')).toEqual({ mode: 'autopilot' })
   })
 
   test('rejects an invalid target mode and leaves state unchanged', () => {
-    const a = createModeState('ask')
-    expect(() => set(a, 'autonomous')).toThrow(InvalidModeError)
-    expect(a.mode).toBe('ask')
+    const a = createModeState('autopilot')
+    expect(() => set(a, 'plan')).toThrow(InvalidModeError)
+    expect(a.mode).toBe('autopilot')
   })
 })
 
@@ -109,47 +109,47 @@ function fakeSelect(value: string) {
 
 describe('readMode', () => {
   test('returns the select value as a frozen mode state', () => {
-    const s = readMode(fakeSelect('ask'))
-    expect(s).toEqual({ mode: 'ask' })
+    const s = readMode(fakeSelect('autopilot'))
+    expect(s).toEqual({ mode: 'autopilot' })
     expect(Object.isFrozen(s)).toBe(true)
   })
 
-  test('falls back to plan for an invalid value', () => {
-    expect(readMode(fakeSelect('autonomous')).mode).toBe('plan')
-    expect(readMode(fakeSelect('')).mode).toBe('plan')
+  test('falls back to ask for an invalid value', () => {
+    expect(readMode(fakeSelect('plan')).mode).toBe('ask')
+    expect(readMode(fakeSelect('')).mode).toBe('ask')
   })
 
-  test('falls back to plan when there is no select', () => {
-    expect(readMode(null).mode).toBe('plan')
-    expect(readMode(undefined).mode).toBe('plan')
+  test('falls back to ask when there is no select', () => {
+    expect(readMode(null).mode).toBe('ask')
+    expect(readMode(undefined).mode).toBe('ask')
   })
 })
 
 describe('writeMode', () => {
   test('sets the select value to the state mode', () => {
-    const sel = fakeSelect('plan')
-    writeMode(sel, { mode: 'ask' })
-    expect(sel.value).toBe('ask')
+    const sel = fakeSelect('ask')
+    writeMode(sel, { mode: 'autopilot' })
+    expect(sel.value).toBe('autopilot')
   })
 
   test('ignores a missing select', () => {
-    expect(() => writeMode(null, { mode: 'ask' })).not.toThrow()
+    expect(() => writeMode(null, { mode: 'autopilot' })).not.toThrow()
   })
 })
 
 describe('toggleModeControl', () => {
-  test('flips the select from plan to ask and back, and returns the new state', () => {
-    const sel = fakeSelect('plan')
+  test('flips the select from ask to autopilot and back, and returns the new state', () => {
+    const sel = fakeSelect('ask')
+    expect(toggleModeControl(sel)).toEqual({ mode: 'autopilot' })
+    expect(sel.value).toBe('autopilot')
     expect(toggleModeControl(sel)).toEqual({ mode: 'ask' })
     expect(sel.value).toBe('ask')
-    expect(toggleModeControl(sel)).toEqual({ mode: 'plan' })
-    expect(sel.value).toBe('plan')
   })
 
-  test('an invalid select value becomes plan first, then toggles to ask', () => {
+  test('an invalid select value becomes ask first, then toggles to autopilot', () => {
     const sel = fakeSelect('bogus')
-    expect(toggleModeControl(sel).mode).toBe('ask')
-    expect(sel.value).toBe('ask')
+    expect(toggleModeControl(sel).mode).toBe('autopilot')
+    expect(sel.value).toBe('autopilot')
   })
 })
 
@@ -159,17 +159,8 @@ describe('bindModeControl', () => {
     expect(bindModeControl(undefined)).toBeNull()
   })
 
-  test('on change, normalizes an invalid value to plan and reports the state', () => {
+  test('on change, normalizes an invalid value to ask and reports the state', () => {
     const sel = fakeSelect('nope')
-    const seen: string[] = []
-    bindModeControl(sel, (s: { mode: string }) => seen.push(s.mode))
-    sel.fire()
-    expect(sel.value).toBe('plan')
-    expect(seen).toEqual(['plan'])
-  })
-
-  test('on change, reports a valid value unchanged', () => {
-    const sel = fakeSelect('ask')
     const seen: string[] = []
     bindModeControl(sel, (s: { mode: string }) => seen.push(s.mode))
     sel.fire()
@@ -177,12 +168,21 @@ describe('bindModeControl', () => {
     expect(seen).toEqual(['ask'])
   })
 
+  test('on change, reports a valid value unchanged', () => {
+    const sel = fakeSelect('autopilot')
+    const seen: string[] = []
+    bindModeControl(sel, (s: { mode: string }) => seen.push(s.mode))
+    sel.fire()
+    expect(sel.value).toBe('autopilot')
+    expect(seen).toEqual(['autopilot'])
+  })
+
   test('registers exactly one change listener and returns the sync function', () => {
-    const sel = fakeSelect('plan')
+    const sel = fakeSelect('ask')
     const sync = bindModeControl(sel)
     expect(typeof sync).toBe('function')
     expect(sel.listenerCount()).toBe(1)
-    expect(sync?.()).toEqual({ mode: 'plan' })
+    expect(sync?.()).toEqual({ mode: 'ask' })
   })
 })
 })

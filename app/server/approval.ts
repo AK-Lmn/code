@@ -8,6 +8,7 @@ export const APPROVAL_TTL_MS = 10 * 60 * 1000
 /** Longest argument string the approval page shows. A caller that must not be approved partly unseen refuses longer ones. */
 export const CARD_MAX_CHARS = 100_000
 export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
+export type Autopilot = 'off' | 'pending' | 'on'
 
 export interface ApprovalOpts { port: number; secret: string; now?: () => number; ttlMs?: number }
 interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'> }
@@ -113,6 +114,16 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (status(id) === 'pending') records.get(id)!.state = 'expired'
   }
 
+  // Autopilot (ADR-126): the main origin may only ask for it. One approval of that card, made here, turns it on
+  // until this process ends. Nothing is written to disk.
+  let autopilotOn = false
+  let autopilotAsk = ''
+  const autopilot = (): Autopilot => (autopilotOn ? 'on' : status(autopilotAsk) === 'pending' ? 'pending' : 'off')
+  function requestAutopilot(): Autopilot {
+    if (autopilot() === 'off') autopilotAsk = mint({ autopilot: true }).approvalId
+    return autopilot()
+  }
+
   // Pending rows for the approval page. Strings are capped so one huge argument cannot flood the page.
   const cap = (v: unknown): unknown =>
     typeof v === 'string' ? (v.length > CARD_MAX_CHARS ? `${v.slice(0, CARD_MAX_CHARS)}... (${v.length - CARD_MAX_CHARS} more characters)` : v)
@@ -147,6 +158,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (r.state !== 'pending') return json({ error: 'already decided' }, 409)
     if (!eq(body.payloadSha256, r.payloadSha256)) return json({ error: 'stale payload' }, 409)
     r.state = want
+    if (want === 'approved' && body.approvalId === autopilotAsk) autopilotOn = true
     return json({ ok: true, decision: want })
   }
 
@@ -174,7 +186,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   })
   // Port 0 asks the OS for a free port; the Origin check reads opts.port on every request, so record it.
   if (opts.port === 0) opts.port = server.port as number
-  return { server, url: `http://127.0.0.1:${server.port}`, mint, status, cancel, recordCount: () => records.size }
+  return { server, url: `http://127.0.0.1:${server.port}`, mint, status, cancel, autopilot, requestAutopilot, recordCount: () => records.size }
 }
 
 /** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */
@@ -186,6 +198,8 @@ export function startApprovals(opts: ApprovalOpts) {
     secret: opts.secret,
     status: s.status,
     cancel: s.cancel,
+    autopilot: s.autopilot,
+    requestAutopilot: s.requestAutopilot,
     open: (payload: unknown): string => s.mint(payload).approvalId,
   }
 }

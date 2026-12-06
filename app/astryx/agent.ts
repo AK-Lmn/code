@@ -2,7 +2,7 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, stopTask, undoTask } from '../web/api.js'
+import { autopilotState, call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, setTaskMode, stopTask, undoTask } from '../web/api.js'
 import { approvalCards, changeSummaryCard, goalCard, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
@@ -14,6 +14,10 @@ const REFRESH_MS = 3000
 export const DEMO = new URLSearchParams(location.search).get('demo') === '1'
 
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
+
+// The Mac app opens the approvals page in the default browser when asked. This page never sees that link (ADR-105).
+const nativeApprovals = (window as any).webkit?.messageHandlers?.openApprovals
+export const openApprovals = nativeApprovals ? () => nativeApprovals.postMessage('') : null
 
 // Exchange the one-time launch token (URL fragment) for the HttpOnly session cookie, then drop it from the URL.
 export async function exchangeLaunchToken() {
@@ -60,9 +64,12 @@ export function useAgent() {
   const [notice, setNotice] = useState('')
   const [retry, setRetry] = useState({})
   const [running, setRunning] = useState(false)
-  // The mode for new tasks, and the one the person picked for a task that already exists. Otherwise a task shows its own.
-  const [newMode, setNewMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'plan')
-  const [pickedModes, setPickedModes] = useState({})
+  // The mode for the next new task. A task that exists shows the mode the server holds for it.
+  const [newMode, setNewMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'ask')
+  // Set while an Autopilot pick waits for its confirmation on the approvals page: { id } of the task, or null for a new one.
+  const [confirming, setConfirming] = useState(null)
+  const confirmRef = useRef(null)
+  confirmRef.current = confirming
   const [effort, setEffort] = useState(DEMO ? DEMO_COMPOSER.effortValue : 'medium')
   const activeRef = useRef(activeId)
   activeRef.current = activeId
@@ -94,6 +101,17 @@ export function useAgent() {
     }
     busy.current = true
     try {
+      const waiting = confirmRef.current
+      if (waiting) {
+        const now = await autopilotState(fetchImpl)
+        if (now !== 'pending' && confirmRef.current === waiting) {
+          confirmRef.current = null
+          setConfirming(null)
+          if (now !== 'on') setNotice('Autopilot was not turned on.')
+          else if (waiting.id) await setTaskMode(fetchImpl, waiting.id, 'autopilot')
+          else setNewMode('autopilot')
+        }
+      }
       const gitRes = await call(fetchImpl, '/api/git')
       commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       const list = await listTasks(fetchImpl)
@@ -164,10 +182,30 @@ export function useAgent() {
     }
   }, [])
 
-  const setMode = useCallback((value) => {
-    setNewMode(value)
-    if (activeRef.current) setPickedModes((m) => ({ ...m, [activeRef.current]: value }))
-  }, [])
+  // Co-pilot applies at once, to a running turn too. Autopilot waits for one confirmation per launch (ADR-126).
+  const setMode = useCallback(
+    async (value) => {
+      const id = activeRef.current
+      if (DEMO) return setNewMode(value)
+      try {
+        setNotice('')
+        confirmRef.current = null
+        setConfirming(null)
+        if (value === 'autopilot' && (await autopilotState(fetchImpl, { request: true })) !== 'on') {
+          confirmRef.current = { id }
+          setConfirming(confirmRef.current)
+          openApprovals?.()
+          return
+        }
+        if (!id) return setNewMode(value)
+        await setTaskMode(fetchImpl, id, value)
+        await refresh()
+      } catch (err) {
+        setNotice(describeError(err))
+      }
+    },
+    [refresh],
+  )
 
   const select = useCallback(
     (id) => {
@@ -184,7 +222,8 @@ export function useAgent() {
       DEMO
         ? Promise.resolve(false)
         : startNewTask(text, {
-            create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode }),
+            // Autopilot is picked per task, never carried to the next one.
+            create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode }).then((t) => (setNewMode('ask'), t)),
             select,
             // The poll that follows shows the task as working without waiting for the next tick.
             deliver: (id, goal) => (setTimeout(refresh, 300), sendMessage(fetchImpl, id, goal)),
@@ -210,7 +249,7 @@ export function useAgent() {
         // "Changes undone" is about the turns before this one.
         setUndo(null)
         setTimeout(refresh, 300)
-        await sendMessage(fetchImpl, id, text, effort, pickedModes[id])
+        await sendMessage(fetchImpl, id, text, effort)
         await refresh()
         return true
       } catch (err) {
@@ -227,7 +266,7 @@ export function useAgent() {
         setRunning(false)
       }
     },
-    [effort, pickedModes, refresh, startTask],
+    [effort, refresh, startTask],
   )
 
   const undoAll = useCallback(async () => {
@@ -253,7 +292,7 @@ export function useAgent() {
   const clearNotice = useCallback(() => setNotice(''), [])
   const clearRetry = useCallback((id) => setRetry((r) => { const { [id]: _gone, ...rest } = r; return rest }), [])
   const active = useMemo(() => tasks.find((t) => String(t.id) === activeId) ?? null, [tasks, activeId])
-  const mode = activeId ? (pickedModes[activeId] ?? active?.mode ?? newMode) : newMode
+  const mode = activeId ? (active?.mode ?? 'ask') : newMode
   const sidebar = useMemo(() => sidebarTasks(tasks, activeId), [tasks, activeId, clock])
   const rows = useMemo(() => groupSteps(transcriptRows(messages)), [messages])
   const approvals = useMemo(() => approvalCards(pending, Date.now()), [pending, clock])
@@ -288,6 +327,7 @@ export function useAgent() {
       running,
       mode,
       setMode,
+      confirming: confirming !== null,
       refreshStatus,
       effort,
       setEffort,
@@ -300,6 +340,6 @@ export function useAgent() {
       stop,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, retry, clearRetry, running, mode, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, clearNotice],
+    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, retry, clearRetry, running, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, clearNotice],
   )
 }

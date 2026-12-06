@@ -5,7 +5,9 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
+import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
+import { redact } from '../../packages/core/src/redact'
 import type { Msg, ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, CLEAN, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
@@ -18,6 +20,8 @@ export interface ApprovalPort {
   open(payload: unknown): string
   status(id: string): string
   cancel?(id: string): void
+  /** 'on' once the person confirmed Autopilot on the approval origin (ADR-126). */
+  autopilot?(): string
 }
 
 /** An outside agent that runs the whole turn itself, behind the same approval cards. Returns its answer text. */
@@ -61,6 +65,7 @@ export class TaskAgent implements AgentSession {
   // Set while an outside agent runs a turn: it can take minutes, so it can be stopped.
   private stopper: AbortController | null = null
   private readonly exec: ReturnType<typeof createExecutor>
+  private readonly knownKeys: () => string[]
   private readonly o: RuntimeOpts
 
   constructor(o: RuntimeOpts, id: string, mode: Mode) {
@@ -68,17 +73,18 @@ export class TaskAgent implements AgentSession {
     this.id = id
     // tokenCeiling is 0 because provider.chat returns no usage; the ceiling is not charged yet (see report).
     this.session = new Session({ id, mode, tokenCeiling: 0, executor: async () => ({ output: '' }) })
-    // The loop's gate is authoritative; the executor re-checks mode and runs only what the loop allowed.
+    // The loop's gate is authoritative; the executor re-checks it and runs only what the loop allowed.
     // The stored paste key is masked by exact value in every tool output (ADR-106, ADR-114 point 7), read per call.
     const keyPath = o.keyPath ?? join(o.dataDir, 'key')
+    this.knownKeys = () => {
+      const k = loadKey(keyPath)
+      return k ? [k] : []
+    }
     this.exec = createExecutor({
       env: { root: o.root, dataDir: o.dataDir },
-      state: () => ({ mode: this.session.mode, taint: this.taint }),
+      state: () => ({ taint: this.taint }),
       taskId: id,
-      knownKeys: () => {
-        const k = loadKey(keyPath)
-        return k ? [k] : []
-      },
+      knownKeys: this.knownKeys,
     })
   }
 
@@ -129,7 +135,6 @@ export class TaskAgent implements AgentSession {
     try {
       const text = await external({
         taskId: this.id,
-        mode: this.session.mode,
         session: this.claudeSession,
         prompt: turn.map((m) => m.content).join('\n\n'),
         say: (m) => this.session.append(m),
@@ -152,9 +157,16 @@ export class TaskAgent implements AgentSession {
     try {
       result = await runAgent({
         chat: this.o.chat,
-        mode: this.session.mode,
         execute: async (call) => (await this.exec({ id: call.id, name: call.name, args: call.args as Record<string, unknown> })).output,
-        approve: (call) => this.awaitApproval(call),
+        approve: async (call) => {
+          const answer = await this.awaitApproval(call)
+          // The decision log must show what ran without a person (ADR-118). If it cannot be written, nothing runs.
+          if (answer === 'auto') {
+            const detail = redact(JSON.stringify(call.args), this.knownKeys()).slice(0, 500)
+            appendDecision(this.o.dataDir, 'autopilot-tool', { task: this.id, tool: call.name, call: call.id, decision: 'allow', auto: true, detail })
+          }
+          return answer !== false
+        },
         messages: [...this.history],
         maxSteps: this.o.maxSteps ?? 6,
         tools: TOOLS,
@@ -176,7 +188,12 @@ export class TaskAgent implements AgentSession {
   }
 
   // Mints an approval on the approval origin and polls its status until a decision or expiry.
-  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean> {
+  // In Autopilot Code answers itself. The mode is read live, so switching back stops the next call of a running turn.
+  // web_fetch is still asked about (ADR-113).
+  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto'> {
+    if (this.session.mode === 'autopilot' && call.name !== 'web_fetch' && this.o.approvals.autopilot?.() === 'on') {
+      return gone?.aborted ? false : 'auto'
+    }
     const approvalId = this.o.approvals.open(approvalPayload(this.id, call))
     this.cards.set(approvalId, { call, expiresAt: Date.now() + (this.o.approvalTtlMs ?? 10 * 60 * 1000) })
     // The asker gave up (stopped, or Claude Code no longer waits): expire the card at once.

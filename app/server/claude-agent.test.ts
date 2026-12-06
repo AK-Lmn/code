@@ -63,13 +63,18 @@ function app(deps: Partial<Deps> = {}) {
     }
     throw new Error('no approval card appeared')
   }
-  const task = async (mode: 'plan' | 'ask' = 'ask') => {
+  const task = async (mode: 'ask' | 'autopilot' = 'ask') => {
     await api('/api/settings', 'PUT', { active: 'claude-local' })
     return ((await (await api('/api/tasks', 'POST', { goal: { text: 'code', budget: { unit: 'steps', ceiling: 20 } }, mode })).json()) as { id: string }).id
   }
+  // The person confirming Autopilot on the approval origin.
+  const autopilot = async () => {
+    await api('/api/autopilot', 'POST', {})
+    await decide(await nextCard(), '/approve')
+  }
   const send = (id: string, steps: Step[]) => api(`/api/tasks/${id}/messages`, 'POST', { content: JSON.stringify({ steps }) })
   const transcript = async (id: string) => ((await (await api(`/api/tasks/${id}/messages`)).json()) as { messages: { role: string; content: string }[] }).messages
-  return { s, api, approvals, decide, nextCard, task, send, transcript }
+  return { s, api, approvals, decide, nextCard, autopilot, task, send, transcript }
 }
 
 const jsonl = (name: string): any[] => (existsSync(join(fakeDir, name)) ? readFileSync(join(fakeDir, name), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
@@ -171,19 +176,31 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*did not approve/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
   })
 
-  test('the mode can be changed on a task: the next turn runs in the new one and the task says so', async () => {
+  test('autopilot: the same command line, no card, logged as auto, undoable; switching back asks again', async () => {
     const a = app()
-    const id = await a.task('plan')
-    const write = JSON.stringify({ steps: [{ tool: 'Write', input: { file_path: at('m.txt'), content: 'm' } }] })
-    const turn = a.api(`/api/tasks/${id}/messages`, 'POST', { content: write, mode: 'ask' })
-    await a.decide(await a.nextCard(), '/approve')
-    expect((await turn).status).toBe(201)
+    const id = await a.task('ask')
+    const write = (name: string) => [{ tool: 'Write', input: { file_path: at(name), content: 'm' } }]
+    expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'x', mode: 'autopilot' })).status).toBe(403)
+    expect(jsonl('calls.jsonl')).toEqual([])
+    await a.autopilot()
+    expect((await a.api(`/api/tasks/${id}/mode`, 'POST', { mode: 'autopilot' })).status).toBe(200)
+    expect((await a.send(id, [...write('m.txt'), { tool: 'Bash', input: { command: 'touch b.txt' } }])).status).toBe(201)
     expect(read('m.txt')).toBe('m')
-    const [task] = ((await (await a.api('/api/tasks')).json()) as any).tasks
-    expect(task).toMatchObject({ mode: 'ask', working: false, goal: { state: 'running' } })
-    expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: write, mode: 'auto' })).status).toBe(400)
-    expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: write.replace('m.txt', 'p.txt'), mode: 'plan' })).status).toBe(201)
-    expect(existsSync(at('p.txt'))).toBe(false)
+    expect(existsSync(at('b.txt'))).toBe(true)
+    expect(readDecisions(dataDir).filter((l) => l.type === 'claude-tool').map((l) => (l.payload as any).auto)).toEqual([true, true])
+    const main = jsonl('calls.jsonl').at(-1)
+    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash']))
+    expect(main.args.join(' ')).not.toMatch(/dangerously|bypass|acceptEdits|--allowedTools/)
+    expect(((await (await a.api('/api/undo', 'POST', { task: id })).json()) as any).status).toBe('undone')
+    expect(existsSync(at('m.txt'))).toBe(false)
+    // Another task starts in the asking mode, and this one asks again once switched back.
+    expect(((await (await a.api('/api/tasks', 'POST', { goal: { text: 'n', budget: { unit: 'steps', ceiling: 5 } } })).json()) as any).mode).toBe('ask')
+    await a.api(`/api/tasks/${id}/mode`, 'POST', { mode: 'ask' })
+    const turn = a.send(id, write('n.txt'))
+    await a.decide(await a.nextCard(), '/deny')
+    expect((await turn).status).toBe(201)
+    expect(existsSync(at('n.txt'))).toBe(false)
+    expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'x', mode: 'auto' })).status).toBe(400)
   })
 
   test('an expired card changes nothing', async () => {
@@ -194,16 +211,14 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(jsonl('results.jsonl')[0].content).toContain('expired')
   })
 
-  test('plan mode, secret files, paths outside, protected folders and unknown arguments are refused without a card', async () => {
+  test('in autopilot, secret files, paths outside, protected folders and unknown arguments are still refused', async () => {
     mkdirSync(at('.claude'))
     writeFileSync(at('.env'), 'A=1')
     writeFileSync(at('real.txt'), 'r')
     symlinkSync(at('real.txt'), at('link.txt'))
     const a = app()
-    const plan = await a.task('plan')
-    expect((await a.send(plan, [{ tool: 'Write', input: { file_path: at('p.txt'), content: 'x' } }, { tool: 'Bash', input: { command: 'touch p2.txt' } }])).status).toBe(201)
-    expect(jsonl('calls.jsonl').at(-1).args).toEqual(expect.arrayContaining(['--permission-mode', 'plan', '--tools', 'Read,Glob,Grep']))
-    const ask = await a.task()
+    await a.autopilot()
+    const ask = await a.task('autopilot')
     expect(
       (await a.send(ask, [
         { tool: 'Read', input: { file_path: at('.env') } },
@@ -215,9 +230,10 @@ describe.skipIf(!posix)('a coding turn', () => {
         { tool: 'Agent', input: { prompt: 'x' } },
       ])).status,
     ).toBe(201)
-    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual(Array(9).fill(false))
+    expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual(Array(7).fill(false))
     expect(await a.approvals()).toEqual([])
-    expect(existsSync(at('p.txt')) || existsSync(at('p2.txt')) || existsSync(at('.claude/settings.json'))).toBe(false)
+    expect(existsSync(at('.claude/settings.json'))).toBe(false)
+    expect(read('real.txt')).toBe('r')
   })
 
   test('hooks that did not load stop the run at the preflight, before the prompt is sent', async () => {
@@ -290,6 +306,17 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(() => process.kill(jsonl('calls.jsonl').at(-1).pid, 0)).toThrow()
     expect(((await (await a.api('/api/undo', 'POST', { task: id })).json()) as any).status).toBe('undone')
     expect(existsSync(at('w.txt'))).toBe(false)
+  })
+
+  test('Stop ends an autopilot run too', async () => {
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const turn = a.send(id, [{ tool: 'Write', input: { file_path: at('w.txt'), content: 'w' } }, { hang: true }])
+    for (let i = 0; i < 300 && !existsSync(at('w.txt')); i++) await Bun.sleep(10)
+    expect(await (await a.api(`/api/tasks/${id}/stop`, 'POST', {})).json()).toEqual({ stopped: true })
+    expect((await turn).status).toBe(201)
+    expect(() => process.kill(jsonl('calls.jsonl').at(-1).pid, 0)).toThrow()
   })
 
   test('stopping while a card waits expires the card, and shutdown leaves no process', async () => {

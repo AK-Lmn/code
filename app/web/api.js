@@ -31,7 +31,7 @@ export function toTask(summary) {
     title: goal?.text ?? '',
     // A finished turn leaves the goal 'running'. The server says whether anything is still working on it.
     state: summary?.working === false && goal?.state === 'running' ? 'idle' : taskState(goal?.state),
-    ...(summary?.mode === 'plan' || summary?.mode === 'ask' ? { mode: summary.mode } : {}),
+    ...(summary?.mode === 'ask' || summary?.mode === 'autopilot' ? { mode: summary.mode } : {}),
     goal,
     updatedAt: Number(summary?.updatedAt) || 0,
     ...(typeof project === 'string' && project ? { project } : {}),
@@ -87,11 +87,23 @@ export function listMessages(fetchImpl, taskId) {
 }
 
 // effort is optional ('low' | 'medium' | 'high'). When given it is sent as a body field; the server
-// does not read it yet, so it is ignored there for now. mode is sent only when the person picked one for this task.
-export function sendMessage(fetchImpl, taskId, content, effort, mode) {
+// does not read it yet, so it is ignored there for now.
+export function sendMessage(fetchImpl, taskId, content, effort) {
   const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
-  const body = { content, ...(effort === undefined ? {} : { effort }), ...(mode === undefined ? {} : { mode }) }
+  const body = { content, ...(effort === undefined ? {} : { effort }) }
   return call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then(must)
+}
+
+// Who answers the approval step for this task from now on, a running turn included.
+export function setTaskMode(fetchImpl, taskId, mode) {
+  const url = `/api/tasks/${encodeURIComponent(taskId)}/mode`
+  return call(fetchImpl, url, { method: 'POST', body: JSON.stringify({ mode }) }).then(must)
+}
+
+// 'off', 'pending' or 'on'. This origin can ask for Autopilot; only the approval origin can turn it on.
+export function autopilotState(fetchImpl, { request = false } = {}) {
+  const init = request ? { method: 'POST', body: '{}' } : {}
+  return call(fetchImpl, '/api/autopilot', init).then((r) => String(must(r).state ?? 'off'))
 }
 
 // Stops a long run (Claude on this computer).

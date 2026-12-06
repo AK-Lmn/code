@@ -199,27 +199,9 @@ test('unknown tool names resolve to null (default-deny)', () => {
   expect(resolve('toString')).toBeNull()
 })
 
-test('plan schema lists only R tools and no W name is serialized', () => {
-  const plan = schemasFor('plan')
-  expect(names(plan)).toEqual(R_NAMES)
-  const body = JSON.stringify({ tools: plan })
-  for (const w of W_NAMES) expect(body).not.toContain(w)
-})
-
-test('ask schema lists every registered tool', () => {
-  expect(names(schemasFor('ask'))).toEqual([...CATALOG.keys()])
-})
-
-test('schemas carry only name, description and parameters', () => {
-  for (const s of schemasFor('ask')) expect(Object.keys(s).sort()).toEqual(['description', 'name', 'parameters'])
-})
-
-test('a custom registry with a write tool keeps it out of plan schemas', () => {
-  const custom = new Map([
-    ['read_x', { name: 'read_x', cls: 'read' as const, description: 'r', parameters: {} }],
-    ['write_x', { name: 'write_x', cls: 'write' as const, description: 'w', parameters: {} }],
-  ])
-  expect(names(schemasFor('plan', custom))).toEqual(['read_x'])
+test('the schema lists every registered tool, with only name, description and parameters', () => {
+  expect(names(schemasFor())).toEqual([...CATALOG.keys()])
+  for (const s of schemasFor()) expect(Object.keys(s).sort()).toEqual(['description', 'name', 'parameters'])
 })
 
 test('modes TOOLS and catalog CATALOG agree on tool names', () => {

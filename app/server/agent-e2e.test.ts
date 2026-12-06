@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveKey } from '../../packages/core/src/keystore'
+import { readDecisions } from '../../packages/core/src/journal'
 import { payloadHash } from './approval'
 import { approvalPayload } from './agent-runtime'
 import { start } from './index'
@@ -48,7 +49,7 @@ const chatHeaders = () => ({ authorization: `Bearer ${s.token}`, origin: s.url, 
 const api = (path: string, method = 'GET', body?: unknown) =>
   fetch(s.url + path, { method, headers: chatHeaders(), body: body === undefined ? undefined : JSON.stringify(body) })
 
-async function newTask(mode: 'plan' | 'ask') {
+async function newTask(mode: 'ask') {
   const res = await api('/api/tasks', 'POST', { goal: { text: 'write a note', budget: { unit: 'steps', ceiling: 10 } }, mode })
   expect(res.status).toBe(201)
   return (await res.json()) as { id: string }
@@ -74,18 +75,34 @@ function decide(taskId: string, call: { name: string; args: unknown }, approvalI
   })
 }
 
-describe('plan mode', () => {
-  test('a write call is denied: no file, no card, the model is told so', async () => {
-    boot([writeCall('c1', 'plan.txt', 'nope'), says('I could not write.')])
-    const task = await newTask('plan')
-    const res = await api(`/api/tasks/${task.id}/messages`, 'POST', { content: 'write plan.txt' })
-    expect(res.status).toBe(201)
-    expect(existsSync(join(root, 'plan.txt'))).toBe(false)
-    const firstTools = (inference.bodies[0].tools as { function: { name: string } }[]).map((t) => t.function.name)
-    expect(firstTools).not.toContain('write_file')
-    const msgs = (await (await api(`/api/tasks/${task.id}/messages`)).json()) as { messages: { role: string; content: string }[] }
-    expect(msgs.messages.some((m) => m.role === 'tool' && m.content.includes('denied'))).toBe(true)
-    expect((await (await api(`/api/approvals?task=${task.id}`)).json()).approvals).toEqual([])
+describe('autopilot', () => {
+  test('refused until confirmed on the approval origin; then writes run with no card, are logged as auto and undo', async () => {
+    boot([writeCall('a1', 'auto.txt', 'hi\n'), says('done'), writeCall('a2', '.claude/settings.json', '{}'), writeCall('a3', '.env', 'X=1'), says('refused')])
+    const task = await newTask('ask')
+    const send = () => api(`/api/tasks/${task.id}/messages`, 'POST', { content: 'go', mode: 'autopilot' })
+    expect((await send()).status).toBe(403)
+    expect((await api(`/api/tasks/${task.id}/mode`, 'POST', { mode: 'autopilot' })).status).toBe(403)
+    expect(await (await api('/api/autopilot', 'POST', {})).json()).toEqual({ state: 'pending' })
+    expect((await send()).status).toBe(403)
+    expect(inference.bodies).toEqual([])
+
+    const nonce = { 'x-approval-nonce': s.approval.secret }
+    const { approvals } = (await (await fetch(`${s.approval.url}/pending`, { headers: nonce })).json()) as { approvals: { approvalId: string; payloadSha256: string; payload: unknown }[] }
+    expect(approvals.map((a) => a.payload)).toEqual([{ autopilot: true }])
+    const { approvalId, payloadSha256 } = approvals[0]
+    // The main origin's token and cookie are no use on the approval origin.
+    const forged = await fetch(`${s.approval.url}/approve`, { method: 'POST', headers: { ...chatHeaders(), origin: s.approval.url }, body: JSON.stringify({ approvalId, payloadSha256, nonce: s.token }) })
+    expect(forged.status).toBe(403)
+    await fetch(`${s.approval.url}/approve`, { method: 'POST', headers: { ...nonce, origin: s.approval.url, 'content-type': 'application/json' }, body: JSON.stringify({ approvalId, payloadSha256, nonce: s.approval.secret }) })
+    expect(await (await api('/api/autopilot')).json()).toEqual({ state: 'on' })
+
+    expect((await send()).status).toBe(201)
+    expect(readFileSync(join(root, 'auto.txt'), 'utf8')).toBe('hi\n')
+    expect(readDecisions(dataDir).at(-1)).toMatchObject({ type: 'autopilot-tool', payload: { tool: 'write_file', decision: 'allow', auto: true } })
+    expect((await send()).status).toBe(201)
+    expect(existsSync(join(root, '.claude')) || existsSync(join(root, '.env'))).toBe(false)
+    expect(((await (await api('/api/undo', 'POST', { task: task.id })).json()) as { status: string }).status).toBe('undone')
+    expect(existsSync(join(root, 'auto.txt'))).toBe(false)
   })
 })
 

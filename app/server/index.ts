@@ -114,6 +114,7 @@ export function start(port = 0, deps: Deps = {}) {
     goal: { createGoal, start: startGoal },
     undo: runtime.undo,
     approvals: { status: approval.status },
+    autopilot: { state: approval.autopilot, request: approval.requestAutopilot },
     journalDir: dataDir,
     projectRoot: deps.projectRoot ?? process.cwd(),
     runTurn: runtime.runTurn,
