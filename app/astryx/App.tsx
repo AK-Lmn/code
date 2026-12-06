@@ -111,6 +111,7 @@ import { useAgent, DEMO } from './agent'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
 import { mergeDraft } from '../web/task-start.js'
+import { toolLineView } from '../web/model.js'
 import { Selector } from '@astryxdesign/core/Selector'
 import { Switch } from '@astryxdesign/core/Switch'
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl'
@@ -275,36 +276,30 @@ function FileMark({ path, isDir = false }) {
   return <Badge variant={variant} label={ext === 'html' ? '5' : ext === 'css' ? '#' : ext.slice(0, 2)} />
 }
 
-const verbOf = (text, fallback) => text.match(/^(Ran|Wrote|Updated|Explored|Edited|Read)\b/)?.[1] ?? fallback
-
-function ToolLine({ verb, text, failed }) {
-  const files = verb === 'Wrote' || verb === 'Updated' || verb === 'Edited' ? (text.match(/[\w.-]+\.(?:html|css|js|ts|tsx|json|md)/g) ?? []) : []
-  const stat = text.match(/\+\d+(?: -\d+)?$/)?.[0]
-  const [plus, minus] = stat ? stat.split(' ') : []
+function ToolLine({ text, fallback }) {
+  const { verb, rest, files, added, removed, failed, refused } = toolLineView(text, fallback)
   return (
     <HStack gap={2} vAlign="center" wrap="wrap">
-      <Icon icon={verb === 'Ran' ? TermIcon : verb === 'Explored' ? ViewfinderCircleIcon : PencilIcon} size="sm" color="secondary" />
+      <Icon icon={refused ? XMarkIcon : verb === 'Ran' ? TermIcon : verb === 'Explored' ? ViewfinderCircleIcon : PencilIcon} size="sm" color="secondary" />
       <Text type="label" color="secondary" weight="medium">{verb}</Text>
       {files.length > 0 ? (
         <>
           {files.map((f) => (
             <HStack key={f} gap={1} vAlign="center"><FileMark path={f} /><Text type="label">{f}</Text></HStack>
           ))}
-          {stat && <Delta added={plus} removed={minus} />}
+          {added && <Delta added={added} removed={removed} />}
         </>
       ) : (
-        <>
-          <Text type="code" color="secondary">{text.replace(new RegExp(`^${verb}\\s*`), '').replace(/\s*Failed$/, '')}</Text>
-          {failed && <Badge variant="error" label="Failed" />}
-        </>
+        <Text type="code" color="secondary">{rest}</Text>
       )}
+      {failed && <span className="fl-failed"><Badge variant="error" label="Failed" /></span>}
     </HStack>
   )
 }
 
 // Spec item 6: model picker. Provider tabs from /api/status, a search field, the provider's model list.
 // Picking saves through PUT /api/settings, the same path the Settings dialog uses.
-function ModelPicker({ label, onOpenSettings }) {
+function ModelPicker({ label, onChanged, onOpenSettings }) {
   // Tabs: one per catalog provider (Flisk, Anthropic, OpenAI, OpenRouter) plus OpenCode Go from Settings.
   // Flisk models are picked here; the others run on your own key saved on inference.flisk.si, so they open that page.
   const [open, setOpen] = useState(false)
@@ -313,14 +308,21 @@ function ModelPicker({ label, onOpenSettings }) {
   const [ocModels, setOcModels] = useState(null)
   const [tab, setTab] = useState('flisk')
   const [query, setQuery] = useState('')
-  const [picked, setPicked] = useState('')
   const [error, setError] = useState('')
   useEffect(() => {
     if (!open || DEMO) return
-    call(keyFetch, '/api/status').then((r) => { if (r?.ok) setStatus(r.body) })
+    // Open on the provider in use when its models are not in the catalog, so they are not behind another tab.
+    call(keyFetch, '/api/status').then((r) => {
+      if (!r?.ok) return
+      setStatus(r.body)
+      const inUse = r.body?.providers?.find((p) => p.id === r.body.active)
+      setTab(inUse && (inUse.agent || inUse.id === 'opencode-go') ? inUse.id : 'flisk')
+    })
     if (!catalog) call(keyFetch, '/api/catalog').then((r) => setCatalog(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setCatalog([]))
   }, [open])
   const oc = status?.providers?.find((p) => p.id === 'opencode-go')
+  // Present only when the app was started with the Claude login turned on. Its models come from the connector file.
+  const own = status?.providers?.find((p) => p.agent)
   useEffect(() => {
     if (!open || tab !== 'opencode-go' || ocModels || !oc?.hasKey) return
     call(keyFetch, '/api/models?provider=opencode-go').then((r) => setOcModels(r?.ok && Array.isArray(r.body?.models) ? r.body.models : [])).catch(() => setOcModels([]))
@@ -330,23 +332,23 @@ function ModelPicker({ label, onOpenSettings }) {
   for (const m of cat) if (!groups.find((g) => g.id === m.provider)) groups.push({ id: m.provider, name: m.providerName })
   if (!groups.length) groups.push({ id: 'flisk', name: 'Flisk' })
   groups.push({ id: 'opencode-go', name: 'OpenCode Go' })
-  groups.push({ id: 'claude-local', name: 'Claude (this computer)' })
+  if (own) groups.push({ id: own.id, name: own.label })
   const active = groups.find((g) => g.id === tab) ?? groups[0]
   const q = query.trim().toLowerCase()
-  const rows = active.id === 'claude-local'
-    ? ['sonnet', 'opus', 'haiku'].map((id) => ({ id, name: id, model: id, free: true, price: '', local: 'claude-local' }))
+  const rows = active.id === own?.id
+    ? own.models.map((id) => ({ id, name: id, model: id, free: true, price: '', local: own.id }))
     : active.id === 'opencode-go'
     ? (ocModels ?? []).map((id) => ({ id, name: id, model: id, free: true, price: '', local: 'opencode-go' }))
     : cat.filter((m) => m.provider === active.id).map((m) => ({ ...m, local: m.free ? 'flisk' : '' }))
   const shown = rows.filter((r) => r.name.toLowerCase().includes(q))
-  const current = picked || label || 'Model'
+  const current = label || 'Model'
   const choose = async (r) => {
     if (!r.local) { setOpen(false); window.open('https://inference.flisk.si/?section=model', '_blank', 'noopener'); return }
     setError('')
     const p = status?.providers?.find((x) => x.id === r.local)
     const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.local, providers: { [r.local]: { baseUrl: p?.baseUrl ?? '', model: r.model } } }) })
     if (!res?.ok) { setError('Could not switch model. Try again.'); return }
-    setPicked(r.model)
+    onChanged()
     setOpen(false)
   }
   const mark = (id) => id === 'flisk' ? <Icon icon={CpuChipIcon} size="sm" />
@@ -354,8 +356,8 @@ function ModelPicker({ label, onOpenSettings }) {
     ? <svg viewBox={LOGOS[id].viewBox} className="fl-mk" aria-hidden="true" fill="currentColor">{LOGOS[id].d.map((d, i) => <path key={i} d={d} />)}</svg>
     : <Icon icon={CommandLineIcon} size="sm" />
   let empty = ''
-  if (catalog === null && active.id !== 'opencode-go' && active.id !== 'claude-local') empty = 'Loading models…'
-  else if (active.id === 'claude-local') empty = ''
+  if (catalog === null && active.id !== 'opencode-go' && active.id !== own?.id) empty = 'Loading models…'
+  else if (active.id === own?.id) empty = ''
   else if (active.id === 'opencode-go' && !oc?.hasKey) empty = 'Add an OpenCode key in Settings.'
   else if (active.id === 'opencode-go' && ocModels === null) empty = 'Loading models…'
   else if (!shown.length) empty = 'No models match.'
@@ -379,7 +381,7 @@ function ModelPicker({ label, onOpenSettings }) {
             </button>
           ))}
         </div>
-        {active.id === 'claude-local' && <div className="fl-mp-empty">Chat only: Claude here cannot edit files or run commands. Needs the AI bridge running on this computer.</div>}
+        {active.id === own?.id && <div className="fl-mp-empty">{own.note}</div>}
         {error && <div className="fl-mp-empty">{error}</div>}
       </div>
     }>
@@ -456,6 +458,7 @@ function EffortPicker({ value, onChange }) {
 
 function Thread({ agent }) {
   if (!agent.activeId) return null
+  const waiting = agent.approvals.find((a) => !a.expired)
   return (
     <ChatMessageList>
       {agent.rows.map((row) => {
@@ -463,7 +466,7 @@ function Thread({ agent }) {
           return (
             <ChatMessage key={row.key} sender="assistant">
               {row.items.map((it) => (
-                <ToolLine key={it.key} verb={verbOf(it.text, row.verb)} text={it.text} failed={/Failed$/.test(it.text)} />
+                <ToolLine key={it.key} fallback={row.verb} text={it.text} />
               ))}
             </ChatMessage>
           )
@@ -499,7 +502,11 @@ function Thread({ agent }) {
         </ChatMessage>
       )}
       {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}</ChatSystemMessage>}
-      {agent.running && agent.active?.state === 'running' && <ChatSystemMessage>Working…</ChatSystemMessage>}
+      {waiting ? (
+        <ChatSystemMessage>Waiting for you: {waiting.title} Decide on the approvals page (link in your terminal).</ChatSystemMessage>
+      ) : (
+        !agent.demo && agent.active?.state === 'running' && <ChatSystemMessage>Working…</ChatSystemMessage>
+      )}
     </ChatMessageList>
   )
 }
@@ -532,8 +539,9 @@ function Composer({ agent, value, setValue, onOpenSettings }) {
       status={agent.notice ? { type: 'error', message: agent.notice } : undefined}
       sendActions={
         <>
-          {(agent.demo || agent.running) && <Spinner size="sm" label="Working" isLabelHidden />}
-          <ModelPicker label={agent.modelLabel} onOpenSettings={onOpenSettings} />
+          {(agent.demo || agent.running || agent.active?.canStop) && <Spinner size="sm" label="Working" isLabelHidden />}
+          {agent.active?.canStop && <Button label="Stop" variant="ghost" size="sm" onClick={agent.stop} />}
+          <ModelPicker label={agent.modelLabel} onChanged={agent.refreshStatus} onOpenSettings={onOpenSettings} />
           <EffortPicker value={effort.value} onChange={agent.setEffort} />
           <Tooltip content="Voice input coming soon"><span className="fl-mic-wrap"><Button label="Voice input" variant="ghost" size="sm" isIconOnly isDisabled className="fl-mic" icon={<Icon icon={MicrophoneIcon} size="sm" />} /></span></Tooltip>
         </>
@@ -842,7 +850,7 @@ const PROVIDER_ICON = ServerStackIcon
 
 function ProviderPanel({ status, setStatus, onSaved }) {
   const providers = status?.providers ?? []
-  const [tab, setTab] = useState(status?.active ?? providers[0]?.id ?? 'flisk')
+  const [tab, setTab] = useState(providers.find((p) => p.id === status?.active)?.id ?? providers[0]?.id ?? 'flisk')
   const [drafts, setDrafts] = useState({})
   const [keyValue, setKeyValue] = useState('')
   const [models, setModels] = useState({})
@@ -856,7 +864,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   useEffect(() => {
     setKeyValue('')
     setMessage('')
-    if (!(current?.hasKey || current?.chatOnly) || DEMO) return
+    if (!(current?.hasKey || current?.agent) || DEMO) return
     if (models[tab]) return
     setLoadingModels(true)
     call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
@@ -902,11 +910,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
             <Switch label="Use for chat" isLabelHidden value={isActive} onChange={(on) => on && save()} />
           </HStack>
           <Divider />
+          {current?.agent ? <Text color="secondary">{current.note} {current.hasKey ? 'Claude Code was found on this computer. If it is not signed in, run claude auth login in a terminal.' : 'Claude Code was not found: install it, then run claude auth login in a terminal.'}</Text> : <>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Base URL</Text>
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
           </HStack>
-          {current?.chatOnly ? <><Divider /><Text color="secondary">{current.note} {current.hasKey ? 'The AI bridge token was found on this computer; it is never shown here.' : 'The AI bridge is not set up yet: start bridge/ai-bridge.mjs once.'}</Text></> : <>
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <VStack gap={0}>
@@ -919,7 +927,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
           <Divider />
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Model</Text>
-            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.chatOnly ? 'Choose a model' : 'Save a key to list models'} width={260} />
+            <Selector label="Model" isLabelHidden value={draft.model} onChange={(v) => setDraft({ model: v })} options={modelOptions} isLoading={loadingModels} hasSearch={modelOptions.length > 8} placeholder={current?.hasKey || current?.agent ? 'Choose a model' : 'Save a key to list models'} width={260} />
           </HStack>
         </VStack>
       </Card>
@@ -953,7 +961,7 @@ function ProfilePanel({ status }) {
 }
 
 // The settings dialog: a navigation rail of panels and the open panel. Status is loaded when it opens.
-function SettingsDialog({ isOpen, onOpenChange }) {
+function SettingsDialog({ isOpen, onOpenChange, onChanged }) {
   const [panel, setPanel] = useState('providers')
   const [status, setStatus] = useState(null)
   const [loadError, setLoadError] = useState(false)
@@ -981,7 +989,7 @@ function SettingsDialog({ isOpen, onOpenChange }) {
         <VStack gap={3} style={{ flex: 1, minWidth: 0, padding: 16 }}>
           <Heading level={2}>{panel === 'profile' ? 'Profile' : 'Providers'}</Heading>
           {loadError && <Text color="secondary">Could not load settings. Try again.</Text>}
-          {panel === 'profile' ? <ProfilePanel status={status} /> : <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onOpenChange(false) }} />}
+          {panel === 'profile' ? <ProfilePanel status={status} /> : <ProviderPanel status={status} setStatus={setStatus} onSaved={() => { load(); onChanged(); onOpenChange(false) }} />}
         </VStack>
       </HStack>
     </Dialog>
@@ -1073,7 +1081,7 @@ export function App() {
       </HStack>
       {confirm.element}
       <NewTaskDialog agent={agent} isOpen={newOpen} onOpenChange={setNewOpen} />
-      <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} />
+      <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} />
     </AppShell></Card>
   )
 }

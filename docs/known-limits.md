@@ -24,15 +24,24 @@ The launcher uses the working directory as the project root unless you pass one 
 
 `FLISK_INFERENCE_KEY` is not read by the app. It only changes the report of `scripts/m0-gates.mjs`. The key is pasted in the UI or stored in `~/.flisk-code/key` (mode 0600).
 
-### Claude (this computer) is chat only
+### Claude (this computer)
 
-The `claude-local` provider sends your messages to the local AI bridge from flisk-inference (`bridge/ai-bridge.mjs`, `http://127.0.0.1:17821`), which runs your own signed-in `claude` with every tool off. So with this provider the agent cannot read or edit files, run commands or browse; it only answers in text, and every call tells the model so. Use another provider for work that changes the project.
+Off unless you start with `--ai-login claude`. It is your own Claude Code (2.1.295 or later, signed in with `claude auth login`) working in the project, behind Flisk Code's approval cards ([ADR-125](adr/0125-external-agent-behind-our-approvals.md)). Open the approvals page, or a run waits and each card expires after 10 minutes.
 
-- The bridge token is read from `~/.flisk-ai-bridge/token` by the server only. It is never shown in the page and cannot be pasted in Settings. The bridge URL must be exactly `http://127.0.0.1:<port>`.
-- Start the bridge first. If it is not running, not signed in, busy, or past its hourly limit, the turn fails with a sentence that says which.
-- Models are `sonnet`, `opus` and `haiku`. Replies are not streamed. The newest 40 messages (200,000 characters) are sent; older turns are dropped.
-- Start the bridge with `--allow-origin http://127.0.0.1:<this app's port>` (use `--port` on Flisk Code so the address is stable). The bridge accepts that origin only when asked; its default is inference's page alone (inference ADR 0003). The Origin check guards against web pages, not against another program run by you: the 0600 token file is the real gate. Flisk Code sends the token to whatever listens on the configured loopback port, so start the bridge before anything else can take port 17821.
-- Anthropic's terms for driving the Claude program from another app are not settled; see inference ADR 0002. Nothing is stored or sent to a Flisk server.
+- **What it reads goes to Anthropic** under your own account, without Flisk Code's output redaction (ADR-117).
+- **An approved command is not sandboxed, and this is wider than `run_command` (ADR-119).** It is a shell string with your `HOME` and `USER`, and it can read anything your account can.
+- **Only Edit and Write can be undone.** What a command did is not recorded.
+- **Searches over a folder** are kept away from secret files by Claude Code's own deny rules, not by Flisk Code. Treat that as best effort.
+- **An approved command can see the run's hook token.** With it, it can raise extra approval cards in that run. It cannot approve them.
+- **Your Claude settings do not apply:** no user or project settings, hooks, permissions, MCP servers, skills, `CLAUDE.md` or `AGENTS.md`. Managed settings still apply; if they turn hooks off, the run is refused.
+- Only Read, Glob, Grep, Edit, Write and Bash. No web, no subagents, and Claude Code's own background-command option is off.
+- **An approved command can leave processes running** after the turn ends or after Stop, for example with a trailing `&`. Flisk Code does not track or stop them. Read the command on the card.
+- A project that is your home folder, or contains it, is refused. Writes to `.git`, `.github`, `.claude` and `.mcp.json` are refused, as are writes through a symbolic link and arguments too long for the approval page (100,000 characters).
+- A turn can run for 30 minutes and can be stopped. A browser may drop the request before that; the run goes on and the page keeps polling. While it runs, the task takes no second message and no undo.
+- Claude Code keeps its own session for the task. Turns made with another provider are not part of it.
+- A restart of Flisk Code stops runs. If the server is killed outright, `claude` can outlive it; its hooks then fail, and failing hooks block.
+- macOS and Linux only.
+- Anthropic's terms for this are not settled (ADR-125). It is for the owner of the computer only.
 
 ## Compared with Claude Code
 
@@ -62,7 +71,7 @@ Only Plan and Ask are offered. Plan (the default) denies writes and shell calls.
 
 ### Model and provider
 
-One provider, flisk-inference, and one default model, `flisk-wolf-chat`. There is no silent fallback to another model (ADR-120). Replies may be capped at 8192 output tokens (`MAX_TOKENS_CAP`).
+One hosted provider by default, flisk-inference, with one default model, `flisk-wolf-chat`. There is no silent fallback to another model (ADR-120). Replies may be capped at 8192 output tokens (`MAX_TOKENS_CAP`).
 
 ### Undo scope
 

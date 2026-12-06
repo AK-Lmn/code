@@ -27,6 +27,7 @@ Modules are grouped by responsibility. Every module has a matching `*.test.ts` (
 - `goal.ts`: a pure goal state machine. Each transition returns a new `Goal` and never mutates its input. Invalid transitions throw `GoalError` with a stable code. A verify command is stored as an argv array only.
 - `paths.ts`: path containment inside the project root, the secrets path deny list, and best-effort redaction (ADR-117).
 - `net.ts`: SSRF guard for `web_fetch` (ADR-113). Pure URL and IP checks, plus a resolve-then-pin helper. Fails closed.
+- `claude-code.ts`: the adapter for Claude (this computer): command line, environment allowlist and the verdict on each tool call (ADR-125). `app/server/claude-agent.ts` runs the program and `app/server/agent-hook.ts` takes its hook calls.
 - `env.ts`: the child-process environment allowlist (`PATH`, `LANG`, `TERM`, `TMPDIR`). Other variables, including provider keys and `GH_TOKEN`, are not passed to children.
 
 ### 2.2 Session orchestration

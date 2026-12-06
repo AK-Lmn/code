@@ -1,4 +1,4 @@
-# ADR index: ADR-101 to ADR-122
+# ADR index: ADR-101 to ADR-125
 
 Index of the Flisk Code decision records. Status, implementation and test columns are derived from the ADR files and the code in this repo. Pass counts come from `bun test <file>` run on 2026-12-02. The ADR files themselves are not edited by this index.
 
@@ -33,6 +33,7 @@ Legend:
 | 121 | Host, Origin and cookie exchange for the local server | Proposed | `app/server/guard.ts` (Host, Origin, Fetch-Metadata, per-launch token); `app/server/approval.ts` (cookie exchange, `exchange()`), routed at `POST /session` in `app/server/index.ts` | `app/server/hostile.test.ts` 11/0 (2 todo: 2b redirect, 11b SSE cookie) | yes: canonical host `127.0.0.1` or `localhost` before M0 exit; cookie name; token lifetime |
 | 122 | Optional Playwright as a named browser driver for the image-egress test | Proposed | none (Vitest-only path not yet in repo) | none | yes: accept the Playwright exception, or keep Vitest only (s13 item 12) |
 | 124 | Hosted code.flisk.si on login.flisk.si, workspaces on fleet pods (supersedes ADR-101 for the hosted product, if accepted) | Proposed (draft, owner decisions open) | none (not implemented) | none | yes: sign-in scope; provider and public URL; fleet tenant binding; per-user keys; ADR-108 token storage; token handoff (POST or URL); hosted origin rules; session lifecycle |
+| 125 | The person's own Claude Code runs as the agent, behind Flisk Code's approvals | Proposed | `packages/core/src/claude-code.ts`, `app/server/claude-agent.ts`, `app/server/agent-hook.ts` | `packages/core/src/claude-code.test.ts`, `app/server/claude-agent.test.ts` (fake claude) | yes: Anthropic's terms; one real run by the owner |
 
 ## Notes
 

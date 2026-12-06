@@ -21,23 +21,70 @@ async function post(path, body) {
   return r.ok ? null : `${path} failed: HTTP ${r.status}`
 }
 
+// Characters that draw nothing or reorder what is drawn (controls, bidi, zero width). Newline and tab are fine.
+const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu
+const BLANK = /^[\s\p{Cc}\p{Default_Ignorable_Code_Point}]*$/u
+const BLANK_RUN = 4
+
+// The text as it will be drawn: hidden characters spelled out, and a long run of blank lines folded into one line
+// that says so, so that nothing can be pushed far below what the person reads.
+function visible(raw) {
+  const out = []
+  let blank = []
+  let folded = false
+  let hidden = 0
+  const spell = (line) => line.replace(HIDDEN, (c) => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`)
+  const flush = () => {
+    if (blank.length >= BLANK_RUN) {
+      folded = true
+      out.push(`[${blank.length} blank lines]`)
+    } else out.push(...blank.map(spell))
+    blank = []
+  }
+  for (const line of raw.split('\n')) {
+    hidden += line.match(HIDDEN)?.length ?? 0
+    if (BLANK.test(line)) blank.push(line)
+    else {
+      flush()
+      out.push(spell(line))
+    }
+  }
+  flush()
+  const lines = raw.replace(/\n$/, '').split('\n').length
+  const notes = []
+  if (hidden > 0) notes.push(`${hidden} invisible or control characters, shown as [U+....]`)
+  if (folded) notes.push('long runs of blank lines are folded: read to the end')
+  return { text: out.join('\n'), lines, notes }
+}
+
 function card(a) {
   const { tool, args } = a.payload ?? {}
   const c = el('div', 'card')
-  c.append(el('strong', '', String(tool ?? 'unknown')))
+  c.append(el('strong', '', visible(String(tool ?? 'unknown')).text))
   const a2 = args && typeof args === 'object' ? args : {}
-  if (typeof a2.path === 'string') c.append(el('div', 'muted', `path: ${a2.path}`))
-  const detail = a2.command ?? a2.argv ?? a2.content ?? a2.diff
-  c.append(el('pre', '', typeof detail === 'string' ? detail : JSON.stringify(a2, null, 2)))
+  if (typeof a2.path === 'string') c.append(el('div', 'muted', `path: ${visible(a2.path).text}`))
+  // Every other argument is shown in full, so nothing the person approves is hidden (a flag, a timeout, a second text).
+  for (const [key, value] of Object.entries(a2)) {
+    const shownAsPath = key === 'path' && typeof value === 'string'
+    const v = visible(typeof value === 'string' ? value : JSON.stringify(value, null, 2))
+    // The path has its own line above; it still gets the warning when it carries a hidden character.
+    if (!shownAsPath) c.append(el('div', 'muted', v.lines > 1 ? `${visible(key).text} (${v.lines} lines)` : visible(key).text))
+    if (v.notes.length > 0) c.append(el('div', 'warn', `${visible(key).text}: ${v.notes.join('; ')}`))
+    if (!shownAsPath) c.append(el('pre', '', v.text))
+  }
   const row = el('div', 'row')
   for (const [label, path] of [['Approve', '/approve'], ['Deny', '/deny']]) {
     const b = el('button', label.toLowerCase(), label)
     b.type = 'button'
     b.addEventListener('click', async () => {
       b.disabled = true
-      const err = await post(path, { approvalId: a.approvalId, payloadSha256: a.payloadSha256 })
+      const err = await post(path, { approvalId: a.approvalId, payloadSha256: a.payloadSha256 }).catch(() => `${path} failed`)
       await refresh()
-      if (err) statusEl.textContent = err
+      // The card stays on screen across refreshes, so a failed decision must leave it usable.
+      if (err) {
+        b.disabled = false
+        statusEl.textContent = err
+      }
     })
     row.append(b)
   }
@@ -45,12 +92,26 @@ function card(a) {
   return c
 }
 
+// Cards already on screen are left alone: rebuilding one would throw away the person's place in it.
+const onScreen = new Map()
+
 async function refresh() {
   const r = await fetch('/pending', { headers: { 'x-approval-nonce': secret } }).catch(() => null)
   if (!r || !r.ok) { statusEl.textContent = 'Cannot load approvals. Open the link from the launcher or the app again.'; return }
   const { approvals } = await r.json()
   statusEl.textContent = approvals.length === 0 ? 'Nothing waiting for approval.' : `${approvals.length} waiting`
-  listEl.replaceChildren(...approvals.map(card))
+  const waiting = new Set(approvals.map((a) => a.approvalId))
+  for (const [id, node] of onScreen) {
+    if (waiting.has(id)) continue
+    node.remove()
+    onScreen.delete(id)
+  }
+  for (const a of approvals) {
+    if (onScreen.has(a.approvalId)) continue
+    const node = card(a)
+    onScreen.set(a.approvalId, node)
+    listEl.append(node)
+  }
 }
 
 refresh()

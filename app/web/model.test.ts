@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, taskListKey, transcriptKey, transcriptRows, truncate, undoCard, relativeTime } from './model.js'
+import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, taskListKey, toolLineView, transcriptKey, transcriptRows, truncate, undoCard, relativeTime } from './model.js'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -40,6 +40,16 @@ describe('sidebarTasks', () => {
   test('truncates very long titles', () => {
     const [row] = sidebarTasks([{ id: 'x', title: 't'.repeat(200) }])
     expect(row.title).toHaveLength(60)
+  })
+})
+
+describe('toolLineView', () => {
+  test('a failed or refused call never reads like a success', () => {
+    expect(toolLineView('Updated src/math.js Failed')).toMatchObject({ verb: 'Updated', files: ['math.js'], failed: true, refused: false })
+    expect(toolLineView('Not done: Write NEW.md (not approved)')).toMatchObject({ verb: 'Not done', rest: 'Write NEW.md (not approved)', files: [], refused: true })
+    expect(toolLineView('Wrote NEW.md')).toMatchObject({ verb: 'Wrote', files: ['NEW.md'], failed: false, refused: false })
+    expect(toolLineView('Ran ls Failed')).toMatchObject({ verb: 'Ran', rest: 'ls', failed: true })
+    expect(toolLineView('some output', 'Other')).toMatchObject({ verb: 'Other', rest: 'some output' })
   })
 })
 

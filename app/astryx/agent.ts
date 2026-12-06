@@ -2,7 +2,7 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, undoTask } from '../web/api.js'
+import { call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, sendMessage, stopTask, undoTask } from '../web/api.js'
 import { approvalCards, changeSummaryCard, goalCard, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
@@ -60,7 +60,9 @@ export function useAgent() {
   const [notice, setNotice] = useState('')
   const [retry, setRetry] = useState({})
   const [running, setRunning] = useState(false)
-  const [mode, setMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'plan')
+  // The mode for new tasks, and the one the person picked for a task that already exists. Otherwise a task shows its own.
+  const [newMode, setNewMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'plan')
+  const [pickedModes, setPickedModes] = useState({})
   const [effort, setEffort] = useState(DEMO ? DEMO_COMPOSER.effortValue : 'medium')
   const activeRef = useRef(activeId)
   activeRef.current = activeId
@@ -151,6 +153,22 @@ export function useAgent() {
     }
   }, [refresh])
 
+  // The composer's model label. Read again whenever the person changes the provider or the model.
+  const refreshStatus = useCallback(async () => {
+    if (DEMO) return
+    try {
+      const r = await call(fetchImpl, '/api/status')
+      if (r?.ok) setStatus((s) => ({ ...s, project: String(r.body?.project ?? ''), model: String(r.body?.model ?? '') }))
+    } catch {
+      /* the label stays as it was */
+    }
+  }, [])
+
+  const setMode = useCallback((value) => {
+    setNewMode(value)
+    if (activeRef.current) setPickedModes((m) => ({ ...m, [activeRef.current]: value }))
+  }, [])
+
   const select = useCallback(
     (id) => {
       setActiveId(id == null ? null : String(id))
@@ -166,15 +184,16 @@ export function useAgent() {
       DEMO
         ? Promise.resolve(false)
         : startNewTask(text, {
-            create: (goal) => createTask(fetchImpl, { text: goal, mode }),
+            create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode }),
             select,
-            deliver: (id, goal) => sendMessage(fetchImpl, id, goal),
+            // The poll that follows shows the task as working without waiting for the next tick.
+            deliver: (id, goal) => (setTimeout(refresh, 300), sendMessage(fetchImpl, id, goal)),
             onNotice: setNotice,
             onRunning: setRunning,
             onDone: refresh,
             onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
           }),
-    [mode, refresh, select],
+    [newMode, refresh, select],
   )
 
   const send = useCallback(
@@ -188,10 +207,18 @@ export function useAgent() {
       setRunning(true)
       try {
         setNotice('')
-        await sendMessage(fetchImpl, id, text, effort)
+        // "Changes undone" is about the turns before this one.
+        setUndo(null)
+        setTimeout(refresh, 300)
+        await sendMessage(fetchImpl, id, text, effort, pickedModes[id])
         await refresh()
         return true
       } catch (err) {
+        // A browser gives up on a request that stays quiet for minutes while a long run goes on. If the server says
+        // the task is still working, the message was delivered: do not offer to send it again.
+        if (err?.name !== 'ApiError' && (await listTasks(fetchImpl).catch(() => [])).some((t) => t.id === id && t.canStop)) {
+          return true
+        }
         setNotice(describeTurnError(err))
         // Hand the text back to this task's composer, even if the person has moved to another task meanwhile.
         setRetry((r) => ({ ...r, [id]: text }))
@@ -200,7 +227,7 @@ export function useAgent() {
         setRunning(false)
       }
     },
-    [effort, refresh, startTask],
+    [effort, pickedModes, refresh, startTask],
   )
 
   const undoAll = useCallback(async () => {
@@ -213,9 +240,20 @@ export function useAgent() {
     }
   }, [refresh])
 
+  const stop = useCallback(async () => {
+    if (!activeRef.current || DEMO) return
+    try {
+      await stopTask(fetchImpl, activeRef.current)
+      await refresh()
+    } catch (err) {
+      setNotice(describeError(err))
+    }
+  }, [refresh])
+
   const clearNotice = useCallback(() => setNotice(''), [])
   const clearRetry = useCallback((id) => setRetry((r) => { const { [id]: _gone, ...rest } = r; return rest }), [])
   const active = useMemo(() => tasks.find((t) => String(t.id) === activeId) ?? null, [tasks, activeId])
+  const mode = activeId ? (pickedModes[activeId] ?? active?.mode ?? newMode) : newMode
   const sidebar = useMemo(() => sidebarTasks(tasks, activeId), [tasks, activeId, clock])
   const rows = useMemo(() => groupSteps(transcriptRows(messages)), [messages])
   const approvals = useMemo(() => approvalCards(pending, Date.now()), [pending, clock])
@@ -250,6 +288,7 @@ export function useAgent() {
       running,
       mode,
       setMode,
+      refreshStatus,
       effort,
       setEffort,
       branch,
@@ -258,8 +297,9 @@ export function useAgent() {
       startTask,
       send,
       undoAll,
+      stop,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, retry, clearRetry, running, mode, effort, branch, modelLabel, select, startTask, send, undoAll, clearNotice],
+    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, retry, clearRetry, running, mode, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, clearNotice],
   )
 }

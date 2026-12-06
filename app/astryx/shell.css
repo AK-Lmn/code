@@ -100,6 +100,9 @@ nav[aria-label="Side navigation"] a:not(.fl-task) { min-height: 0; padding-block
 nav[aria-label="Side navigation"] button[aria-label="Archive tasks"] { border: 1px solid var(--color-border-emphasized); border-radius: 8px; width: 28px; height: 28px; }
 .fl-main [role="log"] .astryx-chat-message-bubble { padding-left: 0; padding-right: 0; }
 .fl-main [role="log"] .astryx-badge { width: 11px; height: 11px; min-height: 0; padding: 0; border-radius: 2px; font-size: 7px; font-weight: 700; justify-content: center; }
+/* The rule above sizes the file marks; the "Failed" badge must keep its word. */
+.fl-main [role="log"] .fl-failed .astryx-badge { width: auto; height: auto; padding: 0 6px; font-size: 11px; }
+.fl-failed { flex-shrink: 0; }
 .fl-topleft > .fl-title { flex: 0 1 auto; max-width: 330px; }
 nav[aria-label="Side navigation"] button[aria-expanded] > span[aria-hidden="true"]:last-child { display: none; }
 nav[aria-label="Side navigation"] button[aria-expanded] { color: var(--color-text-secondary); }

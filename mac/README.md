@@ -12,6 +12,9 @@ with flisk-code compiled in (no Bun needed) and zips it to `mac/build/Flisk-Code
 Menu: Choose Project Folder (remembered), Provider settings (base URL, model, key file; the key file defaults to
 `~/.flisk-code/key`, else `~/.flisk-code/openrouter-key`), Restart, Quit. Quitting stops the server.
 
+Claude (this computer) is off by default. To turn it on (ADR-125): `defaults write sh.flisk.code aiLogin claude`,
+then Restart. `defaults delete sh.flisk.code aiLogin` turns it off again.
+
 Signing and notarization: set `FLISK_CODE_SIGN_IDENTITY` to a "Developer ID Application: ..." identity for
 `build.sh --release`, then run `mac/notarize.sh` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.
 Without an identity the app is ad-hoc signed and macOS blocks it after a browser download.

@@ -54,6 +54,7 @@ function launch(argv: string[]): void {
     baseUrl: opts.baseUrl ?? undefined,
     model: opts.model ?? undefined,
     keyPath: opts.keyFile === null ? undefined : resolve(expandHome(opts.keyFile, homedir())),
+    aiLogins: opts.aiLogin === null ? [] : [opts.aiLogin],
   })
   const url = s.url
   const link = `${url}/index.html#${s.session.launchToken ?? ''}`
@@ -63,12 +64,14 @@ function launch(argv: string[]): void {
   console.log(`approvals: ${s.approval.link}  (terminal only; open to approve or deny agent actions)`)
   if (opts.open) openBrowser(link)
   else console.log('open the launch link above in your browser to continue')
+  // A claude process runs in its own process group, so it must be stopped here: no signal reaches it on its own.
   const stop = () => {
     s.server.stop(true)
-    process.exit(0)
+    void s.shutdown().finally(() => process.exit(0))
   }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
+  process.once('SIGHUP', stop)
 }
 
 function main(argv: string[]): void {

@@ -121,6 +121,18 @@ export function journaledWrite(dir: string, key: string, path: string, data: Buf
   endWrite(dir, key)
 }
 
+// Writes this process is still waiting on: an outside agent was told it may write and has not reported back.
+// recover() leaves them alone, or an undo of another task would drop or poison them.
+export const heldWrites = new Set<string>()
+
+// Closes a write somebody else performed: records what is on disk, or drops the entry when nothing changed.
+export function settleWrite(dir: string, key: string): void {
+  heldWrites.delete(key)
+  const e = mustLoad(dir, key)
+  if (hashFile(e.path) === e.preHash) rmSync(entryFile(dir, key), { force: true })
+  else endWrite(dir, key)
+}
+
 // Restores the pre-image byte for byte. Refuses if the file changed since the write, or if the write never completed.
 export function undo(dir: string, key: string): void {
   const e = mustLoad(dir, key)
@@ -154,7 +166,7 @@ export function recover(dir: string): string[] {
       continue
     }
     const e = JSON.parse(readFileSync(file, 'utf8')) as Entry
-    if (e.postHash !== null || e.conflict) continue
+    if (e.postHash !== null || e.conflict || heldWrites.has(e.key)) continue
     const now = hashFile(e.path)
     if (now === e.preHash) rmSync(file, { force: true })
     else if (e.intendedHash !== undefined && now === e.intendedHash) saveEntry(dir, { ...e, postHash: now })

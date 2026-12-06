@@ -10,7 +10,7 @@ export interface LaunchArgs {
 
 export type ParseResult = { ok: true; args: LaunchArgs } | { ok: false; error: string }
 
-export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-open] [--base-url <url>] [--model <id>] [--key-file <path>] [--help]
+export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-open] [--base-url <url>] [--model <id>] [--key-file <path>] [--ai-login claude] [--help]
 
   dir               project folder the agent may read and write (default: current directory)
   --port <n>        bind 127.0.0.1 on port n; 0 (default) picks a free port per launch
@@ -19,6 +19,8 @@ export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-
   --base-url <url>  inference endpoint, https (or http on localhost); env FLISK_INFERENCE_URL
   --model <id>      model id to request from the inference endpoint
   --key-file <path> inference key file, mode 0600; ~ is expanded; env FLISK_KEY_FILE
+  --ai-login claude add "Claude (this computer)": your own Claude Code codes in this project, behind approval
+                    cards. Off by default. For the owner of this computer only.
   --help            print this message
 
 The launch link is one-time. It is printed to this terminal only.`
@@ -71,6 +73,8 @@ export interface LaunchOptions {
   model: string | null
   /** Key file path as typed (--key-file, else FLISK_KEY_FILE), or null for the default. */
   keyFile: string | null
+  /** The AI login turned on for this launch, or null. Only "claude" exists. */
+  aiLogin: 'claude' | null
 }
 
 export type LaunchParseResult = { ok: true; args: LaunchOptions } | { ok: false; error: string }
@@ -110,14 +114,14 @@ export function checkBaseUrl(raw: string): { ok: true; value: string } | { ok: f
  * project directory. Doctor keeps the stricter parseArgs above. Pure: the platform default and the env come in.
  */
 export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): LaunchParseResult {
-  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null, keyFile: null }
+  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null, keyFile: null, aiLogin: null }
   let baseUrlFlag: string | null = null
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     const eq = arg.startsWith('--') ? arg.indexOf('=') : -1
     const name = eq === -1 ? arg : arg.slice(0, eq)
     const inline = eq === -1 ? undefined : arg.slice(eq + 1)
-    const isValueFlag = name === '--port' || name === '--base-url' || name === '--model' || name === '--key-file'
+    const isValueFlag = name === '--port' || name === '--base-url' || name === '--model' || name === '--key-file' || name === '--ai-login'
     if (!isValueFlag && !arg.startsWith('-')) {
       if (arg === '') return { ok: false, error: 'project directory is empty' }
       if (out.dir !== null) return { ok: false, error: `unexpected argument: ${arg}` }
@@ -147,6 +151,9 @@ export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): Lau
       baseUrlFlag = value
     } else if (name === '--key-file') {
       out.keyFile = value
+    } else if (name === '--ai-login') {
+      if (value !== 'claude') return { ok: false, error: `unknown AI login: ${value} (only: claude)` }
+      out.aiLogin = value
     } else {
       if (!MODEL_RE.test(value)) return { ok: false, error: `invalid model: ${value}` }
       out.model = value

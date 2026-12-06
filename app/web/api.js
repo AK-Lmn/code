@@ -29,10 +29,13 @@ export function toTask(summary) {
   return {
     id: String(summary?.id ?? ''),
     title: goal?.text ?? '',
-    state: taskState(goal?.state),
+    // A finished turn leaves the goal 'running'. The server says whether anything is still working on it.
+    state: summary?.working === false && goal?.state === 'running' ? 'idle' : taskState(goal?.state),
+    ...(summary?.mode === 'plan' || summary?.mode === 'ask' ? { mode: summary.mode } : {}),
     goal,
     updatedAt: Number(summary?.updatedAt) || 0,
     ...(typeof project === 'string' && project ? { project } : {}),
+    ...(summary?.canStop === true ? { canStop: true } : {}),
   }
 }
 
@@ -84,11 +87,16 @@ export function listMessages(fetchImpl, taskId) {
 }
 
 // effort is optional ('low' | 'medium' | 'high'). When given it is sent as a body field; the server
-// does not read it yet, so it is ignored there for now.
-export function sendMessage(fetchImpl, taskId, content, effort) {
+// does not read it yet, so it is ignored there for now. mode is sent only when the person picked one for this task.
+export function sendMessage(fetchImpl, taskId, content, effort, mode) {
   const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
-  const body = effort === undefined ? { content } : { content, effort }
+  const body = { content, ...(effort === undefined ? {} : { effort }), ...(mode === undefined ? {} : { mode }) }
   return call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then(must)
+}
+
+// Stops a long run (Claude on this computer).
+export function stopTask(fetchImpl, taskId) {
+  return call(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}/stop`, { method: 'POST', body: '{}' }).then(must)
 }
 
 // Lists pending approvals for a task. Decisions are made on the approval origin, never here.
@@ -114,7 +122,7 @@ export async function undoTask(fetchImpl, taskId) {
 
 // Short human reason for a failed message or turn, shown in the composer status line. Never includes keys or bodies.
 export function describeTurnError(err) {
-  if (err?.name !== 'ApiError' || err.status !== 502) return err?.message ?? String(err)
+  if (err?.name !== 'ApiError' || err.status !== 502 || err.detail?.agent === true) return err?.message ?? String(err)
   const s = err.detail?.status
   if (s === 402) return 'The model provider refused the request (402: out of credits). Check your key balance.'
   if (s === 413) return 'The request was too large for the model (413). Try a smaller question or start a new task.'

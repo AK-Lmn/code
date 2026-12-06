@@ -1,0 +1,135 @@
+import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where } from './claude-code'
+import { beginWrite, heldWrites, recover, settleWrite } from './journal'
+import { isSecretPath } from './paths'
+
+const COPY = resolve(import.meta.dir, '../../../app/connectors/claude-local.json')
+const connector = () => JSON.parse(readFileSync(COPY, 'utf8'))
+
+describe('the connector file', () => {
+  // A copy of flisk-sh/connectors connectors/claude-local.json at commit a287ef7. Change it there, then recopy and
+  // update both values here; this test fails on a hand edit.
+  test('is the unedited copy', () => {
+    expect(createHash('sha256').update(readFileSync(COPY)).digest('hex')).toBe('f7f612310c5f754f97351fdc32a818db790de9149d9847d143c57a716064e342')
+  })
+  test('defines the login; a copy this adapter does not understand is refused', () => {
+    expect(readDefinition(connector())).toEqual({ models: ['sonnet', 'opus', 'haiku'], minVersion: '2.1.295', signIn: 'claude auth login' })
+    const broken = (change: (c: any) => void) => {
+      const c = connector()
+      change(c)
+      return () => readDefinition(c)
+    }
+    expect(broken((c) => (c.login.models[0].id = '--dangerously-skip-permissions'))).toThrow('model')
+    expect(broken((c) => (c.agent.protocol = 'acp'))).toThrow('protocol')
+    expect(broken((c) => (c.agent.minVersion = 'latest'))).toThrow('version')
+    expect(broken((c) => (c.capabilities = c.capabilities.filter((x: any) => x.id !== 'code')))).toThrow('code capability')
+  })
+})
+
+describe('what runs', () => {
+  test('versions compare by number', () => {
+    expect(versionAtLeast('2.1.295', '2.1.295')).toBe(true)
+    expect(versionAtLeast('2.10.0', '2.9.999')).toBe(true)
+    expect(versionAtLeast('2.1.99', '2.1.295')).toBe(false)
+    expect(versionAtLeast('', '2.1.295')).toBe(false)
+  })
+  test('only allow-listed environment names reach claude', () => {
+    const env = claudeEnv({ HOME: '/h', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'u', CLAUDE_CODE_SIMPLE: '1', GH_TOKEN: 't' }, '/usr/bin', 'tok')
+    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'DISABLE_AUTOUPDATER', 'FLISK_HOOK_TOKEN', 'HOME', 'PATH'])
+  })
+  test('the command line never skips permissions, and every hook that can block does', () => {
+    for (const mode of ['plan', 'ask'] as const) {
+      const args = claudeArgs({ model: 'haiku', mode, settingsPath: '/s.json', sessionId: 'id', resume: false })
+      expect(args.join(' ')).not.toMatch(/dangerously|bypass|acceptEdits|dontAsk| auto |--allowed|--bare|--add-dir|--mcp-config|--plugin/)
+      expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+    }
+    const { hooks } = hookSettings(1234)
+    for (const h of [hooks.PreToolUse[0].hooks[0], hooks.UserPromptSubmit[0].hooks[0]]) {
+      expect(h.onFailure).toBe('block')
+      expect(h.url).toStartWith('http://127.0.0.1:1234/')
+    }
+    expect(JSON.stringify(hooks)).not.toMatch(/Bearer (?!\$FLISK_HOOK_TOKEN)/)
+  })
+  test('init may list EndConversation and nothing else extra', () => {
+    const init = { tools: ['Read', 'Glob', 'Grep', 'EndConversation'], mcp_servers: [], permissionMode: 'plan', plugins: [] }
+    expect(checkInit(init, 'plan')).toBeNull()
+    expect(checkInit({ ...init, tools: ['Bash'] }, 'plan')).toContain('Bash')
+    expect(checkInit({}, 'plan')).not.toBeNull()
+  })
+  test('every deny rule names a path the file tools treat as secret (or git metadata)', () => {
+    for (const rule of DENY_RULES) {
+      const sample = `/p/${rule.slice('Read(**/'.length, -1).replace('/**', '/f').replaceAll('*', 'x')}`
+      if (!sample.includes('/.git/')) expect([rule, isSecretPath(sample)]).toEqual([rule, true])
+    }
+    for (const p of ['/h/.flisk-ai-bridge/token', '/h/.claude/.credentials.json', '/h/.claude.json']) expect(isSecretPath(p)).toBe(true)
+  })
+})
+
+describe('the verdict on a call', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cc-root-'))
+  writeFileSync(join(root, 'a.txt'), 'one two one')
+  const w: Where = { root, dataDir: join(root, 'no-such-data'), mode: 'ask', maxChars: 100 }
+  const kind = (tool: string, input: unknown, where = w) => decide(tool, input, where).kind
+
+  test('reads inside the project need no card; searches cannot leave it or aim at secrets', () => {
+    expect(kind('Read', { file_path: join(root, 'a.txt'), limit: 5 })).toBe('allow')
+    expect(kind('Glob', { pattern: '**/*.{ts,js}' })).toBe('allow')
+    expect(kind('Grep', { pattern: '\\bone\\b', glob: '*.txt', output_mode: 'content', '-n': true })).toBe('allow')
+    for (const pattern of ['/etc/*', '~/x', '../*', 'a/../../b', '{..,a}/*', '{a,/etc}/*', '\\.\\./x']) expect([pattern, kind('Glob', { pattern })]).toEqual([pattern, 'deny'])
+    for (const glob of ['../*', '**/.env', '*.pem']) expect([glob, kind('Grep', { pattern: 'x', glob })]).toEqual([glob, 'deny'])
+    expect(kind('Grep', { pattern: 'x', path: '/etc' })).toBe('deny')
+    expect(kind('Read', { file_path: join(root, '.git/config') })).toBe('deny')
+    expect(kind('Read', {})).toBe('deny')
+    expect(kind('Read', null)).toBe('deny')
+    expect(kind('constructor', {})).toBe('deny')
+  })
+  test('a path Claude Code would read differently ("~", surrounding space) is refused', () => {
+    for (const path of ['~', '~/outside', ' ~/outside', ' /etc', '\t/etc', 'a.txt ']) {
+      expect([path, kind('Grep', { pattern: 'x', path }), kind('Glob', { pattern: '*', path }), kind('Read', { file_path: path })]).toEqual([path, 'deny', 'deny', 'deny'])
+      expect([path, kind('Write', { file_path: path, content: '' })]).toEqual([path, 'deny'])
+    }
+  })
+  test('writes and commands card in ask mode, are refused in plan mode, and nothing may be too long to show', () => {
+    expect(kind('Bash', { command: 'ls' })).toBe('card')
+    expect(kind('Bash', { command: 'ls' }, { ...w, mode: 'plan' })).toBe('deny')
+    expect(kind('Bash', { command: 'ls', run_in_background: false })).toBe('deny')
+    expect(kind('Bash', { command: 'x'.repeat(101) })).toBe('deny')
+    expect(kind('Write', { file_path: join(root, 'b'), content: 'x'.repeat(101) })).toBe('deny')
+    for (const p of ['.github/workflows/ci.yml', '.Claude/x', '.mcp.json', '.env', '../out']) expect([p, kind('Write', { file_path: join(root, p), content: '' })]).toEqual([p, 'deny'])
+  })
+  test('an Edit carries the content it will leave, when that can be known', () => {
+    const edit = (old_string: string, replace_all: boolean) => decide('Edit', { file_path: join(root, 'a.txt'), old_string, new_string: '$&', replace_all }, w) as any
+    expect(edit('two', false).write.after).toBe('one $& one')
+    expect(edit('one', true).write.after).toBe('$& two $&')
+    expect(edit('one', false).write.after).toBeUndefined()
+  })
+  test('transcript lines use the words the UI groups by', () => {
+    expect(toolLine('Edit', { file_path: join(root, 'src/a.ts') }, root)).toBe('Updated src/a.ts')
+    expect(toolLine('Bash', { command: 'a\nb' }, root)).toBe('Ran a b')
+    // A call that never ran must not borrow the words of one that did.
+    expect(toolLine('Write', { file_path: join(root, 'n.md') }, root, 'not approved')).toBe('Not done: Write n.md (not approved)')
+  })
+})
+
+describe('journal around an outside write', () => {
+  test('recover leaves a held write alone; settling keeps a real change and drops none', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cc-j-'))
+    const file = join(dir, 'f')
+    writeFileSync(file, 'before')
+    beginWrite(dir, 't:1', file)
+    heldWrites.add('t:1')
+    expect(recover(dir)).toEqual([]) // not yet written: it must not be dropped
+    writeFileSync(file, 'something else')
+    expect(recover(dir)).toEqual([]) // written, not reported: it must not be marked a conflict
+    settleWrite(dir, 't:1')
+    beginWrite(dir, 't:2', file)
+    settleWrite(dir, 't:2')
+    expect(recover(dir)).toEqual([])
+    expect(existsSync(join(dir, 'journal'))).toBe(true)
+    expect(() => settleWrite(dir, 't:2')).toThrow('no journal entry')
+  })
+})
