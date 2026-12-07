@@ -4522,7 +4522,7 @@ button.fl-mode-btn.fl-mode-autopilot * { color: #fbbf24 !important; }
 .fl-agents-body { flex: 1; min-width: 0; }
 .fl-elapsed { flex: none; font-size: 12px; white-space: nowrap; }
 .fl-dots { display: inline-flex; gap: 3px; flex: none; }
-.fl-working { padding: 4px 0; }
+.fl-working { padding: 4px 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
 /* The plan: one row per step, an icon then its words. */
 .fl-todo { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }

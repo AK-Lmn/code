@@ -7,7 +7,8 @@ import { Avatar } from '@astryxdesign/core/Avatar'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
-import { ChatComposer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
+import { Token } from '@astryxdesign/core/Token'
+import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Divider } from '@astryxdesign/core/Divider'
@@ -99,13 +100,15 @@ import {
   RocketLaunchIcon,
 } from '@heroicons/react/24/outline'
 import { useAgent, openApprovals, DEMO } from './agent'
+import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { ModelPicker } from './ModelPicker'
 import { SkillMenu } from './SkillPicker'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
 import { mergeDraft } from '../web/task-start.js'
 import { agentState, matchPath, plural, ranCommands, shellLines, timed, toolCalls, turns } from '../web/model.js'
-import { agentCalls, Agents, Calls, Checklist, Mark, reveal, Steps, Terminal, Took, Working } from './Steps'
+import { agentCalls, Agents, Calls, Checklist, Mark, reveal, Steps, Terminal, Took } from './Steps'
+import { useOfferParallel, Working } from './Live'
 import { Actions, BranchGlyph, Pinned, useReadAloud } from './Actions'
 import { ChangesView, DiffView } from './Changes'
 import { Pane, PanelBar, TAB_META, usePanelTabs } from './PanelBar'
@@ -257,13 +260,13 @@ function FileMark({ path, isDir = false }) {
   return <Badge variant={variant} label={ext === 'html' ? '5' : ext === 'css' ? '#' : ext.slice(0, 2)} />
 }
 
-// Spec item 5: the composer + menu. None of these has a backend yet, so they show as disabled, never dead clicks.
+// Spec item 5: the composer + menu. A row with no backend yet shows as disabled, never a dead click.
 const PLUS_GROUPS = [
   [{ label: 'Attach files', icon: PaperClipIcon }],
   [{ label: 'Loop', icon: ArrowPathIcon }, { label: 'Plugin', icon: PuzzlePieceIcon }],
   [{ label: 'Save draft…', icon: PencilIcon }, { label: 'Send later…', icon: CalendarIcon }, { label: 'Insert snippet', icon: ScissorsIcon }],
 ]
-function PlusMenu() {
+function PlusMenu({ onAttach }) {
   const [open, setOpen] = useState(false)
   return (
     <Popover placement="top" alignment="start" width={240} label="Add" isOpen={open} onOpenChange={setOpen} content={
@@ -272,7 +275,7 @@ function PlusMenu() {
           <VStack gap={0} key={gi}>
             {gi > 0 && <Divider />}
             {g.map((it) => (
-              <button key={it.label} type="button" className="fl-plus-row" disabled>
+              <button key={it.label} type="button" className="fl-plus-row" disabled={it.label !== 'Attach files'} onClick={() => { setOpen(false); onAttach() }}>
                 <Icon icon={it.icon} size="sm" /><span>{it.label}</span>
               </button>
             ))}
@@ -387,7 +390,6 @@ function Thread({ agent, onOpen, onPaste }) {
   const waiting = agent.approvals.find((a) => !a.expired)
   const busy = !agent.demo && !agent.lost && agent.active?.state === 'running'
   const all = turns(agent.rows)
-  const last = agent.rows.at(-1)
   const on = { onOpen, onPaste, diffOf: diffsOf(agent), folder: agent.status.project }
   // The row under a message. Fork and Pin write to the saved thread: not in the demo, nor with the server not answering.
   // The message of a turn still running cannot be forked yet.
@@ -478,7 +480,7 @@ function Thread({ agent, onOpen, onPaste }) {
           {openApprovals && <HStack><Button label="Open approvals" variant="secondary" size="sm" onClick={openApprovals} /></HStack>}
         </VStack>
       ) : (
-        busy && <Working since={agent.rows.findLast((r) => r.role === 'user')?.at} step={last?.kind === 'group' && !last.items.at(-1)?.running ? last.items.at(-1)?.preview : ''} />
+        busy && <Working rows={agent.rows} />
       )}
     </ChatMessageList>
   )
@@ -488,6 +490,13 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
   const soon = (what) => toast({ body: `${what} is not available yet`, uniqueID: what })
+  const [files, setFiles] = useState([])
+  const picker = useRef(null)
+  const attach = async (picked) => {
+    const got = await addFiles(files, picked)
+    setFiles(got.files)
+    if (got.refused.length) toast({ body: got.refused.join('. '), uniqueID: 'attach' })
+  }
   // A first turn that failed (429, offline) hands its text back so the person does not retype it.
   useEffect(() => {
     const lost = agent.activeId == null ? undefined : agent.retry[agent.activeId]
@@ -498,16 +507,32 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
   return (
     <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen}>
     <ChatComposer
-      input={<ChatComposerInput />}
+      input={<ChatComposerInput onFiles={attach} />}
+      drawer={files.length ? (
+        <ChatComposerDrawer>
+          <HStack gap={1} wrap="wrap">
+            {files.map((f) => <Token key={f.name} label={f.name} icon={<Icon icon={PaperClipIcon} size="sm" />} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
+          </HStack>
+        </ChatComposerDrawer>
+      ) : undefined}
       value={value}
       onChange={setValue}
       onSubmit={async (text) => {
         if (agent.demo) return
         const hadTask = agent.activeId != null
-        const ok = await agent.send(text)
+        const message = withFiles(text, files)
+        if (message.length > MESSAGE_LIMIT) {
+          setValue((v) => mergeDraft(v, text))
+          return toast({ body: `Message and files are over ${MESSAGE_LIMIT} characters. Remove a file or shorten the text.`, uniqueID: 'attach' })
+        }
+        setFiles([])
+        const ok = await agent.send(message)
         // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through
         // agent.retry; a failed create (no task yet, so no retry slot) puts the text back here.
-        if (!ok && !hadTask && text.trim() !== '') setValue((v) => mergeDraft(v, text))
+        if (!ok && !hadTask && text.trim() !== '') {
+          setValue((v) => mergeDraft(v, text))
+          setFiles(files)
+        }
       }}
       placeholder={agent.activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
       status={agent.notice ? { type: 'error', message: agent.notice } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
@@ -522,7 +547,8 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
       }
       footerActions={
         <>
-          <PlusMenu />
+          <input ref={picker} type="file" multiple hidden onChange={(e) => { attach([...e.target.files]); e.target.value = '' }} />
+          <PlusMenu onAttach={() => picker.current.click()} />
           <Button label="Skills" variant="ghost" size="sm" isIconOnly className="fl-plus-btn" icon={<Icon icon={BoltIcon} size="sm" />} onClick={() => setSkillsOpen(!skillsOpen)} />
           <ModePicker value={agent.mode} onChange={agent.setMode} />
           {agent.confirming && openApprovals && <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} />}
@@ -1043,14 +1069,7 @@ export function App() {
     reveal(key)
   }
   useHotkeys(Object.entries(TAB_META).filter(([, t]) => t.keys).map(([id, t]) => ({ keys: t.keys, allowInInputs: true, onPress: () => openPanel(id) })))
-  // The Parallel execution tab appears when a run starts agents, without taking the person away from what they read.
-  const offered = useRef(new Set())
-  const run = agent.parallel.current ? `${agent.activeId}:${agent.parallel.current.key}` : ''
-  useEffect(() => {
-    if (!run || offered.current.has(run)) return
-    offered.current.add(run)
-    panel.add('parallel')
-  }, [run])
+  useOfferParallel(agent, panel.add)
   // The shell lives in its own origin's frame (ADR-127). It stays mounted across tabs once opened, so it keeps running.
   const shell = useRef(null)
   const pending = useRef('')

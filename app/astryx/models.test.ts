@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { LOGOS } from './logos'
 import { buildRows, companyOf, searchRows, FREE, KEYED, LOCAL } from './models'
 
@@ -39,4 +40,16 @@ test('every row, and every provider in the rail, has a company logo', () => {
     expect(LOGOS[r.company]).toBeDefined()
     if (r.kind !== 'local') expect(LOGOS[companyOf('', r.provider)]).toBeDefined()
   }
+})
+
+test('attached text files travel inside the message', async () => {
+  const { files, refused } = await addFiles([], [new File(['a ``` b'], 'a.md')])
+  expect(refused).toEqual([])
+  expect(withFiles(' look ', files)).toBe('look\n\nAttached file: a.md\n````\na ``` b\n````')
+})
+
+test('binary and oversized files are refused, and secrets are masked', async () => {
+  const got = await addFiles([], [new File(['\0'], 'a.png'), new File(['x'.repeat(MESSAGE_LIMIT)], 'big.txt'), new File(['DB_PASSWORD=hunter2hunter2'], '.env')])
+  expect(got.refused).toHaveLength(2)
+  expect(got.files).toEqual([{ name: '.env', text: 'DB_PASSWORD=[redacted]' }])
 })

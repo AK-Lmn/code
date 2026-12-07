@@ -1,7 +1,7 @@
 // @ts-nocheck
 // The thread's work, at three levels (ZCode's shape on Astryx Collapsible): one muted line such as "Read 2 files,
 // ran a command", then "Wrote 3 files", then each call with the command and what it printed.
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Button } from '@astryxdesign/core/Button'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { CodeBlock } from '@astryxdesign/core/CodeBlock'
@@ -43,21 +43,13 @@ export const Took = ({ state, startedAt, ms }) => (
   </span>
 )
 
-function useNow() {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [])
-  return now
-}
-
-// No timer here: the server sends no start time for a command, and the Working line below counts the turn.
+// The time is this command's own, from when it was allowed to run. Claude Code sends no output until it ends.
 const RunningLine = ({ call }) => (
   <span className="fl-line">
     <Spinner size="sm" label="Running" isLabelHidden />
     <b>Running</b>
     <span className="fl-line-text">{call.target}</span>
+    {call.startedAt ? <span className="fl-took"><Timer startTime={call.startedAt} /></span> : null}
   </span>
 )
 
@@ -66,7 +58,7 @@ export function Terminal({ command, output, state, folder, children }) {
   const [all, setAll] = useState(false)
   const lines = output ? output.split('\n') : []
   const exit = /(?:^|\n)(exit \d+|timed out)$/.exec(output ?? '')?.[1]
-  const body = lines.length ? (all ? lines : lines.slice(-SHORT)).join('\n') : state === 'Running' ? 'No result yet.' : 'No output.'
+  const body = lines.length ? (all ? lines : lines.slice(-SHORT)).join('\n') : state === 'Running' ? 'No result yet. Output appears when it ends.' : 'No output.'
   return (
     <VStack gap={1} hAlign="stretch" className="fl-termblock">
       <CodeBlock className="fl-term" title={[folder, exit ?? state].filter(Boolean).join(' · ')} code={`$ ${command}\n${body}`} hasCopyButton isWrapped maxHeight={352} size="sm" width="100%" />
@@ -203,17 +195,6 @@ export function Agents({ agents, alive, run, ...on }) {
       </ClickableCard>
       {broken.length > 0 && <div className="fl-nest">{broken.map((c) => <Call key={c.key} call={c} {...on} />)}</div>}
     </VStack>
-  )
-}
-
-export function Working({ since, step }) {
-  const now = useNow()
-  return (
-    <span className="fl-line fl-working">
-      <Spinner size="sm" label="Working" isLabelHidden />
-      <span className="fl-line-text">{step || 'Working'}</span>
-      {since && <span>{duration(now - since)}</span>}
-    </span>
   )
 }
 

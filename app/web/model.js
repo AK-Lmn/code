@@ -146,7 +146,7 @@ export function toolCalls(items = [], fallback = 'Other') {
     return {
       key: it.key,
       ...(it.detail ? { data: stripAnsi(it.detail) } : {}),
-      ...(it.running ? { running: true, call: it.call } : {}),
+      ...(it.running ? { running: true, call: it.call, ...(it.at ? { startedAt: it.at } : {}) } : {}),
       name: verb,
       target: files.length > 0 ? files.join(', ') : rest,
       status: failed || refused ? 'error' : 'complete',
@@ -514,6 +514,35 @@ export function parallelRuns(rows = [], { live = false } = {}) {
   finished.reverse()
   const broke = (card) => (card.type === 'run' ? card.count.failed > 0 : card.status === 'failed')
   return { current, commands, finished, failed: finished.filter(broke).length }
+}
+
+// What the turn being worked on is doing, for the Working line: the steps with no result yet (longest first), the one
+// that finished last, and when anything was last recorded. Claude Code sends a start time for commands and agents
+// only: any other step is written down when it ends.
+export function liveWork(rows = []) {
+  const running = []
+  let last
+  let activeAt = 0
+  const seen = (...times) => (activeAt = Math.max(activeAt, ...times.filter(Boolean)))
+  const finished = (name, failed, startedAt, endedAt) => {
+    if (endedAt && endedAt >= (last?.endedAt ?? 0)) last = { name, failed, endedAt, ...(startedAt ? timed(startedAt, endedAt) : {}) }
+  }
+  for (const row of rows.slice(Math.max(0, rows.findLastIndex((r) => r.role === 'user')))) {
+    seen(row.at, row.startedAt, row.endedAt)
+    for (const it of row.steps ?? []) seen(it.at, it.endedAt)
+    if (row.kind === 'agent') {
+      if (row.status === 'running') running.push({ name: `Agent: ${row.title}`, startedAt: row.startedAt })
+      else finished(`Agent: ${row.title}`, row.status === 'error', row.startedAt, row.endedAt)
+    }
+    for (const it of row.items ?? []) {
+      seen(it.at, it.endedAt)
+      const { verb, rest, failed, refused } = toolLineView(it.text)
+      if (it.running) running.push({ name: rest, startedAt: it.at })
+      else if (verb !== 'Allowed') finished(it.text.replace(/\s*Failed$/, ''), failed || refused, it.endedAt ? it.at : undefined, it.endedAt ?? it.at)
+    }
+  }
+  running.sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity))
+  return { running, last, activeAt }
 }
 
 // A unified diff as pieces with their true line numbers: { gap } for each hunk header, { removed, start, lines } for a
