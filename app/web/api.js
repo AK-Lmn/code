@@ -65,6 +65,8 @@ export async function call(fetchImpl, url, init = {}) {
 
 // Throws ApiError on HTTP errors and on a 2xx whose body did not parse as JSON (call sets body to null).
 function must(result) {
+  // The server's guard answers a stale session with a plain-text 403: the app restarted under this page.
+  if (result.status === 403 && !result.body?.error) throw Object.assign(new ApiError('This page is signed out.', 403), { signedOut: true })
   if (!result.ok) throw new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status, result.body?.detail)
   if (result.body === null || typeof result.body !== 'object') {
     throw new ApiError('invalid JSON response', result.status)
@@ -109,6 +111,23 @@ export function autopilotState(fetchImpl, { request = false } = {}) {
 // Stops a long run (Claude on this computer).
 export function stopTask(fetchImpl, taskId) {
   return call(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}/stop`, { method: 'POST', body: '{}' }).then(must)
+}
+
+// True when the request shows that this page lost its server: signed out by a restart, or nothing answers.
+export function lostServer(err) {
+  return err?.signedOut === true || err?.name === 'TypeError'
+}
+
+export function lostServerMessage(err, native) {
+  const how = native ? 'Choose Flisk Code, then Restart, in the menu bar.' : 'Open the new link printed in your terminal.'
+  return err?.signedOut ? `Flisk Code restarted, so this page no longer works. ${how}` : `Flisk Code is not answering. If it stopped or restarted: ${how}`
+}
+
+// A freshly loaded page starts in Co-pilot, so Autopilot is never on unnoticed (ADR-126). Dropping to Co-pilot is
+// always safe: a running turn goes on and asks before its next change.
+export async function resetModes(fetchImpl) {
+  const on = (await listTasks(fetchImpl)).filter((t) => t.mode === 'autopilot')
+  await Promise.all(on.map((t) => setTaskMode(fetchImpl, t.id, 'ask')))
 }
 
 // Lists pending approvals for a task. Decisions are made on the approval origin, never here.

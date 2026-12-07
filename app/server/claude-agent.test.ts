@@ -147,6 +147,13 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(read('a.txt')).toBe('colour: blue\n')
     expect(existsSync(at('src'))).toBe(false)
 
+    // Claude is told with the next message, once, and the note does not enter the transcript.
+    expect((await a.send(id, [{ text: 'noted' }])).status).toBe(201)
+    expect(jsonl('calls.jsonl').at(-1).prompt).toMatch(/^Note from Flisk Code: .*used Undo.*: (a\.txt, src\/new\.js|src\/new\.js, a\.txt)\n\n\{"steps"/)
+    await a.send(id, [{ text: 'again' }])
+    expect(jsonl('calls.jsonl').at(-1).prompt).toStartWith('{"steps"')
+    expect((await a.transcript(id)).some((m) => m.content.includes('Note from Flisk Code'))).toBe(false)
+
     // The command line comes from the adapter, the environment from the allow-list.
     const [preflight, main] = jsonl('calls.jsonl')
     expect(preflight.prompt).toBe('preflight')

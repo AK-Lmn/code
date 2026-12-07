@@ -7,7 +7,7 @@ import { Avatar } from '@astryxdesign/core/Avatar'
 import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
-import { ChatComposer, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, ChatToolCalls } from '@astryxdesign/core/Chat'
+import { ChatComposer, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, ChatToolCalls, useChatLayoutContext } from '@astryxdesign/core/Chat'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Divider } from '@astryxdesign/core/Divider'
@@ -240,10 +240,6 @@ function Landing({ onPick }) {
   )
 }
 
-// Bare file names in prose become links (bold, underlined) like the reference; code spans are left alone.
-const linkFiles = (text) =>
-  text.split(/(`[^`]*`)/).map((part) => (part.startsWith('`') ? part : part.replace(/\b([\w-]+\.(?:html|css|js|ts|tsx|json|md))\b/g, '[$1](#)'))).join('')
-
 const SidebarGlyph = (props) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" {...props}>
     <rect x="4" y="4.5" width="16" height="15" rx="3" /><path d="M9.5 4.5v15M15.5 9.5 13 12l2.5 2.5" />
@@ -385,11 +381,26 @@ function EffortPicker({ value, onChange }) {
   )
 }
 
+// A message the person sends is always brought into view, even after they scrolled up. ChatLayout follows content only
+// while it holds its bottom lock and exposes no call to take it back, so this scrolls its container and reports the
+// end of the scroll, which is when it locks again.
+function FollowOwnMessage({ id }) {
+  const ref = useChatLayoutContext()?.scrollContainerRef
+  useEffect(() => {
+    const el = ref?.current
+    if (!el || !id) return
+    el.scrollTop = el.scrollHeight
+    el.dispatchEvent(new Event('scrollend'))
+  }, [ref, id])
+  return null
+}
+
 function Thread({ agent }) {
   if (!agent.activeId) return null
   const waiting = agent.approvals.find((a) => !a.expired)
   return (
     <ChatMessageList>
+      <FollowOwnMessage id={`${agent.activeId}:${agent.rows.findLast((r) => r.role === 'user')?.key ?? ''}`} />
       {agent.rows.map((row) => {
         if (row.kind === 'group') {
           return (
@@ -410,7 +421,7 @@ function Thread({ agent }) {
         return (
           <ChatMessage key={row.key} sender="assistant">
             <ChatMessageBubble variant="ghost" width="100%" className="fl-assistant-text">
-              <Markdown density="compact">{linkFiles(row.text)}</Markdown>
+              <Markdown density="compact">{row.text}</Markdown>
             </ChatMessageBubble>
           </ChatMessage>
         )
@@ -434,7 +445,7 @@ function Thread({ agent }) {
       {waiting ? (
         <ChatSystemMessage>Waiting for you: {waiting.title} Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(link in your terminal).'}</ChatSystemMessage>
       ) : (
-        !agent.demo && agent.active?.state === 'running' && <ChatSystemMessage>Working…</ChatSystemMessage>
+        !agent.demo && !agent.lost && agent.active?.state === 'running' && <ChatSystemMessage>Working…</ChatSystemMessage>
       )}
     </ChatMessageList>
   )
@@ -467,8 +478,8 @@ function Composer({ agent, value, setValue, onOpenSettings }) {
       status={agent.notice ? { type: 'error', message: agent.notice } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
-          {(agent.demo || agent.running || agent.active?.canStop) && <Spinner size="sm" label="Working" isLabelHidden />}
-          {agent.active?.canStop && <Button label="Stop" variant="ghost" size="sm" onClick={agent.stop} />}
+          {(agent.demo || (!agent.lost && (agent.running || agent.active?.canStop))) && <Spinner size="sm" label="Working" isLabelHidden />}
+          {!agent.lost && agent.active?.canStop && <Button label="Stop" variant="ghost" size="sm" onClick={agent.stop} />}
           <ModelPicker label={agent.modelLabel} onChanged={agent.refreshStatus} onOpenSettings={onOpenSettings} />
           <EffortPicker value={effort.value} onChange={agent.setEffort} />
           <Tooltip content="Voice input coming soon"><span className="fl-mic-wrap"><Button label="Voice input" variant="ghost" size="sm" isIconOnly isDisabled className="fl-mic" icon={<Icon icon={MicrophoneIcon} size="sm" />} /></span></Tooltip>
@@ -731,7 +742,7 @@ function Details({ agent }) {
         {goal ? goal.checklist.map((i) => (
           <Item key={i.id} density="compact" align="start" className={i.done ? 'fl-check done' : 'fl-check'} startContent={<Icon icon={CheckCircleIcon} size="sm" />} label={i.label} labelLines={3} />
         )) : <Text color="secondary">Nothing to show yet.</Text>}
-        {goal && goal.budget.ceiling > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
+        {goal && goal.budget.used > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
       </VStack>
     </VStack>
   )
