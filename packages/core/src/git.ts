@@ -19,7 +19,7 @@ const COMMON = ['--no-color', '--stat', '--numstat', '--name-only', '--name-stat
 const SUBS: Record<string, SubSpec> = {
   status: { flags: ['-s', '--short', '-b', '--branch', '--porcelain', '--no-color'], valued: ['--porcelain=', '--untracked-files=', '--ignore-submodules='], revs: false, paths: true },
   log: { flags: [...COMMON, '--oneline', '--graph', '--decorate', '--no-decorate', '--abbrev-commit'], valued: ['--max-count=', '--format=', '--pretty=', '--date='], revs: true, paths: true },
-  diff: { flags: [...COMMON, '--cached', '--staged', '--find-renames'], valued: ['--unified=', '--abbrev=', '--find-renames='], revs: true, paths: true },
+  diff: { flags: [...COMMON, '--cached', '--staged', '--find-renames', '--merge-base'], valued: ['--unified=', '--abbrev=', '--find-renames='], revs: true, paths: true },
   show: { flags: [...COMMON, '--oneline', '--abbrev-commit'], valued: ['--format=', '--pretty=', '--unified=', '--abbrev=', '--date='], revs: true, paths: true },
   branch: { flags: ['--show-current', '-a', '--all', '-r', '--remotes', '-v', '-vv', '--list', '--no-color'], valued: [], revs: false, paths: false },
   'rev-parse': { flags: ['--show-toplevel', '--abbrev-ref', '--is-inside-work-tree', '--show-prefix', '--verify', '--short', '--no-color'], valued: [], revs: true, paths: false },
@@ -53,8 +53,12 @@ const SECRET_EXCLUDE_GLOBS = [
   '**/.config/gh/**', '**/Library/Keychains/**',
 ]
 const SECRET_EXCLUDES = SECRET_EXCLUDE_GLOBS.map((g) => `:(exclude,glob,icase)${g}`)
+// Every name kept out of a list of changes: the deny list, and the two globs above that reach further (any name that
+// starts .env, a file name that starts "credentials"). git drops those from a diff; ls-files takes no excludes.
+export const isUnlisted = (p: string): boolean => isSecretPath(p) || /(^|\/)\.env|(^|\/)credentials[^/]*$/i.test(p)
 
-// Glob characters: a wildcard pathspec cannot be matched against the deny list, so it is refused.
+// Glob characters: a wildcard pathspec cannot be matched against the deny list, so it is refused. Not after
+// ':(literal)', where git globs nothing and a '[' is part of the name (app/[id]/page.tsx).
 const WILDCARD = /[*?[\\]/
 // Strips pathspec magic (':(...)', ':', ':/') and leading './' or '/' to the name git will match.
 // Returns null when a ':(' magic group never closes.
@@ -106,7 +110,7 @@ export function buildArgv(call: ReadCall, secret = isSecretPath): { ok: true; ar
     if (!p || p.startsWith('-') || p.includes('\0')) return { ok: false, reason: `bad path: ${p}` }
     const name = pathspecName(p)
     if (name === null) return { ok: false, reason: `bad path: ${p}` }
-    if (WILDCARD.test(name)) return { ok: false, reason: `refused: wildcard path: ${p}` }
+    if (!p.startsWith(':(literal)') && WILDCARD.test(name)) return { ok: false, reason: `refused: wildcard path: ${p}` }
     if (secret(p) || secret(name)) return { ok: false, reason: 'refused: secret path' }
   }
   const argv = [...GUARD, call.sub]
@@ -224,6 +228,15 @@ function runGit(cwd: string, argv: string[], timeoutMs: number): Promise<{ ok: t
       else resolve({ ok: false, reason: (err.trim() || `git exited ${code}`).split(cwd).join('.') })
     })
   })
+}
+
+// The name of every tracked file that differs from where the branch left `base`, unlisted ones too, so the page can
+// say how many it left out. Names only, never text, and not reachable from git_read. Null when it cannot be told.
+export async function changedNames(repo: string, base: string): Promise<string[] | null> {
+  if (scanRepo(repo).refuse.length || !REV.test(base) || base.startsWith('-')) return null
+  const argv = [...GUARD, 'diff', '--no-ext-diff', '--no-textconv', '--merge-base', '--no-renames', '--name-only', '-z', '--end-of-options', base, '--']
+  const r = await runGit(repo, argv, 10_000)
+  return r.ok ? r.stdout.split('\0').filter(Boolean) : null
 }
 
 // Runs one read-only git call in repo. Scans the repo config first, every time.

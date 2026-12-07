@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { saveKey } from '../../packages/core/src/keystore'
 import { start } from './index'
 import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
@@ -201,6 +202,174 @@ test('a real repo with one modified and one untracked file, through the git_read
   expect(a).toMatchObject({ status: 'modified', added: 1, deleted: 0 })
   expect(b).toMatchObject({ status: 'untracked', untracked: true })
 })
+})
+describe.skipIf(process.platform === 'win32')('routes changes', () => {
+  const SAVED = 'saved-provider-key-123456' // no token shape, so only the exact saved key can be masked
+  const temp = (name: string) => mkdtempSync(join(tmpdir(), name))
+  const put = (repo: string, name: string, content: string | Uint8Array) => {
+    mkdirSync(dirname(join(repo, name)), { recursive: true })
+    writeFileSync(join(repo, name), content)
+  }
+  const gitIn = (cwd: string) => (...args: string[]) => {
+    const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+    expect(Bun.spawnSync(['git', ...args], { cwd, env }).exitCode).toBe(0)
+  }
+  function app(projectRoot: string) {
+    const dataDir = temp('fcr-changes-')
+    saveKey(join(dataDir, 'key'), SAVED)
+    const p = start(0, { dataDir, keyPath: join(dataDir, 'key'), fetch: fakeFetch, projectRoot })
+    afterAll(() => {
+      p.server.stop(true)
+      p.approval.server.stop(true)
+    })
+    const get = (query = '', headers: Record<string, string> = { authorization: `Bearer ${p.token}`, origin: p.url }) => fetch(`${p.url}/api/changes${query}`, { headers })
+    const open = async (path: string) => {
+      const res = await get(`?path=${encodeURIComponent(path)}`)
+      return { status: res.status, ...((await res.json()) as { diff?: string; note?: string; error?: string }) }
+    }
+    const list = async () => (await (await get()).json()) as any
+    return { p, get, open, list }
+  }
+
+  test('lists what differs from origin/main and opens one listed file, never a secret or a link target', async () => {
+    const repo = temp('git-changes-')
+    const outside = join(temp('git-outside-'), 'private.txt')
+    writeFileSync(outside, 'FROM-OUTSIDE\n')
+    const git = gitIn(repo)
+    git('init', '-q', '-b', 'main')
+    for (const name of ['a.txt', 'gone.txt', 'app/[id]/page.tsx', '.pypirc', 'run.sh', 'turned', 'swap', 'café.txt', 'CredentialsForm.tsx']) put(repo, name, 'one\n')
+    put(repo, '.gitignore', 'ignored.log\n')
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+    // origin/HEAD without a remote to talk to.
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    git('checkout', '-qb', 'work')
+    put(repo, 'a.txt', 'one\ncommitted\n')
+    git('commit', '-qam', 'on the branch')
+
+    put(repo, 'app/[id]/page.tsx', 'two\n')
+    put(repo, 'café.txt', 'two\n')
+    // git's own excludes drop a tracked name that starts with "credentials", secret or not.
+    put(repo, 'CredentialsForm.tsx', 'two\n')
+    put(repo, 'empty.txt', '')
+    rmSync(join(repo, 'gone.txt'))
+    put(repo, '.pypirc', 'password-of-a-tracked-secret\n')
+    chmodSync(join(repo, 'run.sh'), 0o755)
+    rmSync(join(repo, 'turned'))
+    symlinkSync(outside, join(repo, 'turned'))
+    // A file replaced by a folder, holding a secret that git's own excludes do not know.
+    rmSync(join(repo, 'swap'))
+    put(repo, 'swap/.pypirc', 'password-inside-the-folder\n')
+    put(repo, 'swap/b.txt', 'b\n')
+    git('add', '-A', 'swap')
+    put(repo, 'new.txt', 'n1\nn2')
+    put(repo, '.env', 'TOKEN=never-listed\n')
+    // Names git's excludes keep out of a tracked diff, which an untracked list gets no help with.
+    const wider = ['.envrc', '.env-local', '.env_production', 'conf/credentials-prod.json', 'Credentials_backup.txt']
+    for (const name of wider) put(repo, name, 'PASSWORD=never-listed\n')
+    put(repo, 'ignored.log', 'x\n')
+    symlinkSync(outside, join(repo, 'link'))
+    put(repo, 'big.js', 'x'.repeat(300_000))
+    put(repo, 'long.js', `${'y'.repeat(3_000)}\n`)
+    put(repo, 'blob.bin', new Uint8Array([1, 0, 2]))
+    put(repo, 'notes.txt', `use ${SAVED} here\n`)
+    put(repo, 'pem.txt', '-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----\n')
+
+    const a = app(repo)
+    const body = await a.list()
+    // Left out and counted: .env, .pypirc, swap/.pypirc, CredentialsForm.tsx and the wider names.
+    expect(body).toMatchObject({ ok: true, base: 'origin/main', branch: 'work', truncated: false, hidden: 4 + wider.length })
+    const files = Object.fromEntries(body.files.map((f: any) => [f.path, `${f.status} ${f.added} ${f.deleted}${f.binary ? ' binary' : ''}`]))
+    expect(files).toEqual({
+      'a.txt': 'modified 1 0',
+      'app/[id]/page.tsx': 'modified 1 1',
+      'café.txt': 'modified 1 1',
+      'empty.txt': 'untracked 0 0',
+      'gone.txt': 'deleted 0 1',
+      'run.sh': 'modified 0 0',
+      swap: 'deleted 0 1',
+      'swap/b.txt': 'added 1 0',
+      turned: expect.stringMatching(/^type changed /),
+      'big.js': 'untracked 1 0',
+      'blob.bin': 'untracked null null binary',
+      link: 'untracked null null',
+      'long.js': 'untracked 1 0',
+      'new.txt': 'untracked 2 0',
+      'notes.txt': 'untracked 1 0',
+      'pem.txt': 'untracked 3 0',
+    })
+    const sum = (key: string) => body.files.reduce((n: number, f: any) => n + (f[key] ?? 0), 0)
+    expect(body.totals).toEqual({ files: 16, added: sum('added'), deleted: sum('deleted') })
+
+    expect((await a.open('a.txt')).diff).toContain('@@ -1 +1,2 @@\n one\n+committed')
+    expect((await a.open('app/[id]/page.tsx')).diff).toContain('-one\n+two')
+    expect((await a.open('gone.txt')).diff).toContain('-one')
+    expect((await a.open('café.txt')).diff).toContain('-one\n+two')
+    expect((await a.open('empty.txt')).note).toBe('An empty file.')
+    expect(await a.open('new.txt')).toEqual({ status: 200, path: 'new.txt', diff: '@@ -0,0 +1,2 @@\n+n1\n+n2\n\\ No newline at end of file' } as any)
+    expect((await a.open('notes.txt')).diff).toBe('@@ -0,0 +1,1 @@\n+use [redacted] here')
+    const notes: Record<string, RegExp> = { 'run.sh': /file mode/, turned: /link/, link: /link/, swap: /folder/, 'big.js': /large/, 'long.js': /long/, 'blob.bin': /binary/, 'pem.txt': /private key/ }
+    for (const [path, say] of Object.entries(notes)) {
+      const got = await a.open(path)
+      expect(got).toEqual({ status: 200, path, note: expect.stringMatching(say) } as any)
+    }
+
+    // Only a listed path is opened, whatever git or the disk would give for the one asked for.
+    for (const path of [...wider, '.env', '.pypirc', 'swap/.pypirc', 'CredentialsForm.tsx', 'ignored.log', 'swap/', './a.txt', '../a.txt', join(repo, 'a.txt'), outside, '.git/config', 'a.*', '']) {
+      expect(await a.open(path)).toEqual({ status: 404, error: 'not in the change list' })
+    }
+
+    expect((await a.get('', { origin: a.p.url })).status).toBe(403)
+    expect((await a.get('', { authorization: `Bearer ${a.p.token}`, origin: 'http://evil.example' })).status).toBe(403)
+    const post = await fetch(`${a.p.url}/api/changes`, { method: 'POST', headers: { authorization: `Bearer ${a.p.token}`, origin: a.p.url }, body: '{}' })
+    expect(post.status).toBe(405)
+  }, 60_000) // every request runs git again, and a git start costs tens of milliseconds on macOS
+
+  test('a conflicted file is listed once with its markers, and core.worktree is not followed', async () => {
+    const repo = temp('git-conflict-')
+    const git = gitIn(repo)
+    git('init', '-q', '-b', 'main')
+    put(repo, 'c.txt', 'base\n')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    git('checkout', '-qb', 'other')
+    put(repo, 'c.txt', 'theirs\n')
+    git('commit', '-qam', 'theirs')
+    git('checkout', '-q', 'main')
+    put(repo, 'c.txt', 'ours\n')
+    git('commit', '-qam', 'ours')
+    // Stops on the conflict, so its exit code is not 0.
+    Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'merge', 'other'], { cwd: repo })
+    const a = app(repo)
+    expect((await a.list()).files.map((f: any) => `${f.path} ${f.status}`)).toEqual(['c.txt modified'])
+    expect((await a.open('c.txt')).diff).toContain('+<<<<<<< HEAD')
+
+    const elsewhere = temp('git-elsewhere-')
+    put(elsewhere, 'c.txt', 'NOT-IN-THE-PROJECT\n')
+    for (const other of [elsewhere, dirname(repo)]) {
+      git('config', 'core.worktree', other)
+      expect(await a.list()).toMatchObject({ ok: false })
+      expect((await a.open('c.txt')).status).toBe(404)
+    }
+  }, 60_000)
+
+  test('only a repository root with a commit has changes, and the list is cut at 500', async () => {
+    const repo = temp('git-changes-')
+    const folder = app(repo)
+    expect(await folder.list()).toEqual({ ok: false, reason: expect.stringContaining('Open the repository root') })
+    expect((await folder.open('a.txt')).status).toBe(404)
+    gitIn(repo)('init', '-q', '-b', 'main')
+    expect(await folder.list()).toEqual({ ok: false, reason: 'This repository has no commits yet.' })
+    put(repo, 'sub/a.txt', 'a\n')
+    expect(await app(join(repo, 'sub')).list()).toMatchObject({ ok: false })
+    gitIn(repo)('add', '-A')
+    gitIn(repo)('commit', '-qm', 'init')
+    for (let i = 0; i < 501; i++) put(repo, `many/f${i}.txt`, 'x\n')
+    // No origin: the local main is the base.
+    const body = await folder.list()
+    expect(body).toMatchObject({ ok: true, base: 'main', branch: 'main', truncated: true, totals: { files: 500, added: 500, deleted: 0 } })
+  }, 60_000)
 })
 test('status reports the project folder basename only', async () => {
   const b = (await (await call('/api/status', 'GET')).json()) as { project: string }

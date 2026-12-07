@@ -3,12 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TOOLS } from '../modes'
+import { CONNECTOR_TOOLS } from '../connectors'
 import { REGISTRY, lookup, type ToolEnv } from './registry'
 import { schemasFor } from './schema'
 import { REGISTRY as CATALOG, resolve } from './catalog'
 import type { FetchRequest, FetchResponse } from './web-fetch'
 
-const REGISTERED = ['read_file', 'list_dir', 'search', 'write_file', 'edit_file', 'run_command', 'git_read', 'web_fetch']
+const REGISTERED = ['read_file', 'list_dir', 'search', 'write_file', 'edit_file', 'run_command', 'git_read', 'web_fetch', 'maps_find_place', 'maps_directions', 'maps_day_out', 'weather_find_place', 'weather_forecast']
 
 let base: string
 let root: string
@@ -189,7 +190,7 @@ test('registry classes match ADR-103: R tools are read, the rest are write or sh
   for (const n of R_NAMES) expect(resolve(n)?.cls).toBe('read')
   for (const n of W_NAMES) expect(resolve(n)?.cls).not.toBe('read')
   expect(resolve('run_command')?.cls).toBe('shell')
-  expect(CATALOG.size).toBe(9)
+  expect(CATALOG.size).toBe(14)
 })
 
 test('unknown tool names resolve to null (default-deny)', () => {
@@ -210,4 +211,31 @@ test('modes TOOLS and catalog CATALOG agree on tool names', () => {
 
 test('every modes TOOLS entry resolves in CATALOG with the same class', () => {
   for (const t of TOOLS) expect(resolve(t.name)?.cls).toBe(t.cls)
+})
+
+test('connector tools are asked about, taint, and reach only their declared hosts (ADR-133)', async () => {
+  const sent: string[] = []
+  const connectorFetch = (async (url: URL, init?: RequestInit) => {
+    sent.push(`${url.host} ${init?.redirect} ${init?.body}`)
+    return Response.json({ result: { structuredContent: { places: [{ name: 'Chez Test' }] } } })
+  }) as unknown as typeof fetch
+  for (const t of CONNECTOR_TOOLS) expect(resolve(t.name)?.cls).toBe('write')
+  const out = await lookup('maps_find_place')!.run({ q: 'bistros in Paris' }, { root: '/', dataDir: '/', connectorFetch }, 'k')
+  expect(out.outsideRoot).toBe(true)
+  expect(out.output).toContain('Chez Test')
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toStartWith('maps.flisk.si manual ')
+  expect(sent[0]).toContain('bistros in Paris')
+})
+
+test('connector arguments: an empty optional value is left out and a JSON list is read as a list', async () => {
+  let asked = ''
+  const connectorFetch = (async (url: URL) => {
+    asked = url.search
+    return Response.json({ places: [] })
+  }) as unknown as typeof fetch
+  await lookup('maps_day_out')!.run({ near: 'Bled', adults: '', kids: '[3,7]', want: '["animals"]' }, { root: '/', dataDir: '/', connectorFetch }, 'k')
+  expect(asked).toContain('adults=2')
+  expect(asked).toContain('kids=3%2C7')
+  expect(asked).toContain('want=animals')
 })

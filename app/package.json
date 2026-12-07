@@ -9,6 +9,7 @@
     "@astryxdesign/theme-neutral": "^0.7.17",
     "@heroicons/react": "^2.2.0",
     "@stylexjs/stylex": "^0.19.2",
+    "@xterm/xterm": "5.5.0",
     "react": "19",
     "react-dom": "19"
   }

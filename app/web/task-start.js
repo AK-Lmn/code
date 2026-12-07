@@ -19,7 +19,8 @@ export async function startNewTask(text, { create, select, deliver, onNotice, on
   deliver(String(created.id), goal)
     .catch((err) => {
       onNotice(describeTurnError(err))
-      onFailed(goal, created.id)
+      // A failed turn (502) keeps the message in the transcript.
+      if (err?.status !== 502) onFailed(goal, created.id)
     })
     .finally(() => {
       onRunning(false)

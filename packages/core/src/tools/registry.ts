@@ -2,6 +2,7 @@
 // runner that parses model-supplied args and calls the existing adapter. Gating lives in executor.ts (decideCall),
 // approval lives in session.ts. Tools with no runner here (git_write) are absent and refused by the executor.
 import type { runCommand } from '../command'
+import { CONNECTOR_TOOLS, runConnector } from '../connectors'
 import type { gitRead, ReadCall } from '../git'
 import { TOOLS, type ToolDef } from '../modes'
 import { editFile } from './edit-file'
@@ -20,6 +21,7 @@ export interface ToolEnv {
   readonly repo?: string
   readonly signal?: AbortSignal
   readonly webFetch?: WebFetchOptions
+  readonly connectorFetch?: typeof fetch
   readonly runCommand?: typeof runCommand
   readonly gitRead?: typeof gitRead
 }
@@ -94,6 +96,8 @@ function parseReadCall(v: unknown): ReadCall {
 }
 
 const RUNNERS = new Map<string, ToolRunner>([
+  // Connector answers are outside content, so they taint like web_fetch.
+  ...CONNECTOR_TOOLS.map((t): [string, ToolRunner] => [t.name, async (a, env) => ({ output: JSON.stringify(await runConnector(t.name, a, env.connectorFetch)), outsideRoot: true })]),
   ['read_file', async (a, env) => json(readFileTool(env.root, str(a, 'path'), { appDataDir: env.dataDir }))],
   ['list_dir', async (a, env) => json(listDirTool(env.root, optStr(a, 'path', '.'), { appDataDir: env.dataDir }))],
   ['search', async (a, env) => json(searchTool(env.root, str(a, 'pattern'), { appDataDir: env.dataDir }))],

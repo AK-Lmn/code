@@ -1,0 +1,79 @@
+// Threads kept on disk, one file per task under <dataDir>/threads, so closing or restarting Flisk Code loses
+// nothing (ADR-131). Written on every transcript change. A file that cannot be read is logged, skipped and left in place.
+import { mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Goal } from '../../packages/core/src/goal'
+import { writeAtomic } from '../../packages/core/src/journal'
+import type { Message } from '../../packages/core/src/session'
+import { checkMessages } from '../../packages/core/src/session-store'
+
+export interface Thread {
+  id: string
+  /** The real path of the project it belongs to. Only that project brings it back. */
+  root: string
+  goal: Goal
+  messages: Message[]
+  /** Claude Code's session, so the next message resumes it. */
+  /** `seen`: how many transcript messages that session already holds. Absent in older files. */
+  claude: { id: string; started: boolean; seen?: number }
+  /** A turn was running when this was written. */
+  running: boolean
+  createdAt: number
+  /** The name the person gave it. */
+  title?: string
+  archived?: boolean
+  /** Content from outside the project reached this task (ADR-132). */
+  outside?: boolean
+}
+
+const ID = /^[\w-]{1,64}$/
+const folder = (dataDir: string) => join(dataDir, 'threads')
+
+/** Which version of a thread's file is on disk, or null when there is none. Every save makes a new file. */
+export function threadStamp(dataDir: string, id: string): string | null {
+  const s = statSync(join(folder(dataDir), `${id}.json`), { throwIfNoEntry: false })
+  return s ? `${s.ino}:${s.mtimeMs}:${s.size}` : null
+}
+
+export function saveThread(dataDir: string, t: Thread): void {
+  if (!ID.test(t.id)) return
+  mkdirSync(folder(dataDir), { recursive: true, mode: 0o700 })
+  writeAtomic(join(folder(dataDir), `${t.id}.json`), JSON.stringify(t), 0o600)
+}
+
+export function loadThreads(dataDir: string, root: string): (Thread & { stamp: string | null })[] {
+  let names: string[]
+  try {
+    names = readdirSync(folder(dataDir))
+  } catch {
+    return []
+  }
+  const out: (Thread & { stamp: string | null })[] = []
+  for (const name of names.filter((n) => n.endsWith('.json'))) {
+    try {
+      // Taken before the read, so a write in between is noticed at the next save.
+      const stamp = threadStamp(dataDir, name.slice(0, -5))
+      const t = JSON.parse(readFileSync(join(folder(dataDir), name), 'utf8')) as Thread
+      const messages = checkMessages(t.messages)
+      // Another project's thread is expected. Anything else that does not load is said.
+      if (typeof t.root === 'string' && t.root !== root) continue
+      if (t.root !== root || !messages || name !== `${t.id}.json` || !ID.test(t.id) || typeof t.goal?.text !== 'string' || typeof t.claude?.id !== 'string') throw new Error('not a thread')
+      // A goal without a usable checklist must not break the task list.
+      const checklist = Array.isArray(t.goal.checklist) ? t.goal.checklist.filter((i) => typeof i?.label === 'string') : []
+      // Whatever was running died with the app.
+      if (t.running) {
+        messages.forEach((m, i) => {
+          if (m.call && m.detail === undefined) messages[i] = { ...m, content: `${m.content} Failed`, detail: 'Stopped before it finished.' }
+        })
+        const ended = new Set(messages.filter((m) => m.done).map((m) => m.parent))
+        for (const m of [...messages]) if (m.spawn && !ended.has(m.spawn)) messages.push({ role: 'tool', content: '', parent: m.spawn, done: 'error', detail: 'Stopped before it answered.' })
+        messages.push({ role: 'assistant', content: 'Flisk Code closed while this was running. Send a message to continue.' })
+      }
+      out.push({ ...t, stamp, goal: { ...t.goal, checklist }, messages, running: false, title: typeof t.title === 'string' ? t.title : undefined, archived: t.archived === true, outside: t.outside === true })
+    } catch {
+      // The name only: a parse error can quote the content.
+      console.error(`could not load ${join(folder(dataDir), name)}: it is left in place`)
+    }
+  }
+  return out.sort((a, b) => a.createdAt - b.createdAt)
+}

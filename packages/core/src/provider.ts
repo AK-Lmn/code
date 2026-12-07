@@ -5,7 +5,7 @@
 export interface Msg { role: 'system' | 'user' | 'assistant' | 'tool'; content: string; tool_call_id?: string }
 export interface ToolSpec { name: string; description: string; parameters: object }
 export interface ToolCall { id: string; name: string; args: unknown }
-export interface Reply { text: string; toolCalls: ToolCall[]; model: string }
+export interface Reply { text: string; toolCalls: ToolCall[]; model: string; cut?: boolean }
 
 export const MAX_TOKENS_CAP = 8192
 export const DEFAULT_MAX_TOKENS = 1024
@@ -130,8 +130,8 @@ export async function chat(o: ChatOpts): Promise<Reply> {
     return { id: String(c.id ?? ''), name: String(c.function?.name ?? ''), args }
   })
   // A truncated reply may hold a half-written tool call: reject it, never run it (ADR-107).
-  if (choice.finish_reason === 'length' && toolCalls.length > 0) throw new InferenceError('protocol', 'inference reply truncated; tool calls rejected')
-  return { text: typeof m.content === 'string' ? m.content : '', toolCalls, model: typeof j.model === 'string' ? j.model : '' }
+  if (choice.finish_reason === 'length' && toolCalls.length > 0) throw Object.assign(new InferenceError('protocol', 'inference reply truncated; tool calls rejected'), { truncated: true })
+  return { text: typeof m.content === 'string' ? m.content : '', toolCalls, model: typeof j.model === 'string' ? j.model : '', ...(choice.finish_reason === 'length' ? { cut: true } : {}) }
 }
 
 // Streams text deltas from server-sent events. Tool calls are not streamed; use chat() when tools are needed.

@@ -54,6 +54,7 @@ export const APPROVAL_FILES: ReadonlyMap<string, string> = new Map([
 export const ASTRYX_STYLE_HASHES: readonly string[] = [
   'sha256-7RCzpugkJ4JcWivB/25TI7s8Lxo575bXK3fGWOd+B9E=',
   'sha256-S3X78TfYa2X+eJlpah8LnW4Dq9tZQGGwE5PSRFXzGGo=',
+  'sha256-nUaxN+Xj32j7E1jjan+ER6spNK/44XZ1+gUEHWFUxwo=', // CodeBlock syntax colours
 ]
 
 // Reads one whitelisted file. Returns 404 when the file is missing on disk.

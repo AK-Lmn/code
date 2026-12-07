@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { GitReadResult, ReadCall } from './git'
 import {
   buildCommitDraft,
+  loadBranchChanges,
   loadGitPanel,
   parseNumstat,
   parseStatus,
@@ -159,6 +160,73 @@ describe('buildCommitDraft', () => {
   test('a mixed change set says Update', () => {
     const draft = buildCommitDraft([file({ path: 'x', status: 'added' }), file({ path: 'y', status: 'deleted' })])
     expect(draft.split('\n')[0]).toBe('Update 2 files')
+  })
+})
+
+// Answers the calls of loadBranchChanges. `refs` verify, `head` is origin's default, `forks` is how many merge bases.
+function branchRead(o: { head?: string; refs?: string[]; forks?: number; numstat?: string; names?: string; others?: GitReadResult; where?: string }) {
+  const calls: ReadCall[] = []
+  const read: GitRead = async (call) => {
+    calls.push(call)
+    if (call.flags?.includes('--is-inside-work-tree')) return ok(o.where ?? 'true\n\n')
+    if (call.sub === 'branch') return ok('work\n')
+    if (call.sub === 'ls-files') return o.others ?? ok('')
+    if (call.sub === 'diff') return ok((call.flags?.includes('--numstat') ? o.numstat : o.names) ?? '')
+    if (call.flags?.includes('--verify')) return [...(o.refs ?? []), 'HEAD'].includes(call.revs![0]!) ? ok('abc\n') : fail('fatal: Needed a single revision')
+    if (call.flags?.includes('--abbrev-ref')) return o.head ? ok(`--end-of-options\n${o.head}\n`) : fail('fatal: ambiguous argument')
+    return ok(`--end-of-options\naaa\nbbb\n${'^ccc\n'.repeat(o.forks ?? 1)}`)
+  }
+  return { read, calls }
+}
+
+describe('loadBranchChanges', () => {
+  const baseOf = async (o: Parameters<typeof branchRead>[0]) => {
+    const r = await loadBranchChanges(branchRead(o).read)
+    return r.ok ? r.base : r.reason
+  }
+
+  test("the base is origin's default branch, else the first usual name that exists, else HEAD", async () => {
+    expect(await baseOf({ head: 'origin/develop', refs: ['origin/main'] })).toBe('origin/develop')
+    expect(await baseOf({ refs: ['main', 'origin/master'] })).toBe('origin/master')
+    expect(await baseOf({ refs: ['master'] })).toBe('master')
+    expect(await baseOf({})).toBe('HEAD')
+  })
+
+  test('with no merge base, or two, only what is not committed is compared', async () => {
+    expect(await baseOf({ head: 'origin/main', forks: 0 })).toBe('HEAD')
+    expect(await baseOf({ head: 'origin/main', forks: 2 })).toBe('HEAD')
+  })
+
+  test('tracked files carry git counts and status words, untracked ones follow without counts', async () => {
+    const { read, calls } = branchRead({
+      head: 'origin/main',
+      numstat: '3\t1\ta.ts\n-\t-\tlogo.png\n2\t0\t"caf\\303\\251.txt"\n0\t4\tgone\n1\t1\tlink\n',
+      names: 'M\ta.ts\nM\tlogo.png\nA\t"caf\\303\\251.txt"\nD\tgone\nT\tlink\n',
+      // `gone` was dropped from the index and is still on disk: it is listed once.
+      others: ok('new file.txt\0gone\0'),
+    })
+    const file = (path: string, status: string, added: number | null, deleted: number | null, binary = false) => ({ path, status, added, deleted, binary })
+    expect(await loadBranchChanges(read)).toEqual({
+      ok: true,
+      base: 'origin/main',
+      branch: 'work',
+      truncated: false,
+      files: [file('a.ts', 'modified', 3, 1), file('logo.png', 'modified', null, null, true), file('café.txt', 'added', 2, 0), file('gone', 'deleted', 0, 4), file('link', 'type changed', 1, 1), file('new file.txt', 'untracked', null, null)] as any,
+    })
+    for (const c of calls.filter((c) => c.sub === 'diff')) {
+      expect(c).toMatchObject({ flags: expect.arrayContaining(['--merge-base', '--no-renames']), revs: ['origin/main'] })
+    }
+  })
+
+  test('says why there is nothing to compare, and keeps tracked changes when untracked ones cannot be listed', async () => {
+    expect(await loadBranchChanges(async () => fail('fatal: Needed a single revision'))).toEqual({ ok: false, reason: 'This repository has no commits yet.' })
+    expect(await loadBranchChanges(async () => fail('refused: repo config sets core.fsmonitor'))).toEqual({ ok: false, reason: 'refused: repo config sets core.fsmonitor' })
+    expect(await loadBranchChanges(branchRead({ others: fail('output too large') }).read)).toMatchObject({ ok: true, truncated: true })
+    expect(await loadBranchChanges(branchRead({ others: fail('spawn failed') }).read)).toEqual({ ok: false, reason: 'ls-files: spawn failed' })
+    // core.worktree: this folder is outside the work tree, or only a part of it.
+    for (const where of ['false\n', 'true\nsub/\n']) {
+      expect(await loadBranchChanges(branchRead({ where }).read)).toEqual({ ok: false, reason: expect.stringContaining('core.worktree') })
+    }
   })
 })
 

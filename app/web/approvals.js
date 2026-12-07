@@ -70,6 +70,8 @@ function card(a) {
   if (autopilot === true) describeAutopilot(c)
   else c.append(el('strong', '', visible(String(tool ?? 'unknown')).text))
   const a2 = args && typeof args === 'object' ? args : {}
+  const host = { maps: 'maps.flisk.si', weather: 'open-meteo.com' }[/^(maps|weather)_/.exec(tool)?.[1]]
+  if (host) c.append(el('div', 'warn', `Sends the values below over the internet to ${host}.`))
   if (typeof a2.path === 'string') c.append(el('div', 'muted', `path: ${visible(a2.path).text}`))
   // Every other argument is shown in full, so nothing the person approves is hidden (a flag, a timeout, a second text).
   for (const [key, value] of Object.entries(a2)) {
@@ -81,13 +83,12 @@ function card(a) {
     if (!shownAsPath) c.append(el('pre', '', v.text))
   }
   const row = el('div', 'row')
-  const labels = autopilot === true ? ['Turn on Autopilot', 'Keep Co-pilot'] : ['Approve', 'Deny']
-  for (const [label, path] of [[labels[0], '/approve'], [labels[1], '/deny']]) {
-    const b = el('button', path.slice(1) === 'approve' ? 'approve' : 'deny', label)
+  const button = (into, cls, label, path, extra) => {
+    const b = el('button', cls, label)
     b.type = 'button'
     b.addEventListener('click', async () => {
       b.disabled = true
-      const err = await post(path, { approvalId: a.approvalId, payloadSha256: a.payloadSha256 }).catch(() => `${path} failed`)
+      const err = await post(path, { approvalId: a.approvalId, payloadSha256: a.payloadSha256, ...extra?.() }).catch(() => `${path} failed`)
       await refresh()
       // The card stays on screen across refreshes, so a failed decision must leave it usable.
       if (err) {
@@ -95,9 +96,24 @@ function card(a) {
         statusEl.textContent = err
       }
     })
-    row.append(b)
+    into.append(b)
   }
+  const labels = autopilot === true ? ['Turn on Autopilot', 'Keep Co-pilot'] : ['Approve', 'Deny']
+  button(row, 'approve', labels[0], '/approve')
+  if (a.exact) button(row, '', 'Allow this exact command for this task', '/approve', () => ({ always: true }))
+  button(row, 'deny', labels[1], '/deny')
   c.append(row)
+  if (autopilot !== true) {
+    const instead = el('div', 'row')
+    const note = el('textarea', 'note')
+    note.rows = 2
+    note.maxLength = 2000
+    note.placeholder = 'What should it do instead?'
+    note.ariaLabel = note.placeholder
+    instead.append(note)
+    button(instead, 'deny', 'Deny and say what to do instead', '/deny', () => ({ note: note.value }))
+    c.append(instead)
+  }
   return c
 }
 

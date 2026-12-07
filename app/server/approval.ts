@@ -11,7 +11,10 @@ export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
 export type Autopilot = 'off' | 'pending' | 'on'
 
 export interface ApprovalOpts { port: number; secret: string; now?: () => number; ttlMs?: number }
-interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'> }
+interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; note?: string; always?: boolean }
+/** What the person added to a decision: what to do instead, or "allow this exact command for this task". */
+export interface Extra { note?: string; always?: boolean }
+const NOTE_MAX_CHARS = 2000
 
 const HEADERS = {
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
@@ -94,11 +97,12 @@ export function startApprovalServer(opts: ApprovalOpts) {
   }
 
   // The only place approval ids are minted: 128 bits, bound to the canonical payload hash.
-  function mint(payload: unknown): { approvalId: string; payloadSha256: string } {
+  // `exact` lets the page offer "Allow this exact command for this task" for this card (ADR-132).
+  function mint(payload: unknown, exact = false): { approvalId: string; payloadSha256: string } {
     sweep()
     const approvalId = randomBytes(16).toString('hex')
     const payloadSha256 = payloadHash(payload)
-    records.set(approvalId, { payload, payloadSha256, expiresAt: now() + ttlMs, state: 'pending' })
+    records.set(approvalId, { payload, payloadSha256, expiresAt: now() + ttlMs, state: 'pending', exact })
     return { approvalId, payloadSha256 }
   }
 
@@ -133,7 +137,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   function pending(): unknown[] {
     sweep()
     return [...records].filter(([id]) => status(id) === 'pending').map(([id, r]) => ({
-      approvalId: id, payloadSha256: r.payloadSha256, expiresAt: r.expiresAt, payload: cap(r.payload),
+      approvalId: id, payloadSha256: r.payloadSha256, expiresAt: r.expiresAt, payload: cap(r.payload), ...(r.exact ? { exact: true } : {}),
     }))
   }
 
@@ -145,7 +149,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
     }
     const header = req.headers.get('x-approval-nonce') ?? ''
     if (!eq(header, opts.secret)) return json({ error: 'bad nonce' }, 403)
-    let body: { approvalId?: unknown; payloadSha256?: unknown; nonce?: unknown }
+    let body: { approvalId?: unknown; payloadSha256?: unknown; nonce?: unknown; note?: unknown; always?: unknown }
     try { body = await req.json() } catch { return json({ error: 'bad json' }, 400) }
     if (typeof body.nonce !== 'string' || !eq(body.nonce, opts.secret)) return json({ error: 'bad nonce' }, 403)
     if (typeof body.approvalId !== 'string' || typeof body.payloadSha256 !== 'string') {
@@ -157,6 +161,14 @@ export function startApprovalServer(opts: ApprovalOpts) {
     const r = records.get(body.approvalId)!
     if (r.state !== 'pending') return json({ error: 'already decided' }, 409)
     if (!eq(body.payloadSha256, r.payloadSha256)) return json({ error: 'stale payload' }, 409)
+    if (want === 'approved' && body.always === true) {
+      if (!r.exact) return json({ error: 'this card cannot be allowed for the whole task' }, 400)
+      r.always = true
+    }
+    if (want === 'denied' && body.note !== undefined) {
+      if (typeof body.note !== 'string' || body.note.length > NOTE_MAX_CHARS) return json({ error: `note must be text of at most ${NOTE_MAX_CHARS} characters` }, 400)
+      r.note = body.note.trim() || undefined
+    }
     r.state = want
     if (want === 'approved' && body.approvalId === autopilotAsk) autopilotOn = true
     return json({ ok: true, decision: want })
@@ -186,7 +198,8 @@ export function startApprovalServer(opts: ApprovalOpts) {
   })
   // Port 0 asks the OS for a free port; the Origin check reads opts.port on every request, so record it.
   if (opts.port === 0) opts.port = server.port as number
-  return { server, url: `http://127.0.0.1:${server.port}`, mint, status, cancel, autopilot, requestAutopilot, recordCount: () => records.size }
+  const extra = (id: string): Extra => ({ note: records.get(id)?.note, always: records.get(id)?.always })
+  return { server, url: `http://127.0.0.1:${server.port}`, extra, mint, status, cancel, autopilot, requestAutopilot, recordCount: () => records.size }
 }
 
 /** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */
@@ -200,6 +213,7 @@ export function startApprovals(opts: ApprovalOpts) {
     cancel: s.cancel,
     autopilot: s.autopilot,
     requestAutopilot: s.requestAutopilot,
-    open: (payload: unknown): string => s.mint(payload).approvalId,
+    extra: s.extra,
+    open: (payload: unknown, exact?: boolean): string => s.mint(payload, exact).approvalId,
   }
 }

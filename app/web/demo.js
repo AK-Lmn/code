@@ -42,6 +42,7 @@ export const DEMO_MESSAGES = {
     {
       role: 'user',
       content: 'Create an intelligent Gomoku (Five-in-a-Row) game where the computer moves with a heuristic algorithm.',
+      at: 1000,
     },
     {
       role: 'assistant',
@@ -54,13 +55,20 @@ export const DEMO_MESSAGES = {
       content:
         "The repository looks either empty or nearly empty. I'm checking the actual directory contents now and confirming whether there's an existing app to extend or whether I should build the game from scratch.",
     },
-    { role: 'tool', content: 'Ran git status --short Failed' },
+    { role: 'tool', content: 'Ran git status --short Failed', detail: 'fatal: not a git repository (or any of the parent directories): .git' },
     {
       role: 'assistant',
       content:
         "There isn't an existing app here, so I'm building a self-contained implementation from scratch. I'm checking whether there are any local project conventions to respect, then I'll add a browser-based Gomoku with a heuristic AI, turn handling, and explicit five-in-a-row detection.",
     },
-    { role: 'tool', content: 'Wrote index.html, app.js, styles.css +733' },
+    { role: 'tool', content: 'Wrote index.html +62' },
+    { role: 'tool', content: 'Wrote app.js +471' },
+    { role: 'tool', content: 'Wrote styles.css +200' },
+    { role: 'tool', content: 'Agent: Review the move scoring', spawn: 'a1' },
+    { role: 'tool', content: 'Agent: Check the board layout', spawn: 'a2' },
+    { role: 'tool', content: 'Read app.js', parent: 'a1' },
+    { role: 'tool', content: '', parent: 'a1', done: 'ok', detail: 'Scoring handles open fours.' },
+    { role: 'tool', content: '', parent: 'a2', done: 'ok', detail: 'The board fits narrow screens.' },
     {
       role: 'assistant',
       content:
@@ -86,7 +94,7 @@ export const DEMO_MESSAGES = {
     {
       role: 'assistant',
       content:
-        'Verification: `node --check app.js` passed. I did not run an interactive browser session here, so the remaining step is to open index.html in a browser and play.',
+        'Verification: `node --check app.js` passed. I did not run an interactive browser session here, so the remaining step is to open index.html in a browser and play.', at: 182000,
     },
   ],
 }

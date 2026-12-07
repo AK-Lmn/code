@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { middleOps } from './approval-card'
 import { type Entry, UndoRefused, recover, undo } from './journal'
+import { isSecretPath } from './paths'
+import { redact } from './redact'
 
 // Undo service over the pre-image journal (journal.ts). Read-only listing plus undoTask.
 // Journal entries are keyed by `${task}:${call}`; a task's entries are those whose key starts with `${task}:`.
@@ -147,6 +150,64 @@ function precheck(entries: Entry[]): string | null {
 // call recover(), so an in-flight write from another caller keeps its journal entry until its endWrite runs.
 export function listChanges(dir: string, task: string): ChangeSummary {
   return summarize(task, entriesFor(dir, task))
+}
+
+const CONTEXT = 3
+const DIFF_MAX_CHARS = 200_000
+
+// Unified diff hunks. Lines both texts start or end with are skipped before the comparison.
+function hunks(before: string, after: string): string {
+  const a = lines(before)
+  const b = lines(after)
+  let lo = 0
+  while (lo < a.length && lo < b.length && a[lo] === b[lo]) lo++
+  let tail = 0
+  while (tail < a.length - lo && tail < b.length - lo && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
+  const same = (line: string) => ({ op: 'same' as const, line })
+  const ops = [...a.slice(0, lo).map(same), ...middleOps(a.slice(lo, a.length - tail), b.slice(lo, b.length - tail), true), ...a.slice(a.length - tail).map(same)]
+  const out: string[] = []
+  let oldAt = 0 // lines of each side before ops[i]
+  let newAt = 0
+  for (let i = 0; i < ops.length; ) {
+    if (ops[i].op === 'same') {
+      oldAt++
+      newAt++
+      i++
+      continue
+    }
+    const from = Math.max(0, i - CONTEXT)
+    let end = i
+    for (let j = i; j < ops.length && j <= end + 2 * CONTEXT + 1; j++) if (ops[j].op !== 'same') end = j
+    const to = Math.min(ops.length, end + CONTEXT + 1)
+    const body = ops.slice(from, to)
+    const oldCount = body.filter((o) => o.op !== 'add').length
+    const newCount = body.filter((o) => o.op !== 'remove').length
+    const oldStart = oldAt - (i - from) + (oldCount ? 1 : 0)
+    const newStart = newAt - (i - from) + (newCount ? 1 : 0)
+    out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`, ...body.map((o) => (o.op === 'add' ? '+' : o.op === 'remove' ? '-' : ' ') + o.line))
+    for (; i < to; i++) {
+      if (ops[i].op !== 'add') oldAt++
+      if (ops[i].op !== 'remove') newAt++
+    }
+  }
+  return out.join('\n')
+}
+
+// The unified diff of one file this task changed, from its oldest before-image to the file now. Null when the task
+// did not change it, when it is a secret path, or when it is now a link or sits behind one.
+export function taskDiff(dir: string, task: string, path: string, keys: readonly string[] = []): string | null {
+  const first = entriesFor(dir, task).filter((e) => e.path === path).at(-1)
+  if (!first || isSecretPath(path)) return null
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (stat && (!stat.isFile() || realpathSync(path) !== path)) return null
+  const before = preBytes(first)
+  const after = readOptional(path)
+  if (before === null ? after === null : after !== null && before.equals(after)) return null
+  if (before?.includes(0) || after?.includes(0)) return 'Binary file changed'
+  // Each whole text is masked before comparing, so a secret that spans lines is caught.
+  const clean = (b: Buffer | null) => redact(b?.toString('utf8') ?? '', keys)
+  const text = `--- ${before === null ? '/dev/null' : 'before'}\n+++ ${after === null ? '/dev/null' : 'now'}\n${hunks(clean(before), clean(after))}`
+  return text.length > DIFF_MAX_CHARS ? `${text.slice(0, DIFF_MAX_CHARS)}\n[diff cut: too long to show]` : text
 }
 
 // Undoes every journaled write of a task, newest first. Refusals come back as a typed result and

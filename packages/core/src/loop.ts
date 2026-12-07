@@ -7,7 +7,8 @@ import type { Msg, Reply, ToolCall, ToolSpec } from './provider'
 
 export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[] }) => Promise<Reply>
 export type Executor = (call: ToolCall) => Promise<string>
-export type Approve = (call: ToolCall) => Promise<boolean>
+// `{ note }` is a refusal that says what to do instead; the note goes back to the model.
+export type Approve = (call: ToolCall) => Promise<boolean | { note: string }>
 
 export interface AgentOpts {
   chat: ChatFn
@@ -20,6 +21,12 @@ export interface AgentOpts {
   denyPath?: (call: ToolCall) => boolean
   // Estimated tokens (chars/4) sent to the model per request. Default DEFAULT_TOKEN_BUDGET.
   tokenBudget?: number
+  /** Aborted by the Stop button: no further model request or tool call is started. */
+  signal?: AbortSignal
+  /** Each message as the loop adds it, so steps can be shown as they happen. */
+  onMessage?: (message: Msg) => void
+  /** A call is about to run. */
+  onRun?: (call: ToolCall) => void
 }
 
 // flisk-inference refuses request bodies over 64 KB (HTTP 413). 12k estimated tokens is about 48 KB of text,
@@ -94,7 +101,8 @@ function shrinkLastToolOutputs(out: Msg[], tail: Set<Msg>, budget: number): Msg[
 
 export interface AgentResult {
   text: string
-  stopReason: 'done' | 'max_steps'
+  /** cut: a reply hit the model's output limit. */
+  stopReason: 'done' | 'max_steps' | 'stopped' | 'cut'
   steps: number
   messages: Msg[]
   taint: TaintState
@@ -106,25 +114,53 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
   const messages = [...o.messages]
   let taint: TaintState = CLEAN
   let text = ''
+  const add = (m: Msg) => {
+    messages.push(m)
+    o.onMessage?.(m)
+  }
+  const stopped = () => o.signal?.aborted === true
 
   for (let step = 1; step <= o.maxSteps; step++) {
-    const reply = await o.chat({ messages: fitToBudget(messages, o.tokenBudget ?? DEFAULT_TOKEN_BUDGET), tools: specs })
+    if (stopped()) return { text, stopReason: 'stopped', steps: step - 1, messages, taint }
+    let reply: Reply | null
+    try {
+      reply = await untilStopped(o.chat({ messages: fitToBudget(messages, o.tokenBudget ?? DEFAULT_TOKEN_BUDGET), tools: specs }), o.signal)
+    } catch (e) {
+      // A half-written tool call is never run (ADR-107), and what earlier steps did is kept.
+      if (!(e as { truncated?: boolean }).truncated) throw e
+      return { text, stopReason: 'cut', steps: step, messages, taint }
+    }
+    if (reply === null) return { text, stopReason: 'stopped', steps: step, messages, taint }
     text = reply.text
     const assistant: AssistantMsg = { role: 'assistant', content: reply.text, ...(reply.toolCalls.length ? { tool_calls: reply.toolCalls.map(wireCall) } : {}) }
-    messages.push(assistant)
-    if (reply.toolCalls.length === 0) return { text, stopReason: 'done', steps: step, messages, taint }
+    add(assistant)
+    if (reply.toolCalls.length === 0) return { text, stopReason: reply.cut ? 'cut' : 'done', steps: step, messages, taint }
 
     for (const call of reply.toolCalls) {
+      // Every call gets a result, a stopped one too: the endpoint refuses a tool_call without one.
+      if (stopped()) {
+        add(toolMsg(call, STOPPED))
+        continue
+      }
       // Deny list first (ADR-103 rules 3 and 5): a denied path never reaches the gate, so it never cards.
       const decision = onDenyList(call, tools, o.denyPath) ? 'deny' : decideCall(call.name, taint, tools)
       if (decision === 'deny') {
-        messages.push(toolMsg(call, `denied: "${call.name}" is not allowed`))
+        add(toolMsg(call, `denied: "${call.name}" is not allowed`))
         continue
       }
-      if (decision === 'card' && !(await approved(o.approve, call))) {
-        messages.push(toolMsg(call, `declined: the user did not approve "${call.name}" (or the approval expired)`))
-        continue
+      if (decision === 'card') {
+        const answer = await approved(o.approve, call)
+        if (stopped()) {
+          add(toolMsg(call, STOPPED))
+          continue
+        }
+        if (answer !== true) {
+          const said = answer === false ? ' (or the approval expired)' : `. They said what to do instead: ${answer.note}`
+          add(toolMsg(call, `declined: the user did not approve "${call.name}"${said}`))
+          continue
+        }
       }
+      o.onRun?.(call)
       let content: string
       try {
         content = await o.execute(call)
@@ -132,14 +168,28 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
         content = `error: ${e instanceof Error ? e.message : String(e)}`
       }
       taint = afterResult(taint, call.name)
-      messages.push(toolMsg(call, content))
+      add(toolMsg(call, content))
     }
   }
-  return { text, stopReason: 'max_steps', steps: o.maxSteps, messages, taint }
+  return { text, stopReason: stopped() ? 'stopped' : 'max_steps', steps: o.maxSteps, messages, taint }
+}
+
+const STOPPED = 'declined: the person stopped the turn'
+
+// Null when Stop was pressed first. The request itself is left to end on its own and its reply is dropped.
+function untilStopped<T>(work: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return work
+  let done = () => {}
+  const aborted = new Promise<null>((resolve) => {
+    done = () => resolve(null)
+    if (signal.aborted) done()
+    else signal.addEventListener('abort', done, { once: true })
+  })
+  return Promise.race([work, aborted]).finally(() => signal.removeEventListener('abort', done))
 }
 
 // A throwing or rejecting approve (e.g. ApprovalExpired) counts as a decline, not an abort.
-async function approved(approve: Approve | undefined, call: ToolCall): Promise<boolean> {
+async function approved(approve: Approve | undefined, call: ToolCall): Promise<boolean | { note: string }> {
   if (!approve) return false
   try {
     return await approve(call)

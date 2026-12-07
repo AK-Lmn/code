@@ -1,5 +1,5 @@
-// Git panel data (plan v0.4 M1, backlog 4). Pure data: an injected read function runs the read-only
-// git calls and this module parses their output. No process is spawned here and no DOM is touched.
+// Git panel and Changes data (plan v0.4 M1, backlog 4; ADR-134). Pure data: an injected read function runs the
+// read-only git calls and this module parses their output. No process is spawned here and no DOM is touched.
 // The commit draft is text held as data only. Committing is a carded git_write (M3) and is out of scope.
 import type { GitReadResult, ReadCall } from './git'
 
@@ -120,6 +120,84 @@ export function buildCommitDraft(files: FileChange[]): string {
   const subject = files.length === 1 ? `${verb} ${files[0].path}` : `${verb} ${files.length} files`
   const body = files.map((f) => `- ${f.status} ${f.path} (+${f.added} -${f.deleted})`)
   return `${subject}\n\n${body.join('\n')}`
+}
+
+export type BranchFile = {
+  path: string
+  status: 'modified' | 'added' | 'deleted' | 'type changed' | 'untracked'
+  added: number | null // null: not counted (a binary file, a link, or an untracked file the server did not read)
+  deleted: number | null
+  binary: boolean
+}
+
+export type BranchChanges =
+  | { ok: true; base: string; branch: string | null; files: BranchFile[]; truncated: boolean }
+  | { ok: false; reason: string }
+
+const FALLBACK_BASES = ['origin/main', 'origin/master', 'main', 'master']
+const BRANCH_STATUS: Record<string, BranchFile['status']> = { A: 'added', D: 'deleted', T: 'type changed' }
+
+// Everything that differs from where the branch left the default branch (committed, staged and not staged), then the
+// untracked files. No file is opened here, so those carry no counts.
+export async function loadBranchChanges(read: GitRead): Promise<BranchChanges> {
+  const run = async (call: ReadCall): Promise<GitReadResult> => {
+    try {
+      return await read(call)
+    } catch (e) {
+      return { ok: false, reason: e instanceof Error ? e.message : String(e), sensitive: [] }
+    }
+  }
+  const verify = (rev: string) => run({ sub: 'rev-parse', flags: ['--verify'], revs: [rev] })
+  const [head, where, named] = await Promise.all([
+    verify('HEAD'),
+    run({ sub: 'rev-parse', flags: ['--is-inside-work-tree', '--show-prefix'] }),
+    // origin's default branch. git prints --end-of-options on the line before the name.
+    run({ sub: 'rev-parse', flags: ['--abbrev-ref'], revs: ['origin/HEAD'] }),
+  ])
+  if (!head.ok) return { ok: false, reason: head.reason.includes('single revision') ? 'This repository has no commits yet.' : head.reason }
+  // "true" with an empty prefix: this folder is the root of the work tree. core.worktree in the repository's config
+  // can send git somewhere else, and those files are not this project's to show.
+  if (!where.ok || where.stdout.trim() !== 'true') return { ok: false, reason: where.ok ? 'Open the repository root to see changes. git works on another folder here (core.worktree).' : where.reason }
+  let base = named.ok ? (named.stdout.trim().split('\n').pop() ?? '') : ''
+  for (const rev of FALLBACK_BASES) {
+    if (!base && (await verify(rev)).ok) base = rev
+  }
+  // "^<commit>" lines are the merge bases. With none (an orphan branch, a shallow clone) or several, git cannot
+  // compare, and only what is not committed yet is shown.
+  if (base) {
+    const fork = await run({ sub: 'rev-parse', revs: [`${base}...HEAD`] })
+    if (!fork.ok || fork.stdout.split('\n').filter((l) => l.startsWith('^')).length !== 1) base = ''
+  }
+  base ||= 'HEAD'
+
+  const flags = ['--merge-base', '--no-renames', '--no-color']
+  const [numstat, names, branch, others] = await Promise.all([
+    run({ sub: 'diff', flags: [...flags, '--numstat'], revs: [base] }),
+    run({ sub: 'diff', flags: [...flags, '--name-status'], revs: [base] }),
+    run({ sub: 'branch', flags: ['--show-current'] }),
+    run({ sub: 'ls-files', flags: ['--others', '--exclude-standard', '-z'] }),
+  ])
+  if (!numstat.ok) return { ok: false, reason: `diff: ${numstat.reason}` }
+  if (!names.ok) return { ok: false, reason: `diff: ${names.reason}` }
+  if (!branch.ok) return { ok: false, reason: `branch: ${branch.reason}` }
+  // Too many untracked files to list still leaves the tracked changes true.
+  if (!others.ok && others.reason !== 'output too large') return { ok: false, reason: `ls-files: ${others.reason}` }
+
+  const counts = parseNumstat(numstat.stdout)
+  const files = new Map<string, BranchFile>()
+  for (const line of names.stdout.split('\n')) {
+    const tab = line.indexOf('\t')
+    if (tab < 1) continue
+    const path = unquotePath(line.slice(tab + 1))
+    const n = counts.get(path)
+    const counted = n && !n.binary ? n : null
+    files.set(path, { path, status: BRANCH_STATUS[line[0]!] ?? 'modified', added: counted?.added ?? null, deleted: counted?.deleted ?? null, binary: n?.binary ?? false })
+  }
+  // A file dropped from the index but still on disk is in both lists; it stays listed once.
+  for (const path of others.ok ? others.stdout.split('\0') : []) {
+    if (path && !files.has(path)) files.set(path, { path, status: 'untracked', added: null, deleted: null, binary: false })
+  }
+  return { ok: true, base, branch: branch.stdout.trim() || null, files: [...files.values()], truncated: !others.ok }
 }
 
 // Loads the panel: status (-s -b), branch (--show-current) and diff --numstat, in that order.

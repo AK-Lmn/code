@@ -117,7 +117,7 @@ describe.skipIf(!posix)('a coding turn', () => {
       { tool: 'Read', input: { file_path: at('a.txt') } },
       { tool: 'Edit', input: { file_path: at('a.txt'), old_string: 'blue', new_string: 'green', replace_all: false } },
       { tool: 'Write', input: { file_path: at('src/new.js'), content: 'export {}\n' } },
-      { tool: 'Bash', input: { command: 'echo ran > bash.txt', timeout: 5000, description: 'mark' } },
+      { tool: 'Bash', input: { command: 'echo ran | tee bash.txt', timeout: 5000, description: 'mark' } },
       { text: 'All three done.' },
     ])
     const edit = await a.nextCard()
@@ -129,7 +129,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(write.payload).toMatchObject({ tool: 'Write', args: { path: 'src/new.js', content: 'export {}\n' } })
     await a.decide(write, '/approve')
     const bash = await a.nextCard()
-    expect(bash.payload.args).toMatchObject({ command: 'echo ran > bash.txt', timeout: 5000, description: 'mark' })
+    expect(bash.payload.args).toMatchObject({ command: 'echo ran | tee bash.txt', timeout: 5000, description: 'mark' })
     expect(typeof bash.payload.args.cwd).toBe('string')
     await a.decide(bash, '/approve')
     expect((await turn).status).toBe(201)
@@ -139,8 +139,10 @@ describe.skipIf(!posix)('a coding turn', () => {
     const lines = (await a.transcript(id)).map((m) => `${m.role}: ${m.content}`)
     expect(lines[1]).toContain('signed in with claude.ai')
     expect(lines[1]).toContain('goes to Anthropic')
-    expect(lines.slice(2)).toEqual(['tool: Read a.txt', 'tool: Updated a.txt', 'tool: Wrote src/new.js', 'tool: Ran echo ran > bash.txt', 'assistant: All three done.'])
+    expect(lines.slice(2)).toEqual(['tool: Read a.txt', 'tool: Updated a.txt +1 -1', 'tool: Wrote src/new.js +1', 'tool: Ran echo ran | tee bash.txt', 'assistant: All three done.'])
     expect(readDecisions(dataDir).filter((l) => l.type === 'claude-tool').map((l) => (l.payload as any).decision)).toEqual(['allow', 'allow', 'allow', 'allow'])
+    // Only the command keeps what it printed; file contents stay out of the transcript.
+    expect((await a.transcript(id)).filter((m: any) => m.detail).map((m) => m.content)).toEqual(['Ran echo ran | tee bash.txt'])
 
     const undone = (await (await a.api('/api/undo', 'POST', { task: id })).json()) as { status: string }
     expect(undone.status).toBe('undone')
@@ -157,7 +159,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     // The command line comes from the adapter, the environment from the allow-list.
     const [preflight, main] = jsonl('calls.jsonl')
     expect(preflight.prompt).toBe('preflight')
-    expect(main.args).toEqual(expect.arrayContaining(['--restricted', '--strict-mcp-config', '--permission-prompts', 'none', '--permission-mode', 'manual', '--tools', 'Read,Glob,Grep,Edit,Write,Bash']))
+    expect(main.args).toEqual(expect.arrayContaining(['--restricted', '--strict-mcp-config', '--permission-prompts', 'none', '--permission-mode', 'manual', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite']))
     expect(main.args.join(' ')).not.toMatch(/dangerously|bypassPermissions|acceptEdits|--allowedTools|--bare|--add-dir/)
     expect(main.env.filter((n: string) => /ANTHROPIC|OAUTH/.test(n))).toEqual([])
     expect(readdirSync(join(dataDir, 'claude-agent'))).toEqual([])
@@ -196,7 +198,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(existsSync(at('b.txt'))).toBe(true)
     expect(readDecisions(dataDir).filter((l) => l.type === 'claude-tool').map((l) => (l.payload as any).auto)).toEqual([true, true])
     const main = jsonl('calls.jsonl').at(-1)
-    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash']))
+    expect(main.args).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,Agent,TodoWrite']))
     expect(main.args.join(' ')).not.toMatch(/dangerously|bypass|acceptEdits|--allowedTools/)
     expect(((await (await a.api('/api/undo', 'POST', { task: id })).json()) as any).status).toBe('undone')
     expect(existsSync(at('m.txt'))).toBe(false)
@@ -234,7 +236,7 @@ describe.skipIf(!posix)('a coding turn', () => {
         { tool: 'Write', input: { file_path: at('.claude/settings.json'), content: '{}' } },
         { tool: 'Write', input: { file_path: at('link.txt'), content: 'z' } },
         { tool: 'Bash', input: { command: 'pwd', dangerouslyDisableSandbox: true } },
-        { tool: 'Agent', input: { prompt: 'x' } },
+        { tool: 'Agent', input: { prompt: 'x', isolation: 'worktree' } },
       ])).status,
     ).toBe(201)
     expect(jsonl('results.jsonl').map((r) => r.allowed)).toEqual(Array(7).fill(false))
@@ -251,7 +253,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(res.status).toBe(502)
     expect(((await res.json()) as { error: string }).error).toContain('did not load the approval hooks')
     expect(jsonl('calls.jsonl').map((c) => c.prompt)).toEqual(['preflight'])
-    expect(await a.transcript(id)).toEqual([])
+    expect((await a.transcript(id)).map((m) => m.role)).toEqual(['user', 'assistant'])
   })
 
   test('an extra tool, an MCP server, another permission mode or a foreign plugin stops the run', async () => {
@@ -338,6 +340,18 @@ describe.skipIf(!posix)('a coding turn', () => {
   })
 
   // Bun closes a quiet request after seconds by default; both the hook and the message request must outlive that.
+  test('closing Flisk Code during a turn that ran nothing keeps the message', async () => {
+    const a = app()
+    const id = await a.task()
+    const turn = a.send(id, [{ hang: true } as Step])
+    for (let i = 0; i < 500 && jsonl('calls.jsonl').length < 2; i++) await Bun.sleep(10)
+    await a.s.shutdown()
+    expect((await turn).status).toBe(201)
+    const said = await a.transcript(id)
+    expect(said[0]!.role).toBe('user')
+    expect(said.at(-1)!.content).toBe('Interrupted: Flisk Code was closed.')
+  })
+
   test('a card approved after more than 15 seconds still works', async () => {
     const a = app()
     const turn = a.send(await a.task(), [{ tool: 'Write', input: { file_path: at('slow.txt'), content: 'slow' } }])
@@ -364,5 +378,106 @@ describe('hook listener', () => {
     off()
     expect((await post(auth)).status).toBe(403)
     hooks.stop()
+  })
+})
+
+describe.skipIf(!posix)('the thread contract', () => {
+  test('effort, plan, a running command, deny with a note, allow this exact command, rename, archive and diff', async () => {
+    writeFileSync(at('a.txt'), 'one\ntwo\n')
+    const a = app()
+    const id = await a.task()
+    const summary = async () => ((await (await a.api('/api/tasks')).json()) as { tasks: any[] }).tasks.find((t) => t.id === id)
+    const post = (path: string, body: object) =>
+      fetch(a.s.approval.url + path, {
+        method: 'POST',
+        headers: { origin: a.s.approval.url, 'content-type': 'application/json', 'x-approval-nonce': a.s.approval.secret },
+        body: JSON.stringify({ ...body, nonce: a.s.approval.secret }),
+      })
+    const ids = (c: { approvalId: string; payloadSha256: string }) => ({ approvalId: c.approvalId, payloadSha256: c.payloadSha256 })
+    const steps = [
+      { tool: 'TodoWrite', input: { todos: [{ content: 'Look', status: 'completed' }, { content: 'Change', status: 'pending' }] } },
+      { tool: 'Edit', input: { file_path: at('a.txt'), old_string: 'two', new_string: '2' } },
+      { tool: 'Agent', input: { description: 'look', prompt: 'Use ghp_abcdefghijklmnopqrstuvwxyz0123456789' } },
+      { tool: 'Bash', input: { command: 'sleep 0.4; echo hi' }, parent: 'toolu_agent' },
+      { tool: 'Bash', input: { command: 'sleep 0.4; echo hi' } },
+      { tool: 'Bash', input: { command: 'touch no.txt' } },
+    ]
+    const turn = a.api(`/api/tasks/${id}/messages`, 'POST', { content: JSON.stringify({ steps }), effort: 'high' })
+    const edit = await a.nextCard()
+    expect(await summary()).toMatchObject({ waiting: true, working: true, archived: false })
+    expect((await post('/approve', { ...ids(edit), always: true })).status).toBe(400) // not a command
+    await a.decide(edit, '/approve')
+    const bash = (await a.nextCard()) as any
+    expect(bash.exact).toBe(true)
+    expect((await post('/approve', { ...ids(bash), always: true })).status).toBe(200)
+    let running: any
+    for (let i = 0; i < 100 && !running; i++, await Bun.sleep(5)) running = (await a.transcript(id)).find((m: any) => m.call)
+    expect(running.content).toBe('Ran sleep 0.4; echo hi')
+    expect('detail' in running).toBe(false)
+    expect(running.parent).toBe('toolu_agent')
+    const spawned: any = (await a.transcript(id)).find((m: any) => m.spawn)
+    expect(spawned.detail).toStartWith('Use ')
+    expect(spawned.detail).not.toContain('ghp_abc')
+    // No reply id on the event, so no batch is made up.
+    expect('batch' in spawned).toBe(false)
+    // The second run of the same command needs no card, so the next card is the other command.
+    const other = await a.nextCard()
+    expect(other.payload.args.command).toBe('touch no.txt')
+    expect((await post('/deny', { ...ids(other), note: 'use git status' })).status).toBe(200)
+    expect((await turn).status).toBe(201)
+    expect(existsSync(at('no.txt'))).toBe(false)
+    expect(jsonl('results.jsonl').at(-1).content).toContain('use git status')
+    expect((await a.transcript(id)).filter((m: any) => m.call).map((m: any) => m.detail)).toEqual(['hi', 'hi'])
+    expect(readDecisions(dataDir).filter((l) => l.type === 'exact-command-allow')).toHaveLength(1)
+    const args = jsonl('calls.jsonl').at(-1).args
+    expect(args[args.indexOf('--effort') + 1]).toBe('high')
+    expect(args).toContain('--append-subagent-system-prompt')
+    expect((await summary()).goal.checklist).toEqual([{ id: '1', label: 'Look', done: true }, { id: '2', label: 'Change', done: false }])
+    expect((await a.api(`/api/tasks/${id}/messages`, 'POST', { content: 'x', effort: 'max' })).status).toBe(400)
+
+    expect(await (await a.api(`/api/tasks/${id}`, 'POST', { title: ' Mine ', archived: true })).json()).toMatchObject({ title: 'Mine', archived: true, waiting: false })
+    expect((await a.api(`/api/tasks/${id}`, 'POST', {})).status).toBe(400)
+
+    const diff = (await (await a.api(`/api/diff?task=${id}&path=a.txt`)).json()) as { path: string; diff: string }
+    expect(diff).toEqual({ path: 'a.txt', diff: '--- before\n+++ now\n@@ -1,2 +1,2 @@\n one\n-two\n+2' })
+    for (const path of ['nope.txt', '../a.txt', at('a.txt')]) expect((await a.api(`/api/diff?task=${id}&path=${encodeURIComponent(path)}`)).status).toBe(404)
+    writeFileSync(at('a.txt'), 'token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n')
+    expect(((await (await a.api(`/api/diff?task=${id}&path=a.txt`)).json()) as any).diff).not.toContain('ghp_abc')
+    rmSync(at('a.txt'))
+    symlinkSync(join(fakeDir, 'calls.jsonl'), at('a.txt'))
+    expect((await a.api(`/api/diff?task=${id}&path=a.txt`)).status).toBe(404)
+  })
+
+  test('agents of one reply share a batch, rows are timed and the to-do in progress is marked', async () => {
+    const a = app()
+    const id = await a.task()
+    const turn = a.api(`/api/tasks/${id}/messages`, 'POST', {
+      content: JSON.stringify({
+        steps: [
+          { tool: 'TodoWrite', input: { todos: [{ content: 'Read the code', status: 'in_progress' }, { content: 'Write tests', status: 'pending' }] } },
+          { tool: 'Agent', input: { description: 'still going', prompt: 'x' }, batch: 'msg_1', open: true },
+          { tool: 'Agent', input: { description: 'quick', prompt: 'y' }, batch: 'msg_1' },
+          { tool: 'Bash', input: { command: 'sleep 0.2' } },
+        ],
+      }),
+    })
+    await a.decide(await a.nextCard(), '/approve')
+    expect((await turn).status).toBe(201)
+
+    const rows = (await a.transcript(id)) as any[]
+    const [going, quick] = rows.filter((m) => m.spawn)
+    expect([going.batch, quick.batch]).toEqual(['msg_1', 'msg_1'])
+    const end = (spawn: string) => rows.find((m) => m.parent === spawn && m.done)
+    // No expect.any in toMatchObject here: Bun writes the matcher into the row, which is checked again below.
+    expect(end(quick.spawn).done).toBe('ok')
+    // The open call never answered, so only the end of the run closed it.
+    expect(end(going.spawn)).toMatchObject({ done: 'error', detail: 'Stopped before it answered.' })
+    expect(rows.indexOf(end(going.spawn))).toBeGreaterThan(rows.findIndex((m) => m.call))
+    expect(jsonl('results.jsonl').map((r) => r.tool)).toEqual(['TodoWrite', 'Agent', 'Bash'])
+    const command = rows.find((m) => m.call)
+    expect(command.endedAt - command.at).toBeGreaterThanOrEqual(150)
+    expect(rows.filter((m) => m.role === 'tool').every((m) => typeof m.at === 'number')).toBe(true)
+    const { tasks } = (await (await a.api('/api/tasks')).json()) as { tasks: any[] }
+    expect(tasks.find((t) => t.id === id).goal.checklist).toEqual([{ id: '1', label: 'Read the code', done: false, active: true }, { id: '2', label: 'Write tests', done: false }])
   })
 })

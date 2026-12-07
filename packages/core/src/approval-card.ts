@@ -35,7 +35,7 @@ export interface ApprovalCard {
   readonly diff: CardDiff | null
 }
 
-export interface DiffOp { readonly op: 'add' | 'remove'; readonly line: string }
+export interface DiffOp { readonly op: 'add' | 'remove' | 'same'; readonly line: string }
 
 const asArgs = (args: unknown): Record<string, unknown> =>
   typeof args === 'object' && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {}
@@ -74,7 +74,8 @@ export function lineOps(before: string, after: string): DiffOp[] {
   return middleOps(a.slice(lo, hiA), b.slice(lo, hiB))
 }
 
-function middleOps(a: string[], b: string[]): DiffOp[] {
+// With keepSame the unchanged lines are listed too, for a diff that shows context.
+export function middleOps(a: string[], b: string[], keepSame = false): DiffOp[] {
   const m = a.length
   const n = b.length
   const allChanged = (): DiffOp[] => [
@@ -96,6 +97,7 @@ function middleOps(a: string[], b: string[]): DiffOp[] {
   let j = 0
   while (i < m && j < n) {
     if (a[i] === b[j]) {
+      if (keepSame) ops.push({ op: 'same', line: a[i] })
       i++
       j++
     } else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) {

@@ -1,6 +1,7 @@
 // Tool definitions and the task taint model (ADR-115, rules T1-T5).
 // Pure: no IO. The gate (gate.ts) still makes the auto/card/deny call; this file
 // supplies the schema list the model is sent and the taint input the gate reads.
+import { CONNECTOR_TOOLS } from './connectors'
 import { gate, type Decision, type ToolClass } from './gate'
 import type { ToolSpec } from './provider'
 
@@ -24,6 +25,7 @@ export const TOOLS: readonly ToolDef[] = [
   { name: 'run_command', cls: 'shell', description: 'Run an argv command in the project root.', parameters: P('argv') },
   { name: 'git_write', cls: 'write', description: 'Git write (commit, branch, checkout).', parameters: P('args') },
   { name: 'web_fetch', cls: 'write', description: 'Fetch a URL.', parameters: P('url') },
+  ...CONNECTOR_TOOLS,
 ]
 
 // The model is offered every tool; each W call still reaches the approval step.

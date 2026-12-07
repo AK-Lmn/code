@@ -175,6 +175,15 @@ test('checkMessages keeps only role and content and rejects non-arrays', () => {
   expect(checkMessages([])).toEqual([])
 })
 
+test('checkMessages keeps when a row started and ended and the batch of a subagent', () => {
+  const rows = [
+    { role: 'tool' as const, content: 'Ran bun test', call: 'c1', at: 1, endedAt: 2 },
+    { role: 'tool' as const, content: 'Agent look', spawn: 's1', batch: 'msg_1', at: 3 },
+  ]
+  expect(checkMessages(rows)).toEqual(rows)
+  expect(checkMessages([{ role: 'tool', content: 'x', endedAt: 'soon', batch: 4 }])).toEqual([{ role: 'tool', content: 'x' }])
+})
+
 test('restore reads a transcript for each task independently of listing order', () => {
   const { app, cleanup } = setup()
   try {

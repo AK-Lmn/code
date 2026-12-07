@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, taskListKey, toolLineView, transcriptKey, transcriptRows, truncate, undoCard, relativeTime } from './model.js'
+import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, taskListKey, toolLineView, transcriptKey, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, foldRuns, stepSummary, ago, plainText } from './model.js'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -45,10 +45,11 @@ describe('sidebarTasks', () => {
 
 describe('toolLineView', () => {
   test('a failed or refused call never reads like a success', () => {
-    expect(toolLineView('Updated src/math.js Failed')).toMatchObject({ verb: 'Updated', files: ['math.js'], failed: true, refused: false })
+    expect(toolLineView('Updated src/math.js Failed')).toMatchObject({ verb: 'Updated', files: ['src/math.js'], failed: true, refused: false })
     expect(toolLineView('Not done: Write NEW.md (not approved)')).toMatchObject({ verb: 'Not done', rest: 'Write NEW.md (not approved)', files: [], refused: true })
     expect(toolLineView('Wrote NEW.md')).toMatchObject({ verb: 'Wrote', files: ['NEW.md'], failed: false, refused: false })
     expect(toolLineView('Ran ls Failed')).toMatchObject({ verb: 'Ran', rest: 'ls', failed: true })
+    expect(toolLineView('Updated deep/a.txt +1 -1')).toMatchObject({ files: ['deep/a.txt'], added: '+1', removed: '-1' })
     expect(toolLineView('some output', 'Other')).toMatchObject({ verb: 'Other', rest: 'some output' })
   })
 })
@@ -111,6 +112,7 @@ describe('approvalCards', () => {
   test('summarizes arguments by known keys, then JSON', () => {
     expect(argsSummary({ url: 'https://example.com' })).toBe('https://example.com')
     expect(argsSummary({ path: 'p', argv: ['x'] })).toBe('p')
+    expect(argsSummary({ command: 'echo hello', cwd: '/p' })).toBe('echo hello')
     expect(argsSummary({ n: 1 })).toBe('{"n":1}')
     expect(argsSummary({ big: 'z'.repeat(1000) })).toHaveLength(400)
     const cyclic: Record<string, unknown> = {}
@@ -441,4 +443,138 @@ describe('goalCard render-ready text', () => {
     expect(goalCard({ text: 't', state: 'idle' })?.progress.total).toBe(0)
     expect(goalCard({ text: 't', state: 'idle', checklist: [{ id: '1', label: 'a', done: false }] })?.progress.total).toBe(1)
   })
+})
+
+test('the session start line is a notice, not a model reply', () => {
+  const line = 'Claude Code 2.1.332 on this computer, signed in with claude.ai. Mode: plan. What it reads in this project goes to Anthropic under your own account.'
+  expect(transcriptRows([{ role: 'assistant', content: line }])[0].role).toBe('notice')
+  expect(transcriptRows([{ role: 'assistant', content: 'Claude Code is a tool.' }])[0].role).toBe('assistant')
+})
+
+test('tool lines become call rows with status and line counts', () => {
+  const calls = toolCalls([{ key: 'a', text: 'Updated app.js +3 -1' }, { key: 'b', text: 'Ran bun test Failed' }])
+  expect(calls[0]).toMatchObject({ name: 'Updated', target: 'app.js', status: 'complete', additions: 3, deletions: 1 })
+  expect(calls[1]).toMatchObject({ name: 'Ran', target: 'bun test', status: 'error' })
+})
+
+// ADR-130: subagents.
+test('parallel subagents each keep their own steps and state', () => {
+  const rows = transcriptRows([
+    { role: 'tool', content: 'Agent one', spawn: 'a' },
+    { role: 'tool', content: 'Agent two', spawn: 'b' },
+    { role: 'tool', content: 'Ran ls', parent: 'b' },
+    { role: 'tool', content: 'Read x.ts', parent: 'a' },
+    { role: 'tool', content: '', parent: 'a', done: 'ok', detail: 'found it' },
+    { role: 'assistant', content: 'done' },
+  ])
+  expect(rows.map((r: any) => [r.kind, r.title, r.status, r.steps?.map((s: any) => s.text), r.result])).toEqual([
+    ['agent', 'one', 'complete', ['Read x.ts'], 'found it'],
+    ['agent', 'two', 'running', ['Ran ls'], undefined],
+    ['message', undefined, undefined, undefined, undefined],
+  ])
+})
+
+test('turns fold the work between the ask and the last answer; calls of one kind group', () => {
+  const rows = transcriptRows([
+    { role: 'user', content: 'go', at: 1000 },
+    { role: 'assistant', content: 'looking' },
+    { role: 'tool', content: 'Read a.ts' },
+    { role: 'assistant', content: 'done', at: 182000 },
+  ])
+  const [turn] = turns(rows)
+  expect([turn!.ask!.text, turn!.work.length, turn!.answer[0]!.text, duration(turn!.ms!)]).toEqual(['go', 2, 'done', '3m 1s'])
+  const groups = stepGroups(toolCalls([{ key: '1', text: 'Read a.ts' }, { key: '2', text: 'Explored foo' }, { key: '3', text: 'Wrote a.ts +4' }, { key: '4', text: 'Wrote b.ts +1' }]))
+  expect(groups.map((g) => `${g.verb} ${g.summary}`)).toEqual(['Explored 1 file, 1 search', 'Wrote 2 files'])
+})
+
+test('a command with a call id and no result is running, in a row of its own, and stays findable for the panel', () => {
+  const messages = [
+    { role: 'user', content: 'go' },
+    { role: 'tool', content: 'Ran ls', call: 'c1', detail: '' },
+    { role: 'tool', content: 'Ran sleep 9', call: 'c2' },
+    { role: 'tool', content: 'Agent: look', spawn: 'a' },
+    { role: 'tool', content: 'Ran pwd', parent: 'a' },
+  ]
+  const rows = transcriptRows(messages) as any[]
+  const calls = toolCalls(rows[1].items)
+  expect(calls.map((c: any) => c.running === true)).toEqual([false, true])
+  expect(stepGroups(calls)).toHaveLength(2)
+  expect(ranCommands(rows).map((r) => [r.key, r.cmd, r.running])).toEqual([['m-1', 'ls', false], ['m-2', 'sleep 9', true], ['m-4', 'pwd', false]])
+  expect(ranCommands([...rows, { role: 'user' }]).some((r) => r.running)).toBe(false)
+  expect(matchPath(['src/a.ts', 'b.ts'], 'a.ts')).toBe('src/a.ts')
+})
+
+test('sidebar rows carry the working, waiting and archived marks', () => {
+  expect(sidebarTasks([{ id: 'a', waiting: true, working: true }])[0]).toMatchObject({ waiting: true, working: true, archived: false })
+})
+
+// Parallel execution and Changes.
+test('subagents group by the reply that started them, and neighbours group when no reply is named', () => {
+  const rows = transcriptRows([
+    { role: 'user', content: 'go\nmore', at: 1000 },
+    { role: 'tool', content: 'Agent one', spawn: 'a', batch: 'r1', at: 2000 },
+    { role: 'tool', content: 'Agent two', spawn: 'b', batch: 'r1', at: 2000 },
+    { role: 'tool', content: 'Agent three', spawn: 'c', batch: 'r2', at: 3000 },
+    { role: 'tool', content: '', parent: 'a', done: 'ok', detail: 'ok', at: 5000 },
+  ])
+  const live = parallelRuns(rows, { live: true }).current as any
+  expect([live.ask, live.startedAt, live.ms]).toEqual(['go', 1000, undefined])
+  expect(live.groups.map((g: any) => [g.label, g.done, g.total])).toEqual([['Group 1', 1, 2], ['Group 2', 0, 1]])
+  expect(live.groups[0].agents.map((a: any) => [a.title, a.status, a.ms])).toEqual([['one', 'done', 3000], ['two', 'running', undefined]])
+  const lost = parallelRuns(rows) as any
+  expect([lost.current, lost.finished[0].groups[0].agents.map((a: any) => a.status)]).toEqual([null, ['done', 'no-result']])
+  expect(lost.finished[0].count).toEqual({ running: 0, done: 1, failed: 0 })
+  const unnamed = transcriptRows([
+    { role: 'tool', content: 'Agent one', spawn: 'a' },
+    { role: 'tool', content: 'Agent two', spawn: 'b' },
+    { role: 'assistant', content: 'next' },
+    { role: 'tool', content: 'Agent three', spawn: 'c' },
+  ])
+  expect((parallelRuns(unnamed, { live: true }).current as any).groups.map((g: any) => g.total)).toEqual([2, 1])
+})
+
+test('a command of ten seconds or more stays after it ends, a quicker one does not, and failures are counted', () => {
+  const rows = transcriptRows([
+    { role: 'user', content: 'go' },
+    { role: 'tool', content: 'Ran sleep 30', call: 'c1', detail: '', at: 1000, endedAt: 31000 },
+    { role: 'tool', content: 'Ran ls', call: 'c2', detail: '', at: 1000, endedAt: 10999 },
+    { role: 'tool', content: 'Ran make Failed', call: 'c3', detail: 'x', at: 1000, endedAt: 11000 },
+    { role: 'tool', content: 'Ran sleep 99', call: 'c4', at: 5000 },
+  ])
+  const live = parallelRuns(rows, { live: true }) as any
+  expect(live.commands.map((c: any) => [c.command, c.status, c.startedAt, c.ms])).toEqual([['sleep 99', 'running', 5000, undefined]])
+  expect(live.finished.map((c: any) => [c.command, c.status, c.ms])).toEqual([['make', 'failed', 10000], ['sleep 30', 'done', 30000]])
+  expect(live.failed).toBe(1)
+  expect(parallelRuns(rows).commands).toEqual([])
+})
+
+test('the to-do in progress is kept', () => {
+  const card = goalCard({ text: 't', state: 'running', checklist: [{ id: '1', label: 'a', done: false, active: true }, { id: '2', label: 'b', done: false }] }) as any
+  expect(card.checklist.map((i: any) => i.active)).toEqual([true, undefined])
+})
+
+test('a diff keeps the line numbers of the file on each side, and plain words stay words', () => {
+  const patch = ['diff --git a/x b/x', '--- a/x', '+++ b/x', '@@ -3,3 +3,3 @@ fn', ' keep', '-old', '+new', ' end', '@@ -10 +10,2 @@', ' ten', '+eleven', ''].join('\n')
+  expect(diffSegments(patch).map((s: any) => s.gap ?? [s.start, s.lines.join('|')])).toEqual([
+    '@@ -3,3 +3,3 @@ fn',
+    [3, ' keep'],
+    [4, '-old'],
+    [4, '+new| end'],
+    '@@ -10 +10,2 @@',
+    [10, ' ten|+eleven'],
+  ])
+  expect([diffSegments('Binary files differ'), diffSegments('')]).toEqual([[{ note: 'Binary files differ' }], []])
+  expect([langOf('a/b.mjs'), langOf('README.MD'), langOf('Makefile')]).toEqual(['js', 'md', 'plaintext'])
+})
+
+test('finished steps fold into a line worded from the tools; what failed, was refused or warns stays out of it', () => {
+  const lines = ['Read src/a.js', 'Read src/b.js', 'Ran ls', 'Not done: Bash rm (not approved)', 'Ran make Failed', 'Skill pdf loaded', 'Skill deploy not loaded: it is off', 'web_fetch https://x', 'mcp__docs__search q', 'Not saved to disk: full', 'Updated a.js +1 -1']
+  const runs = foldRuns(toolCalls(lines.map((text, i) => ({ key: `m-${i}`, text })))) as any[]
+  expect(runs.map((r) => [r.fold, r.calls.length])).toEqual([[true, 3], [false, 2], [true, 1], [false, 1], [true, 2], [false, 1], [true, 1]])
+  expect(runs.filter((r) => r.fold).map((r) => stepSummary(r.calls))).toEqual(['Read 2 files, ran a command', 'Loaded the pdf skill', 'Fetched a page, used docs', 'Updated a.js'])
+})
+
+test('a time is said only when it is known, and a reply is read aloud without its Markdown marks', () => {
+  expect([ago(undefined), ago(0), ago(1000, 1500), ago(1000, 121_000), ago(1000, 3_601_000), ago(1000, 172_801_000)]).toEqual(['', '', 'just now', '2 minutes ago', '1 hour ago', '2 days ago'])
+  expect(plainText('## Title\n\n- **bold** `a_b` [link](http://x)\n\n```sh\nrm\n```').split(/\s*\n+\s*/)).toEqual(['Title', 'bold a_b link', 'Code block.'])
 })

@@ -14,25 +14,69 @@ export function toolPrompt(tools: ToolSpec[]): string {
   ].join('\n')
 }
 
-const BLOCK = /(?:```[a-z]*\s*)?<tool>([\s\S]*?)<\/tool>(?:\s*```)?/g
+const BLOCK = /<tool>([\s\S]*?)<\/tool>/
+// Small models get the closing tag wrong (<tool>, <\/tool>, </tool_call>) or leave it out. That is only
+// accepted for a JSON object after a <tool> that starts a line (indented under 4 spaces), with the bad tag
+// ending its line. With no closing tag at all, nothing but other calls may come before it.
+const SLOPPY = /<tool>\s*(\{(?:(?!<\/?tool>)[\s\S])*?\})(?:\s*(?!<\/tool>)(<\\?\/?[ \t]*tool(?:_call)?[ \t]*>)(?=[ \t\r]*(?:```|~~~)?[ \t\r]*(?:\n|$))|(?=\s*(?:```|~~~)?\s*$))/
+const CALL = new RegExp(`${SLOPPY.source}|${BLOCK.source}`, 'g')
+
+// Where the code fence still open at the end of `head` starts. `wraps`: nothing but the fence precedes the call.
+function openFence(head: string): { at: number; wraps: boolean } | null {
+  let open: { at: number; mark: string } | null = null
+  for (const m of head.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gm)) {
+    if (!open) open = { at: m.index, mark: m[1]! }
+    else if (m[1]!.startsWith(open.mark) && !m[2]!.trim()) open = null
+  }
+  return open && { at: open.at, wraps: /^ {0,3}(?:`{3,}|~{3,})[a-z]*\s*$/.test(head.slice(open.at)) }
+}
 
 export function parseTextToolCalls(content: string): { text: string; calls: ToolCall[] } {
   const calls: ToolCall[] = []
   try {
-    const text = String(content ?? '').replace(BLOCK, (whole, body: string) => {
-      if (calls.length >= MAX_TEXT_CALLS) return whole
+    const source = String(content ?? '')
+    let text = ''
+    let done = 0
+    for (const m of source.matchAll(CALL)) {
+      if (calls.length >= MAX_TEXT_CALLS) break
+      const [whole, sloppy, closer, strict] = m
+      const head = source.slice(0, m.index)
+      const fence = openFence(head)
+      const before = text + source.slice(done, fence?.wraps ? fence.at : m.index)
+      // An example (quoted, indented or fenced after other text) is not a call.
+      if (sloppy !== undefined) {
+        if (!/(?:^|\n) {0,3}(?:(?:```|~~~)[a-z]*[ \t]*)?$/.test(head)) continue
+        if (fence && head.slice(0, fence.at).trim()) continue
+        if (!closer && before.trim()) continue
+      }
       try {
-        const j = JSON.parse(body.trim())
-        if (!j || typeof j !== 'object' || typeof j.name !== 'string' || !j.name) return whole
-        const args = j.arguments ?? {}
-        calls.push({ id: `tt_${calls.length + 1}`, name: j.name, args })
-        return ''
-      } catch { return whole }
-    })
-    return { text: text.trim(), calls }
+        const j = JSON.parse((sloppy ?? strict ?? '').trim())
+        if (!j || typeof j !== 'object' || typeof j.name !== 'string' || !j.name) continue
+        calls.push({ id: `tt_${calls.length + 1}`, name: j.name, args: j.arguments ?? {} })
+      } catch { continue }
+      text = before
+      done = m.index + whole.length
+      if (fence?.wraps) done += /^\s*(?:```|~~~)/.exec(source.slice(done))?.[0].length ?? 0
+    }
+    return { text: (text + source.slice(done)).trim(), calls }
   } catch {
     return { text: String(content ?? ''), calls: [] }
   }
+}
+
+export const BROKEN_CALL_NOTE =
+  'The model tried to use a tool, but wrote the request in a broken form, so nothing was run. Ask again, or pick another model.'
+
+// Replaces what is left of an unreadable call with plain words, so the raw block is never shown or saved.
+function hideBroken(text: string): string {
+  const open = /^\s*(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*(?:\{|$))|(?<=^|\n) {0,3}(?:(?:```|~~~)[a-z]*\s*)?<tool>(?=\s*\{\s*"name"\s*:)/g
+  for (const m of text.matchAll(open)) {
+    const head = text.slice(0, m.index + m[0].lastIndexOf('<tool>'))
+    const fence = openFence(head)
+    if (fence && head.slice(0, fence.at).trim()) continue
+    return [head.slice(0, fence?.wraps ? fence.at : head.length).trim(), BROKEN_CALL_NOTE].filter(Boolean).join('\n\n')
+  }
+  return text
 }
 
 type Wire = Msg & { tool_calls?: { id: string; function?: { name?: string } }[] }
@@ -67,8 +111,9 @@ export function withTextTools(inner: Chat): Chat {
   return async ({ messages, tools }) => {
     if (!tools.length) return inner({ messages, tools })
     const r = await inner({ messages: [{ role: 'system', content: toolPrompt(tools) }, ...textHistory(messages)], tools })
-    if (r.toolCalls.length) return r
     const p = parseTextToolCalls(r.text)
-    return p.calls.length ? { ...r, text: p.text, toolCalls: p.calls } : r
+    // A native call wins; a text copy of it is only removed from what the person reads.
+    if (r.toolCalls.length) return { ...r, text: hideBroken(p.text) }
+    return p.calls.length ? { ...r, text: hideBroken(p.text), toolCalls: p.calls } : { ...r, text: hideBroken(r.text) }
   }
 }

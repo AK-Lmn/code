@@ -27,6 +27,8 @@ export interface ChecklistItem {
   readonly id: string
   readonly label: string
   readonly done: boolean
+  /** True while Claude's to-do list says this one is in progress. */
+  readonly active?: boolean
 }
 
 export interface GoalBudget {

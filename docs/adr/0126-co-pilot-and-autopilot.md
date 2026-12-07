@@ -17,7 +17,7 @@ The owner asked for no Plan mode, and for the toggle to offer two ways to work: 
 5. **One confirmation per launch, on the approval origin.** The main origin can only ask (`POST /api/autopilot`), which creates one card there. Until it is approved the server answers `403 autopilot-not-confirmed` to any request that sets or sends `autopilot`. The approval lives in memory only.
 6. **Never the default, never saved.** A new task starts in Co-pilot. A restart forgets the confirmation and every mode. A newly loaded page puts every task back in Co-pilot, a running one included: it goes on and asks before its next change.
 7. **Switching back is immediate.** `POST /api/tasks/:id/mode` is read live, so the next call of a running turn shows a card.
-8. **Reaching the confirmation.** In the macOS app the page can ask the app to open the approvals page in the default browser (it also stays on Shift-Command-A); the page never learns the link. In a browser it is the `approvals:` link in the terminal.
+8. **Reaching the confirmation.** In the macOS app the approvals page shows as a card in a separate native view at the bottom centre of the window; the page can ask for it (also Shift-Command-A) but never learns the link and has no say in where it is drawn. In a browser it is the `approvals:` link in the terminal.
 
 ## Consequences
 

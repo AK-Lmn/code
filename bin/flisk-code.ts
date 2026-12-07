@@ -55,6 +55,9 @@ function launch(argv: string[]): void {
     model: opts.model ?? undefined,
     keyPath: opts.keyFile === null ? undefined : resolve(expandHome(opts.keyFile, homedir())),
     aiLogins: opts.aiLogin === null ? [] : [opts.aiLogin],
+    terminal: opts.terminal,
+    keepThreads: true,
+    mcp: opts.mcp ?? undefined,
   })
   const url = s.url
   const link = `${url}/index.html#${s.session.launchToken ?? ''}`
@@ -62,6 +65,9 @@ function launch(argv: string[]): void {
   console.log(`project: ${projectRoot}`)
   console.log(`one-time launch link (works once; printed to this terminal only): ${link}`)
   console.log(`approvals: ${s.approval.link}  (terminal only; open to approve or deny agent actions)`)
+  if (s.terminal) console.log(`terminal: ${s.terminal.link}  (open once; anyone with this link can run commands as you)`)
+  // Opened first, so the chat tab ends up in front and the Terminal panel is already connected (ADR-127).
+  if (opts.open && s.terminal) openBrowser(s.terminal.link)
   if (opts.open) openBrowser(link)
   else console.log('open the launch link above in your browser to continue')
   // A claude process runs in its own process group, so it must be stopped here: no signal reaches it on its own.

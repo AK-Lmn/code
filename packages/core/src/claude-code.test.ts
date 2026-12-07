@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where } from './claude-code'
+import { checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry } from './claude-code'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
 import { isSecretPath } from './paths'
 
@@ -39,7 +39,7 @@ describe('what runs', () => {
   })
   test('only allow-listed environment names reach claude', () => {
     const env = claudeEnv({ HOME: '/h', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'u', CLAUDE_CODE_SIMPLE: '1', GH_TOKEN: 't' }, '/usr/bin', 'tok')
-    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'DISABLE_AUTOUPDATER', 'FLISK_HOOK_TOKEN', 'HOME', 'PATH'])
+    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'CLAUDE_CODE_ENABLE_TASKS', 'CLAUDE_CODE_ENABLE_TODO_TOOLS', 'DISABLE_AUTOUPDATER', 'FLISK_HOOK_TOKEN', 'HOME', 'PATH'])
   })
   test('the command line never skips permissions, and every hook that can block does', () => {
     const args = claudeArgs({ model: 'haiku', settingsPath: '/s.json', sessionId: 'id', resume: false })
@@ -133,4 +133,34 @@ describe('journal around an outside write', () => {
     expect(existsSync(join(dir, 'journal'))).toBe(true)
     expect(() => settleWrite(dir, 't:2')).toThrow('no journal entry')
   })
+})
+
+describe('one MCP server from the person (ADR-128)', () => {
+  const w = { root: process.cwd(), dataDir: '/tmp/none', maxChars: 200, mcp: 'linear-server' }
+  const init = (tools: string[], name: string) => ({ tools, mcp_servers: [{ name }], permissionMode: 'default', plugins: [] })
+
+  test('every call to that server is carded; another server is refused', () => {
+    expect(decide('mcp__linear-server__list_issues', { q: 'a' }, w)).toEqual({ kind: 'card', target: 'linear-server__list_issues', args: { arguments: '{"q":"a"}' } })
+    expect(decide('mcp__other__list', {}, w).kind).toBe('deny')
+    expect(decide('mcp__linear-server__list_issues', {}, { ...w, mcp: undefined }).kind).toBe('deny')
+  })
+
+  test('only that server may load', () => {
+    expect(checkInit(init(['mcp__linear-server__x'], 'linear-server'), 'linear-server')).toBeNull()
+    expect(checkInit(init([], 'other'), 'linear-server')).toBe('Claude Code loaded an MCP server')
+    expect(checkInit(init([], 'linear-server'))).toBe('Claude Code loaded an MCP server')
+  })
+
+  test('a command server or one with stored headers is refused', () => {
+    const cfg = { projects: { '/p': { mcpServers: { a: { type: 'http', url: 'https://x/mcp' }, b: { type: 'stdio', command: 'sh' }, c: { type: 'http', url: 'https://x', headers: { Authorization: 'k' } } } } } }
+    expect(mcpEntry(cfg, '/p', 'a')).toEqual({ type: 'http', url: 'https://x/mcp' })
+    for (const name of ['b', 'c', 'missing']) expect(() => mcpEntry(cfg, '/p', name)).toThrow()
+  })
+})
+
+test('claude is told to sign the commits it makes', () => {
+  const args = claudeArgs({ model: 'sonnet', settingsPath: 's.json', sessionId: 'id', resume: false })
+  const said = args[args.indexOf('--append-system-prompt') + 1]!
+  expect(said).toContain('Co-Authored-By: Claude Sonnet <noreply@anthropic.com>')
+  expect(said).toContain('Co-Authored-By: Flisk Code <noreply@flisk.si>')
 })

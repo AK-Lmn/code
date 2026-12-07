@@ -1,6 +1,8 @@
 // Executor (session.ts port): dispatches one emitted call by name through the registry. The gate is decideCall
 // from modes.ts, read against the live taint on every call. A 'card' decision is approved by
 // Session.run before this executor is reached, so it runs here. Every failure becomes a result, never a throw.
+import { randomUUID } from 'node:crypto'
+import { isConnector } from '../connectors'
 import { decideCall, TOOLS, type TaintState, type ToolDef } from '../modes'
 import { PathError } from '../paths'
 import { redact } from '../redact'
@@ -58,13 +60,15 @@ function dispatch(opts: ExecutorOptions): Executor {
     if (!entry) return fail(`no executor is registered for tool: ${call.name}`)
 
     // Journal key: one key per emitted call, so undo can address it (ADR-118).
-    const key = `${taskId}:${call.id}`
-    const webTool = call.name === 'web_fetch'
+    // Models reuse call ids (text-mode ones restart in every reply), so each run gets its own suffix.
+    const key = `${taskId}:${call.id}:${randomUUID()}`
+    const webTool = call.name === 'web_fetch' || isConnector(call.name)
     try {
       const r = await entry.run(argsOf(call.args), opts.env, key)
       return r.outsideRoot === true ? { output: r.output, outsideRoot: true } : { output: r.output }
     } catch (e) {
-      const msg = e instanceof ToolError || e instanceof PathError ? e.message : 'tool failed'
+      // A connector's own errors carry a status and fixed words (its adapter).
+      const msg = e instanceof ToolError || e instanceof PathError || (isConnector(call.name) && typeof (e as { status?: unknown }).status === 'number') ? (e as Error).message : 'tool failed'
       return webTool ? { output: JSON.stringify({ ok: false, error: msg }), outsideRoot: true } : fail(msg)
     }
   }

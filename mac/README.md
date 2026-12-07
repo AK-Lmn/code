@@ -1,8 +1,9 @@
 # Flisk Code (macOS)
 
 A native window around the local flisk-code server. The app starts `flisk-code --no-open <project>`, reads the
-one-time launch link from its output and loads it in the window. The approvals page (ADR-105) opens only in your
-default browser, from **Flisk Code, Open approvals**; it never loads in the chat window.
+one-time launch link from its output and loads it in the window. The approvals page (ADR-105) shows as a card at the bottom
+centre of the window while something is waiting. It is a separate native view with its own webview, so the chat page
+cannot reach it.
 
     ./mac/build.sh && open "mac/build/Flisk Code.app"     # dev build: needs swiftc and Bun; runs this checkout
 
@@ -14,6 +15,10 @@ Menu: Choose Project Folder (remembered), Provider settings (base URL, model, ke
 
 Claude (this computer) is off by default. To turn it on (ADR-125): `defaults write sh.flisk.code aiLogin claude`,
 then Restart. `defaults delete sh.flisk.code aiLogin` turns it off again.
+
+The terminal panel and one MCP server are off by default. Turn them on, then Restart:
+`defaults write sh.flisk.code terminal -bool true` and `defaults write sh.flisk.code mcp linear-server`.
+`defaults delete sh.flisk.code terminal` (or `mcp`) turns it off again.
 
 Signing and notarization: set `FLISK_CODE_SIGN_IDENTITY` to a "Developer ID Application: ..." identity for
 `build.sh --release`, then run `mac/notarize.sh` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`.

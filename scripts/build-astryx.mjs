@@ -25,3 +25,13 @@ const css = [
 ]
 writeFileSync('app/web/astryx.css', css.map((f) => readFileSync(f, 'utf8')).join('\n'))
 console.log('built app/web/astryx.js and app/web/astryx.css')
+
+// The terminal page is its own small bundle on its own origin (ADR-127).
+const term = await Bun.build({ entrypoints: ['app/astryx/terminal.ts'], outdir: 'app/web', naming: 'terminal.js', target: 'browser', minify: true })
+if (!term.success) {
+  for (const log of term.logs) console.error(log)
+  process.exit(1)
+}
+const pageCss = 'html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 12px system-ui; } body { padding: 8px; box-sizing: border-box; } #note { padding: 0 0 6px; color: #e0b050; } #link { display: flex; gap: 6px; padding-bottom: 8px; } #link[hidden] { display: none; } #link input { flex: 1; min-width: 0; } #link input, #link button { font: inherit; color: #eee; background: #222; border: 1px solid #444; border-radius: 6px; padding: 5px 8px; }'
+writeFileSync('app/web/terminal.css', `${readFileSync(require.resolve('@xterm/xterm/css/xterm.css'), 'utf8')}\n${pageCss}\n`)
+console.log('built app/web/terminal.js and app/web/terminal.css')

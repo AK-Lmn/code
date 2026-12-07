@@ -28,7 +28,7 @@ export function toTask(summary) {
   const project = typeof summary?.project === 'string' ? summary.project : summary?.project?.name
   return {
     id: String(summary?.id ?? ''),
-    title: goal?.text ?? '',
+    title: summary?.title || goal?.text || '',
     // A finished turn leaves the goal 'running'. The server says whether anything is still working on it.
     state: summary?.working === false && goal?.state === 'running' ? 'idle' : taskState(goal?.state),
     ...(summary?.mode === 'ask' || summary?.mode === 'autopilot' ? { mode: summary.mode } : {}),
@@ -36,6 +36,9 @@ export function toTask(summary) {
     updatedAt: Number(summary?.updatedAt) || 0,
     ...(typeof project === 'string' && project ? { project } : {}),
     ...(summary?.canStop === true ? { canStop: true } : {}),
+    ...(summary?.working === true ? { working: true } : {}),
+    ...(summary?.waiting === true ? { waiting: true } : {}),
+    ...(summary?.archived === true ? { archived: true } : {}),
   }
 }
 
@@ -78,8 +81,8 @@ export function listTasks(fetchImpl) {
   return call(fetchImpl, '/api/tasks').then((r) => (must(r).tasks ?? []).map(toTask))
 }
 
-export function createTask(fetchImpl, { text, mode }) {
-  const body = { goal: { text, budget: GOAL_BUDGET }, mode }
+export function createTask(fetchImpl, { text, mode, effort }) {
+  const body = { goal: { text, budget: GOAL_BUDGET }, mode, ...(effort === undefined ? {} : { effort }) }
   return call(fetchImpl, '/api/tasks', { method: 'POST', body: JSON.stringify(body) }).then(must)
 }
 
@@ -88,12 +91,49 @@ export function listMessages(fetchImpl, taskId) {
   return call(fetchImpl, url).then((r) => must(r).messages ?? [])
 }
 
-// effort is optional ('low' | 'medium' | 'high'). When given it is sent as a body field; the server
-// does not read it yet, so it is ignored there for now.
+// effort is optional ('low' | 'medium' | 'high'). The server passes it to Claude.
 export function sendMessage(fetchImpl, taskId, content, effort) {
   const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
   const body = { content, ...(effort === undefined ? {} : { effort }) }
   return call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then(must)
+}
+
+// Renames ({ title }) or archives ({ archived }) a task.
+export function updateTask(fetchImpl, taskId, patch) {
+  return call(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}`, { method: 'POST', body: JSON.stringify(patch) }).then(must)
+}
+
+// Unified diff of one file the task changed: before the task, against now.
+export function getDiff(fetchImpl, taskId, path) {
+  return call(fetchImpl, `/api/diff?task=${encodeURIComponent(taskId)}&path=${encodeURIComponent(path)}`).then((r) => String(must(r).diff ?? ''))
+}
+
+// Everything the branch changed against its base, then one file's diff (GET /api/changes). A server started before
+// this page was built does not know the route and says "not found" until Flisk Code is restarted.
+const RESTART_FOR_CHANGES = 'Restart Flisk Code to see changes'
+const outdated = (r) => r.status === 404 && r.body?.error === 'not found'
+
+export function getBranchChanges(fetchImpl) {
+  return call(fetchImpl, '/api/changes').then((r) => (outdated(r) ? { ok: false, reason: RESTART_FOR_CHANGES } : must(r)))
+}
+
+export function getBranchDiff(fetchImpl, path) {
+  return call(fetchImpl, `/api/changes?path=${encodeURIComponent(path)}`).then((r) => (outdated(r) ? { path, note: RESTART_FOR_CHANGES } : must(r)))
+}
+
+// Fork and Pin are routes such an older server does not have either.
+const post = (fetchImpl, url, body) => call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then((r) => {
+  if (outdated(r)) throw new ApiError('Restart Flisk Code to use this.', 404)
+  return must(r)
+})
+
+// A new task holding the transcript up to and including message `upTo`.
+export function forkTask(fetchImpl, taskId, upTo) {
+  return post(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}/fork`, { upTo })
+}
+
+export function pinMessage(fetchImpl, taskId, index, pinned) {
+  return post(fetchImpl, `/api/tasks/${encodeURIComponent(taskId)}/pin`, { index, pinned })
 }
 
 // Who answers the approval step for this task from now on, a running turn included.

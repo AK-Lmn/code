@@ -63,7 +63,7 @@ Tool output is truncated to a byte cap. `run_command` keeps up to 1 MB per strea
 
 ### Skills, MCP, subagents, hooks
 
-Not supported. ADR-112 excludes skills from the MVP. There is no MCP client, no subagent runner, and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
+Typing `/name` loads that skill's text from your own `~/.claude/skills` (ADR-129). There is no other skill support. Claude (this computer) can start subagents (ADR-130); other models cannot. Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client, no subagent runner, and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
 
 ### Modes
 
@@ -92,6 +92,12 @@ Undo covers file writes that the journal recorded for a task. It does not revers
 
 The Git panel is read-only. `git_read` is read-only too. `git_write` (commit, branch, checkout) is a write, so it needs approval like any write. Refused flags and repo-config execution keys are refused (ADR-116).
 
+**Changes** ([ADR-134](adr/0134-changes-view-sends-one-files-diff.md)) compares with where your branch left origin's default branch (else `main` or `master`), not with a pull request's base. A rename shows as a delete and an add. Secret and ignored files are not listed, and neither is any file whose name starts with `.env` or `credentials` (`CredentialsForm.tsx` too). The tab says how many were left out for their names, and does not name them; your global gitignore is not read, so extra untracked files can show. A project folder that is not the repository root lists nothing. Binary files, links, very large and minified files show a note instead of text. Only saved keys and known token shapes are masked.
+
+### Parallel execution
+
+What is recorded is which subagents one reply of Claude (this computer) started, and when subagents and commands started and ended. There are no phase names, and no tokens, cost or model per subagent. Stop ends the whole run, not one subagent or command, and a command's output appears when it ends. Threads saved before the times were recorded, and whatever was running when Flisk Code closed, show no duration.
+
 ### Platform
 
 `--open` works on macOS and Linux only. Elsewhere the launcher prints the URL.
@@ -104,3 +110,5 @@ The Git panel is read-only. `git_read` is read-only too. `git_write` (commit, br
 - **Approval residuals.** The second-origin approval and the 0600 key file carry accepted residuals (ADR-105, ADR-106).
 - **`web_fetch`** resolves once, denies private and reserved ranges, pins the IP, and re-checks each redirect (ADR-113).
 - **Reporting.** [SECURITY.md](../SECURITY.md) asks reporters not to open a public issue. Its private reporting channel is still an owner placeholder.
+- **Stop and hosted models.** Stop ends a running command and starts nothing new. A model request already sent is left to end, and its answer is dropped. A `web_fetch` already running ends on its own.
+- **Allowed commands** (ADR-132) match the command line, not what it runs. A shell command that fetches from the network does not count as outside content.

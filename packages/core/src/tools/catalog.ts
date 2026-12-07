@@ -1,5 +1,6 @@
 // Tool registry (ADR-103, ADR-104). Name -> entry with its class (R or W).
 // Pure: no IO. Unknown names resolve to null, so the caller denies them (default-deny).
+import { CONNECTOR_TOOLS } from '../connectors'
 import type { ToolClass } from '../gate'
 import type { ToolSpec } from '../provider'
 
@@ -24,6 +25,7 @@ const ENTRIES: readonly ToolEntry[] = [
   { name: 'run_command', cls: 'shell', description: 'Run an argv command in the project root.', parameters: P('argv') },
   { name: 'git_write', cls: 'write', description: 'Git write (commit, branch, checkout).', parameters: P('args') },
   { name: 'web_fetch', cls: 'write', description: 'Fetch a URL.', parameters: P('url') },
+  ...CONNECTOR_TOOLS,
 ]
 
 export const REGISTRY: ReadonlyMap<string, ToolEntry> = new Map(ENTRIES.map((e) => [e.name, e]))

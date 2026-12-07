@@ -2,8 +2,8 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { autopilotState, call, createTask, describeTurnError, getChanges, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask } from '../web/api.js'
-import { approvalCards, changeSummaryCard, goalCard, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
+import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getChanges, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, pinMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask, updateTask } from '../web/api.js'
+import { approvalCards, changeSummaryCard, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
@@ -11,11 +11,12 @@ import { describeError } from '../web/dom.js'
 import { startNewTask } from '../web/task-start.js'
 
 const REFRESH_MS = 3000
+const NONE = []
 export const DEMO = new URLSearchParams(location.search).get('demo') === '1'
 
 const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
-// The Mac app opens the approvals page in the default browser when asked. This page never sees that link (ADR-105).
+// The Mac app shows the approvals page in a window of its own. This page never sees that link (ADR-105).
 const nativeApprovals = (window as any).webkit?.messageHandlers?.openApprovals
 export const openApprovals = nativeApprovals ? () => nativeApprovals.postMessage('') : null
 
@@ -58,14 +59,19 @@ export function useAgent() {
   const [messages, setMessages] = useState([])
   const [pending, setPending] = useState([])
   const [changes, setChanges] = useState(null)
+  // The task the three above belong to. Another task never shows them, also when its own cannot be loaded.
+  const [shown, setShown] = useState(null)
   const [git, setGit] = useState(null)
   const [undo, setUndo] = useState(null)
-  const [status, setStatus] = useState({ project: '', model: '', hasKey: true })
-  const [notice, setNotice] = useState('')
+  const [status, setStatus] = useState({ project: '', model: '', provider: '', hasKey: true })
+  // An error belongs to the thread it happened in, and does not follow the person to another one.
+  const [notices, setNotices] = useState({})
   // Set while the server this page belongs to is gone. Nothing on screen about modes or running work holds then.
   const [lost, setLost] = useState('')
   const [retry, setRetry] = useState({})
-  const [running, setRunning] = useState(false)
+  // The task a message is on its way to.
+  const [sending, setSending] = useState(null)
+  const sent = (id) => setSending((now) => (now === id ? null : now))
   // The mode for the next new task. A task that exists shows the mode the server holds for it.
   const [newMode, setNewMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'ask')
   // Set while an Autopilot pick waits for its confirmation on the approvals page: { id } of the task, or null for a new one.
@@ -75,6 +81,7 @@ export function useAgent() {
   const [effort, setEffort] = useState(DEMO ? DEMO_COMPOSER.effortValue : 'medium')
   const activeRef = useRef(activeId)
   activeRef.current = activeId
+  const setNotice = useCallback((text, task = activeRef.current) => setNotices((n) => ({ ...n, [task ?? '']: text })), [])
   const busy = useRef(false)
   const again = useRef(false)
   // Last serialized value per polled slice; a setter only runs when the data actually changed.
@@ -94,6 +101,7 @@ export function useAgent() {
       const active = activeRef.current === DEMO_ACTIVE_ID
       setMessages(active ? DEMO_MESSAGES[DEMO_ACTIVE_ID] : [])
       setChanges(active ? DEMO_CHANGES : null)
+      setShown(activeRef.current)
       setGit(buildGitPanelView({ ok: true, branch: DEMO_GIT.branch, files: DEMO_GIT.changes.map((c) => { const f = DEMO_CHANGES.files.find((x) => x.path === c.path); return { path: c.path, status: 'modified', added: f?.added, deleted: f?.removed } }), totals: { added: DEMO_CHANGES.added, deleted: DEMO_CHANGES.removed } }))
       return
     }
@@ -116,10 +124,12 @@ export function useAgent() {
       }
       const gitRes = await call(fetchImpl, '/api/git')
       commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
+      const before = activeRef.current
       const list = await listTasks(fetchImpl)
       setLost('')
       let id = activeRef.current
-      if (id && !list.some((t) => String(t.id) === id)) {
+      // A task opened while the list was on its way (a fork, a new one) may not be in that list yet.
+      if (id && id === before && !list.some((t) => String(t.id) === id)) {
         id = null
         setActiveId(null)
       }
@@ -128,6 +138,7 @@ export function useAgent() {
         commit('messages', [], setMessages)
         commit('pending', [], setPending)
         commit('changes', null, setChanges)
+        commit('shown', null, setShown)
         return
       }
       const [m, p, c] = await Promise.all([listMessages(fetchImpl, id), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
@@ -138,6 +149,7 @@ export function useAgent() {
       commit('messages', m, setMessages)
       commit('pending', p, setPending)
       commit('changes', c, setChanges)
+      commit('shown', id, setShown)
     } catch (err) {
       if (!lostServer(err)) return setNotice(describeError(err))
       setLost(lostServerMessage(err, !!openApprovals))
@@ -163,7 +175,7 @@ export function useAgent() {
     ;(async () => {
       try {
         const r = await call(fetchImpl, '/api/status')
-        if (r?.ok) setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), hasKey: r.body?.hasKey !== false })
+        if (r?.ok) setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? '') })
       } catch {
         /* keep defaults */
       }
@@ -190,7 +202,7 @@ export function useAgent() {
     if (DEMO) return
     try {
       const r = await call(fetchImpl, '/api/status')
-      if (r?.ok) setStatus((s) => ({ ...s, project: String(r.body?.project ?? ''), model: String(r.body?.model ?? '') }))
+      if (r?.ok) setStatus((s) => ({ ...s, project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? '') }))
     } catch {
       /* the label stays as it was */
     }
@@ -232,21 +244,28 @@ export function useAgent() {
   )
 
   const startTask = useCallback(
-    (text) =>
-      DEMO
-        ? Promise.resolve(false)
-        : startNewTask(text, {
-            // Autopilot is picked per task, never carried to the next one.
-            create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode }).then((t) => (setNewMode('ask'), t)),
-            select,
-            // The poll that follows shows the task as working without waiting for the next tick.
-            deliver: (id, goal) => (setTimeout(refresh, 300), sendMessage(fetchImpl, id, goal)),
-            onNotice: setNotice,
-            onRunning: setRunning,
-            onDone: refresh,
-            onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
-          }),
-    [newMode, refresh, select],
+    (text) => {
+      if (DEMO) return Promise.resolve(false)
+      let made = null
+      return startNewTask(text, {
+        // Autopilot is picked per task, never carried to the next one.
+        create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode, effort }).then((t) => {
+          made = String(t.id)
+          setNewMode('ask')
+          setNotice('', null)
+          return t
+        }),
+        select,
+        // The poll that follows shows the task as working without waiting for the next tick.
+        deliver: (id, goal) => (setTimeout(refresh, 300), sendMessage(fetchImpl, id, goal, effort)),
+        // With no task made, the error is about the one that was asked for here.
+        onNotice: (text) => setNotice(text, made ?? activeRef.current),
+        onRunning: (on) => (on ? setSending(made) : sent(made)),
+        onDone: refresh,
+        onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
+      })
+    },
+    [effort, newMode, refresh, select],
   )
 
   const send = useCallback(
@@ -257,9 +276,9 @@ export function useAgent() {
         return startTask(text)
       }
       const id = activeRef.current
-      setRunning(true)
+      setSending(id)
       try {
-        setNotice('')
+        setNotice('', id)
         // "Changes undone" is about the turns before this one.
         setUndo(null)
         setTimeout(refresh, 300)
@@ -274,12 +293,13 @@ export function useAgent() {
         }
         // A lost server has its own line in the composer; the refresh below draws it.
         if (lostServer(err)) refresh()
-        else setNotice(describeTurnError(err))
+        else setNotice(describeTurnError(err), id)
         // Hand the text back to this task's composer, even if the person has moved to another task meanwhile.
-        setRetry((r) => ({ ...r, [id]: text }))
+        // Not after a failed turn (502): the transcript keeps the message.
+        if (err?.status !== 502) setRetry((r) => ({ ...r, [id]: text }))
         return false
       } finally {
-        setRunning(false)
+        sent(id)
       }
     },
     [effort, refresh, startTask],
@@ -295,28 +315,74 @@ export function useAgent() {
     }
   }, [refresh])
 
-  const stop = useCallback(async () => {
-    if (!activeRef.current || DEMO) return
+  // Stopping ends the whole run of that thread: every subagent and command in it.
+  const stopThread = useCallback(async (id) => {
+    if (!id || DEMO) return
     try {
-      await stopTask(fetchImpl, activeRef.current)
+      await stopTask(fetchImpl, id)
       await refresh()
     } catch (err) {
       setNotice(describeError(err))
     }
   }, [refresh])
+  const stop = useCallback(() => stopThread(activeRef.current), [stopThread])
+
+  const update = useCallback(
+    async (id, patch) => {
+      if (DEMO) return
+      try {
+        await updateTask(fetchImpl, id, patch)
+        // An archived task leaves the screen with its row.
+        if (patch.archived === true && activeRef.current === id) select(null)
+        else await refresh()
+      } catch (err) {
+        setNotice(describeError(err))
+      }
+    },
+    [refresh, select],
+  )
+  // Fork opens the new task; Pin shows with the next poll. `index` is the message's place in the transcript.
+  const mark = useCallback(async (change) => {
+    const id = activeRef.current
+    if (!id || DEMO) return
+    try {
+      setNotice('', id)
+      await change(id)
+    } catch (err) {
+      if (lostServer(err)) refresh()
+      else setNotice(describeError(err), id)
+    }
+  }, [refresh])
+  const fork = useCallback((index) => mark(async (id) => select((await forkTask(fetchImpl, id, index)).id)), [mark, select])
+  const pin = useCallback((index, on) => mark(async (id) => { await pinMessage(fetchImpl, id, index, on); await refresh() }), [mark, refresh])
+  const fileDiff = useCallback((path) => (DEMO || !activeRef.current ? Promise.resolve('') : getDiff(fetchImpl, activeRef.current, path)), [])
+  // Everything the branch changed, for the Changes tab. The demo page never asks the server.
+  const branchChanges = useCallback(() => (DEMO ? Promise.resolve({ ok: false, reason: 'The demo has no repository to compare.' }) : getBranchChanges(fetchImpl)), [])
+  const branchDiff = useCallback((path) => (DEMO ? Promise.resolve({ path, note: '' }) : getBranchDiff(fetchImpl, path)), [])
 
   const clearNotice = useCallback(() => setNotice(''), [])
   const clearRetry = useCallback((id) => setRetry((r) => { const { [id]: _gone, ...rest } = r; return rest }), [])
   const active = useMemo(() => tasks.find((t) => String(t.id) === activeId) ?? null, [tasks, activeId])
   const mode = lost ? 'ask' : activeId ? (active?.mode ?? 'ask') : newMode
-  const sidebar = useMemo(() => sidebarTasks(tasks, activeId), [tasks, activeId, clock])
-  const rows = useMemo(() => groupSteps(transcriptRows(messages)), [messages])
-  const approvals = useMemo(() => approvalCards(pending, Date.now()), [pending, clock])
-  const changesCard = useMemo(() => changeSummaryCard(changes), [changes])
+  // A lost server leaves the old task list behind, so no row in it still runs or waits for the person.
+  const sidebar = useMemo(() => sidebarTasks(tasks, activeId).map((t) => (lost ? { ...t, working: false, waiting: false } : t)), [tasks, activeId, lost, clock])
+  const here = shown === activeId
+  const said = here ? messages : NONE
+  const flat = useMemo(() => transcriptRows(said), [said])
+  const rows = useMemo(() => groupSteps(flat), [flat])
+  // A lost server leaves the old task list behind, so nothing in it counts as running.
+  const working = !DEMO && lost === '' && active?.working === true
+  const parallel = useMemo(() => parallelRuns(flat, { live: working }), [flat, working])
+  const otherRunning = useMemo(
+    () => (lost ? [] : tasks.filter((t) => t.working && String(t.id) !== activeId).map((t) => ({ id: String(t.id), title: t.title || 'Untitled task', canStop: t.canStop === true, waiting: t.waiting === true }))),
+    [tasks, activeId, lost],
+  )
+  const approvals = useMemo(() => approvalCards(here ? pending : NONE, Date.now()), [here, pending, clock])
+  const changesCard = useMemo(() => changeSummaryCard(here ? changes : null), [here, changes])
   const goal = useMemo(() => goalCard(active?.goal, active?.state), [active?.goal, active?.state])
   const doc = useMemo(
-    () => (DEMO ? (activeId === DEMO_ACTIVE_ID ? { title: DEMO_DOC.title, sub: DEMO_DOC.sub, markdown: demoMarkdown(DEMO_DOC) } : null) : docFromMessages(active, messages)),
-    [activeId, active, messages],
+    () => (DEMO ? (activeId === DEMO_ACTIVE_ID ? { title: DEMO_DOC.title, sub: DEMO_DOC.sub, markdown: demoMarkdown(DEMO_DOC) } : null) : docFromMessages(active, said)),
+    [activeId, active, said],
   )
   const branch = DEMO ? DEMO_BRANCH_CHIP : git?.branchLabel ?? ''
   const modelLabel = DEMO ? DEMO_COMPOSER.modelLabel : status.model
@@ -330,6 +396,9 @@ export function useAgent() {
       active,
       activeId,
       rows,
+      working,
+      parallel,
+      otherRunning,
       approvals,
       changes: changesCard,
       goal,
@@ -337,11 +406,15 @@ export function useAgent() {
       undo,
       doc,
       status,
-      notice: lost || notice,
+      notice: lost || notices[activeId ?? ''] || '',
       lost: lost !== '',
+      // The transcript of this task never arrived, and cannot now.
+      unread: !here && lost !== '',
+      fork,
+      pin,
       retry,
       clearRetry,
-      running,
+      running: sending !== null && sending === activeId,
       mode,
       setMode,
       confirming: confirming !== null,
@@ -355,8 +428,13 @@ export function useAgent() {
       send,
       undoAll,
       stop,
+      stopThread,
+      update,
+      fileDiff,
+      branchChanges,
+      branchDiff,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, approvals, changesCard, goal, git, undo, doc, status, notice, lost, retry, clearRetry, running, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, clearNotice],
+    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, fileDiff, branchChanges, branchDiff, clearNotice],
   )
 }

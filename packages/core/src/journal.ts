@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 // Pre-image journal for write_file and edit_file, and the append-only decision log (ADR-118).
@@ -40,11 +40,19 @@ const hashFile = (path: string) => {
 
 // Tmp file in the target's own dir, then rename: rename is atomic on one filesystem.
 // An existing file keeps its permission bits: the tmp file is chmod'ed to match before the rename.
-export function writeAtomic(path: string, data: Buffer | string): void {
+// `only` sets the bits instead, for the app's own private files.
+export function writeAtomic(path: string, data: Buffer | string, only?: number): void {
   const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`
   try {
-    const mode = existsSync(path) ? statSync(path).mode & 0o7777 : undefined
-    writeFileSync(tmp, data)
+    const mode = only ?? (existsSync(path) ? statSync(path).mode & 0o7777 : undefined)
+    const fd = openSync(tmp, 'w', only)
+    try {
+      writeFileSync(fd, data)
+      // On disk before the rename, so a power cut cannot leave an empty file under the real name.
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
     if (mode !== undefined) chmodSync(tmp, mode)
     renameSync(tmp, path)
   } catch (e) {

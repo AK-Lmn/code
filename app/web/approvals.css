@@ -19,7 +19,8 @@ h1 { font-size: 1.25rem; font-weight: 500; }
 .card { overflow-wrap: anywhere; }
 .card strong { font-weight: 500; color: var(--text); }
 pre { background: var(--surface-alt); color: var(--text); font-family: var(--mono); font-size: 0.8125rem; padding: 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
-.row { display: flex; gap: 8px; margin-top: 8px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.note { flex: 1 1 240px; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid #333; background: var(--surface-alt); color: var(--text); resize: vertical; }
 button { font: inherit; padding: 6px 16px; border-radius: 6px; border: 1px solid #333; background: var(--surface-alt); color: var(--text); cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
 button.approve { background: var(--approve); color: #fff; border-color: var(--approve); }
@@ -28,3 +29,11 @@ button.deny { background: transparent; color: var(--deny); border-color: var(--d
 .card.autopilot strong { color: #fbbf24; }
 .card.autopilot button.approve { background: #f59e0b; border-color: #f59e0b; color: #1a1205; }
 .card.autopilot button.deny { color: var(--text); border-color: #555; }
+
+/* Inside the Mac app the card sits above the message box, so only the card itself is drawn. */
+.embedded body { background: var(--surface); font-size: 13px; }
+.embedded h1, .embedded #status { display: none; }
+.embedded main { max-width: none; padding: 0; }
+.embedded .card { margin: 0; border: 0; border-radius: 0; }
+.embedded .card + .card { border-top: 1px solid var(--border); }
+.embedded pre { margin: 6px 0; }

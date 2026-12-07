@@ -1,0 +1,42 @@
+{
+  "service": "weather",
+  "kind": "none",
+  "origin": "https://open-meteo.com",
+  "auth": "none",
+  "note": "Open-Meteo: free, no key, no account, no user grant (ADR 0109). The adapter is worker/src/adapters/weather.js. Coordinates are call args for a read and are never logged for kind none. The WEATHER_URL and GEOCODING_URL overrides are https-only platform env for staging.",
+  "platformEnv": ["WEATHER_URL", "GEOCODING_URL"],
+  "capabilities": [
+    {
+      "id": "find_place",
+      "title": "Look up a town (coordinates)",
+      "useWhen": "Use for city coordinates and population (geocoding)",
+      "notFor": "Not for finding shops, businesses, or POIs",
+      "does": "Finds the most populous place whose name matches (Open-Meteo geocoding). Russian spellings of Ukrainian cities are mapped. Returns the name, region (admin1, may be empty), country, latitude, longitude and population, or null when no place matches the minimum population.",
+      "access": "read",
+      "http": "GET https://geocoding-api.open-meteo.com/v1/search?name={name}&count=10",
+      "input": {
+        "name": "the place name, 1 to 120 characters",
+        "minPopulation": "optional, default 0; a guessed word can use 100000 so only cities match"
+      }
+    },
+    {
+      "id": "forecast",
+      "title": "Forecast",
+      "does": "The weather at a point. Returns units (c or f), now (temperature, feels like, sky, wind in km/h and relative humidity as a percent, which may be null), hours (temperatures in local time every third hour for up to the next 24 hours), and days (daily min, max, chance of rain and sky). The sky is a WMO label.",
+      "access": "read",
+      "http": "GET https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}",
+      "input": {
+        "latitude": "-90 to 90",
+        "longitude": "-180 to 180",
+        "units": "c (default) or f",
+        "days": "1 to 7, default 7 (omitted or null). A number outside 1 to 7 is clamped: 0 gives 1, 99 gives 7"
+      },
+      "output": {
+        "units": "c or f, the unit for all temperatures",
+        "now": "{ temp, feelsLike, sky, windKmh, humidity }; humidity is a percent or null",
+        "hours": "list of { time: 'HH:MM', temp } every third hour in local time, up to 24 hours; empty when no hourly data is returned",
+        "days": "list of { date: 'YYYY-MM-DD', min, max, rainPct, sky }"
+      }
+    }
+  ]
+}

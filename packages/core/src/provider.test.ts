@@ -3,7 +3,7 @@ import { mkdtempSync, statSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chat, chatStream, DEFAULT_MAX_TOKENS, InferenceError, MAX_TOKENS_CAP, retryAfterMs } from './provider'
-import { parseTextToolCalls, textHistory, toolPrompt, withTextTools } from './text-tools'
+import { BROKEN_CALL_NOTE, parseTextToolCalls, textHistory, toolPrompt, withTextTools } from './text-tools'
 import { checkResponseModel } from './policy'
 import { loadKey, redact, saveKey } from './keystore'
 
@@ -162,6 +162,34 @@ test('withTextTools: parses text calls, prefers native, converts text-call histo
   expect(h[0]).toEqual({ role: 'assistant', content: 'x\n<tool>{"name":"a","arguments":{"x":1}}</tool>' })
   expect(h[1]).toEqual({ role: 'user', content: 'Tool result for a: res' })
   expect(h[2].role).toBe('tool')
+})
+test('text tools: a wrong or missing closing tag still calls; mentions do not; broken calls are not shown', async () => {
+  const json = '{"name":"web_fetch","arguments":{"url":"https://example.com/?q=bistros"}}'
+  const want = [{ id: 'tt_1', name: 'web_fetch', args: { url: 'https://example.com/?q=bistros' } }]
+  for (const end of ['<tool>', '', '<\\/tool>', '</ tool>', '</tool_call>', '\n<tool>', '\n</tool>'])
+    expect(parseTextToolCalls(`<tool>${json}${end}`)).toEqual({ text: '', calls: want })
+  expect(parseTextToolCalls('```\n<tool>' + json + '\n```').calls).toEqual(want)
+  expect(parseTextToolCalls(`Looking.\n<tool>${json}<tool>\n<tool>${json}</tool>`).calls.length).toBe(2)
+  for (const prose of [
+    `Write <tool>${json} to call it.`,
+    `<tool>${json}<tool> is wrong.`,
+    `<tool>${json}\nThat was an example.`,
+    `> <tool>${json}`,
+    `Example:\n\`\`\`\n<tool>${json}\n\`\`\``,
+    'The <tool> tag wraps a call.',
+    `The last line is:\n<tool>${json}`,
+    `The file says:\n\n    <tool>${json}<tool>`,
+    `Example:\n~~~\n<tool>${json}<tool>\n~~~`,
+  ]) expect(parseTextToolCalls(prose).calls).toEqual([])
+  for (const end of ['<tool>', '</tool>'])
+    expect(parseTextToolCalls(`\`\`\`sh\nls\n\`\`\`\n<tool>${json}${end}`)).toEqual({ text: '```sh\nls\n```', calls: want })
+  expect(parseTextToolCalls('```json\n<tool>' + json + '<tool>\n```')).toEqual({ text: '', calls: want })
+  const tools = [{ name: 'web_fetch', description: 'd', parameters: {} }]
+  const run = async (text: string) => (await withTextTools(async () => ({ text, toolCalls: [], model: 'm' }))({ messages: [], tools })).text
+  for (const broken of ['<tool>{"name":"web_fetch","argum', "<tool>{'name':'web_fetch'}</tool>", '<tool>'])
+    expect(await run(broken)).toBe(BROKEN_CALL_NOTE)
+  expect(await run('Sure.\n<tool>{"name":"web_fetch",<tool>')).toBe(`Sure.\n\n${BROKEN_CALL_NOTE}`)
+  expect(await run('The <tool> tag wraps a call.')).toBe('The <tool> tag wraps a call.')
 })
 test('Retry-After on 429 and 503 is honored up to the cap; absent or past values use backoff', async () => {
   const waits: number[] = []

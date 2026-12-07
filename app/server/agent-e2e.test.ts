@@ -1,3 +1,4 @@
+import { printed } from './agent-runtime'
 // End-to-end over HTTP: the real index.ts server, the agent loop, the executor, the journal and the approval
 // origin. Inference is a scripted fake fetch. No network, no real key.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
@@ -205,4 +206,10 @@ describe('guard and static UI over the same server', () => {
     expect(withToken.status).toBe(200)
     expect(await withToken.text()).toContain('<title>flisk-code</title>')
   })
+})
+
+test('a command row shows what it printed, not the result JSON', () => {
+  expect(printed('{"ok":true,"code":0,"stdout":"a.txt\\n","stderr":""}')).toEqual({ text: 'a.txt', failed: false })
+  expect(printed('{"ok":true,"code":2,"stdout":"","stderr":"no"}')).toEqual({ text: 'no\nexit 2', failed: true })
+  expect(printed('error: nope')).toEqual({ text: 'error: nope', failed: true })
 })

@@ -3,22 +3,39 @@
 // looking like what was asked for. This module never reads Claude's credentials and never runs its login.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { checkInit, claudeArgs, claudeEnv, decide, hookSettings, INIT_MODE, readDefinition, toolLine, versionAtLeast, type Where } from '../../packages/core/src/claude-code'
+import { checkInit, claudeArgs, claudeEnv, decide, hookSettings, INIT_MODE, mcpEntry, readDefinition, toolLine, versionAtLeast, type Where } from '../../packages/core/src/claude-code'
 import { appendDecision, beginWrite, heldWrites, settleWrite } from '../../packages/core/src/journal'
 import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
 import type { ToolCall } from '../../packages/core/src/provider'
 import { redact } from '../../packages/core/src/redact'
 import type { Message } from '../../packages/core/src/session'
+import type { Mode } from '../../packages/core/src/gate'
+import type { ChecklistItem } from '../../packages/core/src/goal'
+import type { Effort } from '../../packages/core/src/policy'
 import { startHookServer, type HookDecision, type HookServer } from './agent-hook'
 import { CARD_MAX_CHARS } from './approval'
+
+// A tool_result carries a string or a list of text blocks.
+const resultText = (content: unknown): string =>
+  (typeof content === 'string' ? content : Array.isArray(content) ? content.map((c) => String((c as { text?: unknown })?.text ?? '')).join('\n') : '').trim()
+
+// Claude's to-do tool sends the whole list each time.
+function planOf(input: unknown, clean: (s: string) => string): ChecklistItem[] {
+  const todos = (input as { todos?: unknown })?.todos
+  return (Array.isArray(todos) ? todos : []).slice(0, 100).flatMap((t, i) => {
+    const label = clean(String(t?.content ?? '')).trim().slice(0, 500)
+    return label ? [{ id: String(i + 1), label, done: t?.status === 'completed', ...(t?.status === 'in_progress' ? { active: true } : {}) }] : []
+  })
+}
 
 export const RUN_TIMEOUT_MS = 30 * 60 * 1000
 const PREFLIGHT_TIMEOUT_MS = 60_000
 const KILL_GRACE_MS = 3_000
 const MAX_LINE_CHARS = 20_000_000
+const INTERRUPTED = 'Interrupted: Flisk Code was closed.'
 const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off'
 
 /** A failure with a sentence that is safe to show: no token, no credential, no raw program output beyond a result line. */
@@ -36,9 +53,15 @@ export interface ClaudeTurn {
   /** Claude Code's session for this task. `started` turns true once Claude has answered in it. */
   session: { id: string; started: boolean }
   prompt: string
+  mode: Mode
+  effort?: Effort
   say(message: Message): void
-  /** 'auto' means Autopilot answered the approval step itself (ADR-126). */
-  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto'>
+  /** A message already said was updated in place. */
+  changed(): void
+  /** Claude's to-do list, as it is now. */
+  plan(items: ChecklistItem[]): void
+  /** 'auto' means Autopilot answered the approval step itself (ADR-126). `{ note }` is a refusal with what to do instead. */
+  approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string }>
   /** Aborted by the Stop button. */
   signal: AbortSignal
 }
@@ -54,15 +77,21 @@ export interface ClaudeOpts {
   bin?: string
   timeoutMs?: number
   knownKeys?: () => readonly string[]
+  /** Name of one of the person's own MCP servers to hand to claude in Co-pilot mode (--mcp, ADR-128). */
+  mcp?: string
 }
 
 type Event = Record<string, any>
 
 export function createClaudeAgent(o: ClaudeOpts) {
+  // Plan mode changes nothing, and Flisk cannot tell a server's reads from its writes, so it gets no server there.
+  const mcpFor = (t: ClaudeTurn) => (t.mode === 'autopilot' ? undefined : o.mcp)
+  const mcpArgs = (t: ClaudeTurn, settingsPath: string) => (mcpFor(t) ? { mcpConfig: `${settingsPath}.mcp` } : {})
   const definition = readDefinition(o.definition)
   const children = new Set<ChildProcess>()
   const openPaths = new Map<string, string>() // real path -> journal key of a write that has not reported back
   let hooks: HookServer | null = null
+  let closing = false // shutdown(): a turn cut off by it keeps its message and steps
 
   const home = o.env.HOME ?? homedir()
   const searchPath = (): string => {
@@ -192,7 +221,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   // Settings that fail validation are dropped silently, hooks and all. So the same command line is first run with a
   // prompt the hook blocks: no request is sent to the model unless the hooks are missing, and then it is stopped.
-  async function preflight(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn): Promise<void> {
+  async function preflight(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, version: string): Promise<void> {
     const token = randomBytes(32).toString('hex')
     let hooked = false
     let checked = false
@@ -204,14 +233,14 @@ export function createClaudeAgent(o: ClaudeOpts) {
       pre: async () => ({ decision: 'deny', reason: 'preflight' }),
     })
     try {
-      const args = claudeArgs({ model, settingsPath, sessionId: randomUUID(), resume: false })
+      const args = claudeArgs({ model, settingsPath, sessionId: randomUUID(), resume: false, version, ...mcpArgs(t, settingsPath) })
       const r = await launch(bin, args, claudeEnv(o.env, searchPath(), token), 'preflight', (line) => {
         const ev = eventOf(line)
         if (ev?.type === 'assistant' && !hooked) return NO_HOOKS
         if (ev?.type === 'result' && ev.num_turns !== 0) return NO_HOOKS
         if (ev?.type !== 'system' || ev.subtype !== 'init') return null
         checked = true
-        return hooked ? checkInit(ev) : NO_HOOKS
+        return hooked ? checkInit(ev, mcpFor(t)) : NO_HOOKS
       }, t.signal, PREFLIGHT_TIMEOUT_MS)
       if (t.signal.aborted) return
       if (r.failure !== null) throw new AgentError(`${r.failure}.`)
@@ -222,14 +251,14 @@ export function createClaudeAgent(o: ClaudeOpts) {
   }
 
   async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string }): Promise<string> {
-    const where: Where = { root: o.root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS }
+    const where: Where = { root: o.root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t) }
     const clean = (s: string) => redact(s, o.knownKeys?.() ?? [])
     const token = randomBytes(32).toString('hex')
     const sessionId = t.session.id
     const over = new AbortController()
     const seen = new Set<string>()
     const allowed = new Set<string>()
-    const uses = new Map<string, { name: string; input: unknown }>()
+    const uses = new Map<string, { name: string; input: unknown; parent?: string }>()
     const refusals = new Map<string, string>()
     const writes = new Map<string, { path: string; key: string }>()
     let hooked = false
@@ -238,6 +267,14 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let lastText = ''
     let unapproved = false
     let acted = false // an approved write or command: something in the project may have changed
+    const running = new Set<string>() // subagents that have not answered yet
+    const commands = new Map<string, Message>() // rows of shell commands that have not answered yet
+    // Updated in place: the transcript holds this same object.
+    const ended = (id: string, patch: Partial<Message>) => {
+      Object.assign(commands.get(id)!, patch, { endedAt: Date.now() })
+      commands.delete(id)
+      t.changed()
+    }
     const resumed = t.session.started
 
     const log = (tool: string, id: string, decision: string, detail: string, auto = false) =>
@@ -275,6 +312,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         const args = tool === 'Bash' ? { ...v.args, cwd: String(body.cwd ?? o.root) } : v.args
         const yes = await t.approve({ id, name: tool, args }, left)
         if (left.aborted) return no('nobody is waiting for this call any more')
+        if (typeof yes === 'object') return no(`the person did not approve it. They said what to do instead: ${yes.note}`)
         if (!yes) return no('the person did not approve it, or the approval expired')
         const path = v.write?.path
         for (let i = 0; path && openPaths.has(path) && i < 60; i++) await Bun.sleep(50)
@@ -295,6 +333,12 @@ export function createClaudeAgent(o: ClaudeOpts) {
       }
       allowed.add(id)
       log(tool, id, 'allow', v.target, auto)
+      if (tool === 'Bash') {
+        const parent = uses.get(id)?.parent
+        const row: Message = { role: 'tool', content: clean(toolLine(tool, body.tool_input, o.root)), call: id, ...(parent ? { parent } : {}) }
+        commands.set(id, row)
+        t.say(row)
+      }
       return { decision: 'allow', reason: 'allowed by Flisk Code' }
     }
 
@@ -303,7 +347,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (!ev) return null
       if (ev.type === 'system' && ev.subtype === 'init') {
         if (!hooked) return NO_HOOKS
-        const problem = checkInit(ev)
+        const problem = checkInit(ev, mcpFor(t))
         if (problem) return problem
         started = true
         const source = String(ev.apiKeySource ?? 'none').slice(0, 40)
@@ -317,14 +361,37 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (ev.type === 'result') result = ev
       if (ev.type !== 'assistant' && ev.type !== 'user') return null
       if (!started) return 'Claude Code answered before it reported its tools'
+      // Set on everything a subagent says or does: the tool call that started it.
+      const parent = typeof ev.parent_tool_use_id === 'string' ? ev.parent_tool_use_id : undefined
       for (const block of Array.isArray(ev.message?.content) ? (ev.message.content as Event[]) : []) {
         if (ev.type === 'assistant') {
-          t.session.started = true
-          if (block.type === 'text' && String(block.text).trim() !== '') {
+          if (!t.session.started) {
+            // Saved at once: after a crash the next turn must resume this session, not create it.
+            t.session.started = true
+            t.changed()
+          }
+          if (!parent && block.type === 'text' && String(block.text).trim() !== '') {
             lastText = clean(String(block.text))
             t.say({ role: 'assistant', content: lastText })
           }
-          if (block.type === 'tool_use') uses.set(String(block.id), { name: String(block.name), input: block.input })
+          if (block.type === 'tool_use') {
+            const id = String(block.id)
+            uses.set(id, { name: String(block.name), input: block.input, parent })
+            // The hook can get here before this line does.
+            const row = commands.get(id)
+            if (row && parent) {
+              row.parent = parent
+              t.changed()
+            }
+            // Shown as soon as it starts, so running subagents are visible.
+            if (block.name === 'Agent') {
+              running.add(id)
+              const asked = clean(String(block.input?.prompt ?? '')).slice(0, 8000)
+              // Agents started by one reply share its id, so the page can show them as one group.
+              const batch = typeof ev.message.id === 'string' ? { batch: ev.message.id } : {}
+              t.say({ role: 'tool', content: clean(toolLine('Agent', block.input, o.root)), spawn: id, ...(asked ? { detail: asked } : {}), ...batch })
+            }
+          }
         } else if (block.type === 'tool_result') {
           const id = String(block.tool_use_id)
           const use = uses.get(id)
@@ -338,7 +405,23 @@ export function createClaudeAgent(o: ClaudeOpts) {
           // Without an allow the call never ran. With one it ran and failed.
           const refused = ran || allowed.has(id) ? undefined : (refusals.get(id) ?? 'Claude Code did not run it')
           const failed = !ran && refused === undefined ? ' Failed' : ''
-          if (use && use.name !== 'EndConversation') t.say({ role: 'tool', content: clean(toolLine(use.name, use.input, o.root, refused)) + failed })
+          if (use?.name === 'Agent') {
+            running.delete(id)
+            // Claude Code appends its own bookkeeping (an agent id and usage) to the answer.
+            const said = clean(refused ?? resultText(block.content).split(/\n+agentId: /)[0]!).slice(0, 8000)
+            t.say({ role: 'tool', content: '', parent: id, done: ran ? 'ok' : 'error', ...(said ? { detail: said } : {}) })
+            continue
+          }
+          if (use?.name === 'TodoWrite' && ran) {
+            if (!parent) t.plan(planOf(use.input, clean))
+            continue
+          }
+          // Command output and error text only: file contents are not copied into the transcript.
+          const printed = use?.name === 'Bash' || !ran ? clean(resultText(block.content)).slice(0, 8000) : ''
+          if (!use || use.name === 'EndConversation') continue
+          const row = { content: clean(toolLine(use.name, use.input, o.root, refused)) + failed, ...(parent ? { parent } : {}) }
+          if (commands.has(id)) ended(id, { ...row, detail: printed })
+          else t.say({ role: 'tool', ...row, ...(printed ? { detail: printed } : {}) })
         }
       }
       return null
@@ -354,12 +437,15 @@ export function createClaudeAgent(o: ClaudeOpts) {
     })
     let end: { code: number | null; failure: string | null }
     try {
-      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed })
+      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, ...mcpArgs(t, settingsPath) })
       end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), t.prompt, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS)
     } finally {
       over.abort()
       off()
       for (const id of [...writes.keys()]) settle(id)
+      // Stopped or failed: no command or subagent is left showing as running.
+      for (const [id, row] of commands) ended(id, { content: `${row.content} Failed`, detail: 'Stopped before it finished.' })
+      for (const id of running) t.say({ role: 'tool', content: '', parent: id, done: 'error', detail: 'Stopped before it answered.' })
       // A session Claude never answered in may or may not exist on disk; a fresh id is safe either way.
       if (!t.session.started) t.session.id = randomUUID()
     }
@@ -375,12 +461,12 @@ export function createClaudeAgent(o: ClaudeOpts) {
       return lastText || said
     }
     const stopped = t.signal.aborted
-    // Nothing ran: fail the turn, so the message goes back to the composer and is not part of Claude's session either.
-    if (!stopped && !unapproved && allowed.size === 0) {
+    // Nothing ran: fail the turn. The message goes to Claude again with the next one.
+    if (!closing && !stopped && !unapproved && allowed.size === 0) {
       if (!resumed) Object.assign(t.session, { id: randomUUID(), started: false })
       throw new AgentError(`${problem}.`)
     }
-    const note = `${stopped ? 'Stopped by you.' : `Claude stopped: ${problem}.`}${acted ? ' Anything already changed stays; Undo restores edited files, not what commands did.' : ''}`
+    const note = `${closing ? INTERRUPTED : stopped ? 'Stopped by you.' : `Claude stopped: ${problem}.`}${acted ? ' Anything already changed stays; Undo restores edited files, not what commands did.' : ''}`
     t.say({ role: 'assistant', content: note })
     return note
   }
@@ -406,11 +492,27 @@ export function createClaudeAgent(o: ClaudeOpts) {
     const settingsPath = join(settingsDir, `${randomUUID()}.json`)
     writeFileSync(settingsPath, JSON.stringify(hookSettings(hooks.port)), { mode: 0o600 })
     try {
-      await preflight(bin, hooks, settingsPath, model, t)
+      const mcp = mcpFor(t)
+      if (mcp) {
+        let entry
+        try {
+          entry = mcpEntry(JSON.parse(readFileSync(join(String(o.env.HOME), '.claude.json'), 'utf8')), safeReal(o.root), mcp)
+        } catch (e) {
+          throw new AgentError(`${(e as Error).message}.`)
+        }
+        writeFileSync(`${settingsPath}.mcp`, JSON.stringify({ mcpServers: { [mcp]: entry } }), { mode: 0o600 })
+      }
+      await preflight(bin, hooks, settingsPath, model, t, info.version)
       if (t.signal.aborted) return stopped()
       return await work(bin, hooks, settingsPath, model, t, info)
+    } catch (e) {
+      // Closed before anything ran: say it was closed, not that it failed.
+      if (!closing) throw e
+      t.say({ role: 'assistant', content: INTERRUPTED })
+      return INTERRUPTED
     } finally {
       rmSync(settingsPath, { force: true })
+      rmSync(`${settingsPath}.mcp`, { force: true })
     }
   }
 
@@ -420,6 +522,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     run,
     /** Stops every claude process this server started, then the hook listener. */
     async shutdown(): Promise<void> {
+      closing = true
       for (const child of children) kill(child)
       for (let i = 0; children.size > 0 && i < 60; i++) await Bun.sleep(50)
       killAllNow()

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { chat, type Msg } from '../../packages/core/src/provider'
+import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
@@ -12,18 +12,23 @@ import { createAgentRuntime } from './agent-runtime'
 import { AgentError, createClaudeAgent } from './claude-agent'
 import claudeLocal from '../connectors/claude-local.json'
 import { createAgentRoutes } from './routes-agent'
+import { listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
+import { startTerminal } from './terminal'
 import { serveFile, staticFor } from './static'
-import { handleGit } from './routes-git'
+import { handleChanges, handleGit } from './routes-git'
 import { AGENT_NOTE, CLAUDE_MODELS, defaultSettings, listCatalog, listModels, loadSettings, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
 
 export interface Deps {
   keyPath?: string
+  skillsDir?: string
   dataDir?: string
   baseUrl?: string
   model?: string
   fetch?: typeof fetch
   /** AI logins the person turned on at launch (--ai-login). "claude" adds Claude (this computer). Off by default. */
   aiLogins?: readonly string[]
+  /** --mcp <name>: one of the person's own MCP servers, handed to Claude (this computer) in Co-pilot mode (ADR-128). */
+  mcp?: string
   /** Overrides for tests: the program to run, where PATH and HOME come from, and the run time limit. */
   claude?: { bin?: string; env?: Record<string, string | undefined>; timeoutMs?: number }
   approvalTtlMs?: number
@@ -32,6 +37,10 @@ export interface Deps {
   /** Port for the approval origin; 0 picks a free one. */
   approvalPort?: number
   approvalPollMs?: number
+  /** The person's own shell on its own origin (ADR-127). Off by default. */
+  terminal?: boolean
+  /** Keep threads across restarts (ADR-131). The launcher turns it on. */
+  keepThreads?: boolean
 }
 
 const HEADERS = {
@@ -76,25 +85,36 @@ export function start(port = 0, deps: Deps = {}) {
     const key = loadKey(p.keyPath)
     if (!key) return Promise.reject(Object.assign(new Error('no key'), { code: 'no-key' }))
     if (!p.model) return Promise.reject(new Error('choose a model'))
-    return chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch })
+    return chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000 })
   })
   // Claude (this computer) is not a chat backend: the person's own claude runs the whole turn (ADR-125).
   const claude = claudeOn
     ? createClaudeAgent({
         definition: claudeLocal,
+        mcp: deps.mcp,
         root: deps.projectRoot ?? process.cwd(),
         dataDir,
         env: deps.claude?.env ?? process.env,
         bin: deps.claude?.bin,
         timeoutMs: deps.claude?.timeoutMs,
-        knownKeys: () => { const k = safeKey(); return k ? [k] : [] },
+        knownKeys: () => savedKeys(),
       })
     : null
+  const skillsDir = deps.skillsDir ?? join(homedir(), '.claude', 'skills')
+  // Every provider's key file, so no saved key is written out or shown.
+  const keyPaths = [...new Set([keyPath, ...PRESETS.filter((p) => !p.agent).map((p) => keyPathFor(p.keyFile))])]
+  const savedKeys = (): string[] => keyPaths.flatMap((path) => {
+    try { return loadKey(path) || [] } catch { return [] }
+  })
   const runtime = createAgentRuntime({
+    keyPath,
+    moreKeyPaths: keyPaths.slice(1),
     chat: chatFn,
     root: deps.projectRoot ?? process.cwd(),
     dataDir,
     approvals: approval,
+    skillsDir,
+    keepThreads: deps.keepThreads,
     approvalTtlMs: deps.approvalTtlMs,
     pollMs: deps.approvalPollMs,
     external: () => {
@@ -105,38 +125,54 @@ export function start(port = 0, deps: Deps = {}) {
       return (turn) => claude.run(model, turn)
     },
   })
-  // Key read for redaction only; a missing or unreadable key file redacts nothing extra.
-  const safeKey = (): string | null => {
-    try { return loadKey(keyPath) } catch { return null }
-  }
   const agent = createAgentRoutes({
     openSession: runtime.openSession,
+    restore: runtime.restore,
+    fork: runtime.fork,
     goal: { createGoal, start: startGoal },
     undo: runtime.undo,
     approvals: { status: approval.status },
     autopilot: { state: approval.autopilot, request: approval.requestAutopilot },
     journalDir: dataDir,
+    knownKeys: () => savedKeys(),
     projectRoot: deps.projectRoot ?? process.cwd(),
     runTurn: runtime.runTurn,
-    log: (line) => console.error(redact(line, safeKey())),
+    log: (line) => console.error(savedKeys().reduce((out, k) => redact(out, k), line)),
   })
+
+  const terminal = deps.terminal
+    ? startTerminal({ secret: randomBytes(24).toString('hex'), cwd: deps.projectRoot ?? process.cwd(), chatPort: () => opts.port })
+    : null
+  // The chat page may frame the terminal origin and nothing else new.
+  const pageHeaders = terminal ? { ...HEADERS, 'content-security-policy': `${HEADERS['content-security-policy']}; frame-src ${terminal.url}` } : HEADERS
 
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
     async fetch(req, srv) {
       const { pathname } = new URL(req.url)
-      const pub = await staticFor(req, pathname, opts.port, HEADERS)
+      const pub = await staticFor(req, pathname, opts.port, pageHeaders)
       if (pub) return pub
       // One-time launch token -> HttpOnly SameSite=Strict cookie. Host and Origin are checked inside exchange().
       if (pathname === '/session' && req.method === 'POST') return cookies.exchange(req)
       const denied = guard(req, opts)
       if (denied) return denied
       // A turn waits for approval cards and a long run: Bun would close the quiet request after seconds.
-      if (req.method === 'POST' && pathname.endsWith('/messages')) srv.timeout(req, 0)
+      if (req.method === 'POST' && pathname.endsWith('/messages')) {
+        srv.timeout(req, 0)
+        // A remote skill has to be in memory before the message is appended (ADR-129).
+        const sent = await req.clone().json().catch(() => null) as { content?: unknown } | null
+        if (typeof sent?.content === 'string' && wantsRemote(sent.content, skillsDir)) await loadRemote(deps.fetch)
+      }
       const routed = await agent(req)
       if (routed) return routed
       try {
+        if (pathname === '/api/skills' && req.method === 'GET') {
+          const own = listSkills(skillsDir).map((s) => ({ ...s, source: 'local' }))
+          const names = new Set(own.map((s) => s.name))
+          const far = (await loadRemote(deps.fetch)).filter((s) => !names.has(s.name))
+          return json({ skills: [...own, ...far.map((s) => ({ name: s.name, description: s.description, source: REMOTE_SOURCE }))] })
+        }
         if (pathname === '/api/status' && req.method === 'GET') {
           const a = activeProvider()
           const providers = offered.map((preset) => ({
@@ -148,7 +184,7 @@ export function start(port = 0, deps: Deps = {}) {
             hasKey: preset.agent ? claude!.installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS } : {}),
           }))
-          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, project: basename(deps.projectRoot ?? process.cwd()) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, project: basename(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         if (pathname === '/api/key' && req.method === 'PUT') {
           const body = (await jsonObject(req)) as { key?: unknown; provider?: unknown } | null
@@ -206,7 +242,8 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
         if (pathname === '/api/git') return handleGit(req, opts, { repo: deps.projectRoot ?? process.cwd() })
-        if (pathname === '/') return serveFile('astryx.html', HEADERS)
+        if (pathname === '/api/changes') return handleChanges(req, opts, { repo: deps.projectRoot ?? process.cwd(), knownKeys: savedKeys })
+        if (pathname === '/') return serveFile('astryx.html', pageHeaders)
         return json({ error: 'not found' }, 404)
       } catch (e) {
         let msg = (e as Error).message
@@ -224,8 +261,10 @@ export function start(port = 0, deps: Deps = {}) {
     /** session.launchToken goes in the URL fragment only; POST /session with {token} exchanges it once for the cookie. */
     session: cookies,
     approval: { server: approval.server, url: approval.url, secret: approvalSecret, link: approvalsLink },
-    /** Stops any claude process this server started. */
-    shutdown: async () => { await claude?.shutdown() },
+    /** The link goes to the launcher's terminal only, like the approvals link. */
+    terminal,
+    /** Stops any claude process and shell this server started. */
+    shutdown: async () => { terminal?.server.stop(true); await claude?.shutdown() },
   }
 }
 

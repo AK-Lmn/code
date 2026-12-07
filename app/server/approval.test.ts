@@ -1,5 +1,11 @@
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { start } from './index'
+import { startTerminal } from './terminal'
+import { commandOutput, pasteable, shellLines } from '../web/model.js'
 import { APPROVAL_TTL_MS, canonicalJson, checkHost, checkOrigin, cookieExchange, payloadHash, startApprovalServer } from './approval'
 
 const SECRET = 'a'.repeat(64)
@@ -297,5 +303,89 @@ describe('approval page and pending list', () => {
     expect((await post('/approve', { ...second, nonce: SECRET })).status).toBe(200)
     expect(s.status(second.approvalId)).toBe('approved')
     stop()
+  })
+})
+
+// ADR-127: the person's terminal. Same rule as approvals: its own origin, its own secret.
+describe('terminal origin', () => {
+  const secret = 'terminal-secret'
+  const t = startTerminal({ secret, cwd: tmpdir(), chatPort: () => 4100, env: { SHELL: '/bin/sh', PATH: process.env.PATH, ANTHROPIC_API_KEY: 'sk-not-passed' } })
+  afterAll(() => t.server.stop(true))
+  const open = (origin: string, first: object, then = '') =>
+    new Promise<{ opened: boolean; text: string }>((resolve) => {
+      const ws = new WebSocket(`${t.url.replace('http', 'ws')}/ws`, { headers: { origin } } as any)
+      ws.binaryType = 'arraybuffer'
+      let opened = false
+      let text = ''
+      const done = () => { clearTimeout(timer); ws.close(); resolve({ opened, text }) }
+      const timer = setTimeout(done, 4000)
+      ws.onopen = () => { opened = true; ws.send(JSON.stringify(first)) }
+      ws.onmessage = (e) => {
+        text += typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data)
+        if (e.data === 'ready' && then) ws.send(JSON.stringify({ t: 'in', data: then }))
+        if (text.includes('END:')) done()
+      }
+      ws.onclose = done
+    })
+
+  test('the chat origin and another localhost port cannot open the socket', async () => {
+    for (const origin of ['http://127.0.0.1:4100', 'http://localhost:9']) {
+      expect(await open(origin, { t: 'auth', secret })).toEqual({ opened: false, text: '' })
+    }
+  })
+
+  test('a wrong secret, or input before the secret, starts no shell', async () => {
+    expect((await open(t.url, { t: 'auth', secret: 'wrong' })).text).toBe('')
+    expect((await open(t.url, { t: 'in', data: 'echo hi\n' })).text).toBe('')
+  })
+
+  test('the secret holder gets a shell without the app keys', async () => {
+    const { text } = await open(t.url, { t: 'auth', secret }, 'echo "K=[$ANTHROPIC_API_KEY]" EN""D:\n')
+    expect(text).toContain('K=[] END:')
+  })
+
+  test('it says when a watched command has finished', async () => {
+    const ws = new WebSocket(`${t.url.replace('http', 'ws')}/ws`, { headers: { origin: t.url } } as any)
+    const started = Date.now()
+    await new Promise<void>((resolve) => {
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', secret }))
+      ws.onmessage = (e) => {
+        if (e.data === 'done') resolve()
+        if (e.data !== 'ready') return
+        ws.send(JSON.stringify({ t: 'in', data: 'sleep 1.2\n' }))
+        ws.send(JSON.stringify({ t: 'watch' }))
+      }
+    })
+    ws.close()
+    expect(Date.now() - started).toBeGreaterThan(1200)
+  })
+
+  test('the result keeps the output, not the command line or the prompt', () => {
+    expect(commandOutput('\u276f echo hi\nhi\n\ue0b0 \uf07c ~/p', 'echo hi')).toBe('hi')
+    expect(commandOutput('$ true', 'true')).toBe('')
+    expect(commandOutput('$ date\nMon\n$ date\nTue', 'date')).toBe('Tue')
+  })
+
+  test('only the chat origin may frame it', async () => {
+    const csp = (await fetch(`${t.url}/`)).headers.get('content-security-policy')!
+    expect(csp).toContain('frame-ancestors http://127.0.0.1:4100 http://localhost:4100')
+  })
+
+  test('a pasted line can never press a key', () => {
+    expect(pasteable('claude mcp add --transport http linear-server https://mcp.linear.app/mcp')).toBe(true)
+    for (const bad of ['ls\n', 'ls\r', 'ls\x1b[A', 'a\tb', 'x\x03', 'a\u2028b', 'a\u202eb', '', 'a'.repeat(2001)]) expect(pasteable(bad)).toBe(false)
+    expect(shellLines('1. Run:\n\n   ```sh\n   bun test\n   ```\n\n```bash\na\nb\n```')).toEqual(['bun test'])
+  })
+
+  test('without the flag there is no terminal, and nothing but the server reaches it', async () => {
+    const s = start(0, { dataDir: mkdtempSync(join(tmpdir(), 'fc-noterm-')) })
+    expect(s.terminal).toBeNull()
+    expect((await fetch(`${s.url}/astryx.html`)).headers.get('content-security-policy')).not.toContain('frame-src')
+    s.server.stop(true)
+    s.approval.server.stop(true)
+    const users = ['app/server', 'packages/core/src']
+      .flatMap((d) => [...new Bun.Glob('**/*.ts').scanSync(join(import.meta.dir, '../..', d))].map((f) => `${d}/${f}`))
+      .filter((f) => !f.endsWith('.test.ts') && /from '.*\/terminal'/.test(readFileSync(join(import.meta.dir, '../..', f), 'utf8')))
+    expect(users).toEqual(['app/server/index.ts'])
   })
 })

@@ -155,6 +155,10 @@ flisk-code calls one provider, flisk-inference (`https://inference.flisk.si`, mo
 
 Start with `--ai-login claude` and pick "Claude (this computer)" to code with your own Claude Code and its own sign-in (`claude auth login`). It reads and edits files in the project and runs commands; every change and command waits for your approval. What it reads goes to Anthropic under your own account. For the owner of the computer only. Limits: [known limits](docs/known-limits.md#claude-this-computer).
 
+Start with `--terminal` to type in your own shell in the Terminal panel. Open the printed `terminal:` link once. A command in a reply can be pasted there; you press Enter ([ADR-127](docs/adr/0127-person-terminal-in-panel.md)).
+
+Add `--mcp linear-server` to let Claude use that one server you added with `claude mcp add` (sign in once with `/mcp` in `claude`). It works in Co-pilot mode only, and every call asks you first ([ADR-128](docs/adr/0128-connectors-through-one-gateway.md)).
+
 ### Examples
 
 OpenRouter instead of flisk-inference (run it from your project folder, with the launcher path from the quickstart): `bun /path/to/flisk-code/bin/flisk-code.ts --base-url https://openrouter.ai/api --model anthropic/claude-sonnet-4.5 --key-file ~/.flisk-code/openrouter-key`.
@@ -223,7 +227,7 @@ Autopilot needs one confirmation on the approvals page per launch, and is never 
 
 <sub>Screenshots 2 and 3 were taken against the repo's scripted mock provider (`scripts/mock-inference.ts`), so the model name and the reply text are the mock's.</sub>
 
-In Co-pilot each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only.
+In Co-pilot each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. You can deny and say what to do instead, or allow one exact command for the rest of the task ([ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md)). Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only.
 
 <div align="right">
 
@@ -306,6 +310,14 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-124](docs/adr/0124-hosted-code-flisk-si.md) Hosted code.flisk.si, signed in through login.flisk.si (proposed)
 - [ADR-125](docs/adr/0125-external-agent-behind-our-approvals.md) The person's own Claude Code as the agent, behind Flisk Code's approvals (proposed)
 - [ADR-126](docs/adr/0126-co-pilot-and-autopilot.md) Two modes, Co-pilot and Autopilot
+- [ADR-127](docs/adr/0127-person-terminal-in-panel.md) A terminal the person can type in, on its own loopback origin (proposed)
+- [ADR-128](docs/adr/0128-connectors-through-one-gateway.md) Connectors through one gateway, behind approval cards (proposed)
+- [ADR-129](docs/adr/0129-skills-by-name.md) A skill the person types by name (proposed)
+- [ADR-130](docs/adr/0130-subagents.md) Claude may start subagents, and the thread shows them (proposed)
+- [ADR-131](docs/adr/0131-threads-on-disk.md) Threads are kept on disk and come back after a restart (accepted)
+- [ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md) Deny with a note, and allow one exact command for a task (proposed)
+- [ADR-133](docs/adr/0133-keyless-read-connectors-in-the-app.md) Keyless read connectors (maps, weather) run in the app, behind approval cards (proposed)
+- [ADR-134](docs/adr/0134-changes-view-sends-one-files-diff.md) The Changes view gets the diff text of one listed file (proposed)
 
 </details>
 

@@ -10,7 +10,7 @@ export interface LaunchArgs {
 
 export type ParseResult = { ok: true; args: LaunchArgs } | { ok: false; error: string }
 
-export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-open] [--base-url <url>] [--model <id>] [--key-file <path>] [--ai-login claude] [--help]
+export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-open] [--base-url <url>] [--model <id>] [--key-file <path>] [--ai-login claude] [--terminal] [--mcp <name>] [--help]
 
   dir               project folder the agent may read and write (default: current directory)
   --port <n>        bind 127.0.0.1 on port n; 0 (default) picks a free port per launch
@@ -21,6 +21,9 @@ export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-
   --key-file <path> inference key file, mode 0600; ~ is expanded; env FLISK_KEY_FILE
   --ai-login claude add "Claude (this computer)": your own Claude Code codes in this project, behind approval
                     cards. Off by default. For the owner of this computer only.
+  --terminal        add your own shell to the Terminal panel. Off by default; open the printed link once.
+  --mcp <name>      with --ai-login claude: one https MCP server you added with "claude mcp add"; every
+                    call asks you first, in Co-pilot mode only
   --help            print this message
 
 The launch link is one-time. It is printed to this terminal only.`
@@ -75,6 +78,10 @@ export interface LaunchOptions {
   keyFile: string | null
   /** The AI login turned on for this launch, or null. Only "claude" exists. */
   aiLogin: 'claude' | null
+  /** --terminal: the person's own shell in the right panel (ADR-127). */
+  terminal: boolean
+  /** --mcp: one of the person's own MCP servers for Claude, or null. */
+  mcp: string | null
 }
 
 export type LaunchParseResult = { ok: true; args: LaunchOptions } | { ok: false; error: string }
@@ -114,23 +121,24 @@ export function checkBaseUrl(raw: string): { ok: true; value: string } | { ok: f
  * project directory. Doctor keeps the stricter parseArgs above. Pure: the platform default and the env come in.
  */
 export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): LaunchParseResult {
-  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null, keyFile: null, aiLogin: null }
+  const out: LaunchOptions = { port: 0, open: launch.defaultOpen, help: false, dir: null, baseUrl: null, model: null, keyFile: null, aiLogin: null, terminal: false, mcp: null }
   let baseUrlFlag: string | null = null
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     const eq = arg.startsWith('--') ? arg.indexOf('=') : -1
     const name = eq === -1 ? arg : arg.slice(0, eq)
     const inline = eq === -1 ? undefined : arg.slice(eq + 1)
-    const isValueFlag = name === '--port' || name === '--base-url' || name === '--model' || name === '--key-file' || name === '--ai-login'
+    const isValueFlag = name === '--port' || name === '--base-url' || name === '--model' || name === '--key-file' || name === '--ai-login' || name === '--mcp'
     if (!isValueFlag && !arg.startsWith('-')) {
       if (arg === '') return { ok: false, error: 'project directory is empty' }
       if (out.dir !== null) return { ok: false, error: `unexpected argument: ${arg}` }
       out.dir = arg
       continue
     }
-    if (name === '--open' || name === '--no-open' || name === '--help' || name === '-h') {
+    if (name === '--open' || name === '--no-open' || name === '--help' || name === '-h' || name === '--terminal') {
       if (inline !== undefined) return { ok: false, error: `${name} takes no value` }
       if (name === '--open' || name === '--no-open') out.open = name === '--open'
+      else if (name === '--terminal') out.terminal = true
       else out.help = true
       continue
     }
@@ -143,7 +151,10 @@ export function parseLaunchArgs(argv: readonly string[], launch: LaunchEnv): Lau
       i++
     }
     if (value === '') return { ok: false, error: `${name} needs a value` }
-    if (name === '--port') {
+    if (name === '--mcp') {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) return { ok: false, error: 'invalid --mcp name' }
+      out.mcp = value
+    } else if (name === '--port') {
       const r = parsePort(value)
       if (!r.ok) return r
       out.port = r.args.port

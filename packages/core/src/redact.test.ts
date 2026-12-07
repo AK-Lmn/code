@@ -84,3 +84,11 @@ test('does not join a token split across whitespace (documented residual)', () =
   const split = 'ghp_' + 'a'.repeat(10) + '\n' + 'a'.repeat(10)
   expect(redact(split)).toBe(split)
 })
+
+test('masks more token shapes, and leaves typed assignments alone without guessing', () => {
+  const found = ['gho_' + 'a'.repeat(36), 'AIza' + 'b'.repeat(35), 'xoxb-1234567890-abcdef', `eyJ${'a'.repeat(12)}.eyJ${'b'.repeat(12)}.${'c'.repeat(20)}`]
+  for (const s of found) expect(redact(`got ${s}.`, [], { guess: false })).toBe('got [redacted].')
+  expect(redact('postgres://app:hunter2pw@db:5432/x')).toBe('postgres://app:[redacted]@db:5432/x')
+  const code = 'token: string; and password: validatePassword(input)'
+  expect(redact(code, [], { guess: false })).toBe(code)
+})

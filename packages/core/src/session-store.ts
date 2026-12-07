@@ -27,9 +27,9 @@ export function checkMessages(v: unknown): Message[] | null {
   const out: Message[] = []
   for (const item of v) {
     if (typeof item !== 'object' || item === null) return null
-    const { role, content } = item as Record<string, unknown>
+    const { role, content, detail, call, spawn, parent, done, at, endedAt, batch, pinned } = item as Record<string, unknown>
     if (typeof role !== 'string' || !ROLES.has(role) || typeof content !== 'string') return null
-    out.push({ role: role as Message['role'], content })
+    out.push({ role: role as Message['role'], content, ...(typeof detail === 'string' ? { detail } : {}), ...(typeof call === 'string' ? { call } : {}), ...(typeof spawn === 'string' ? { spawn } : {}), ...(typeof parent === 'string' ? { parent } : {}), ...(done === 'ok' || done === 'error' ? { done } : {}), ...(typeof at === 'number' ? { at } : {}), ...(typeof endedAt === 'number' ? { endedAt } : {}), ...(typeof batch === 'string' ? { batch } : {}), ...(pinned === true ? { pinned } : {}) })
   }
   return out
 }

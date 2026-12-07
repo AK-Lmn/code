@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { MAX_REDIRECTS, type Resolver } from '../net'
-import { type FetchRequest, type FetchResponse, webFetchTool } from './web-fetch'
+import { type FetchRequest, type FetchResponse, pinnedFetch, webFetchTool } from './web-fetch'
 
 const PUBLIC = '93.184.216.34'
 
@@ -168,4 +168,14 @@ test('a body that throws mid-stream is reported, not thrown', async () => {
   const r = await webFetchTool('https://a.example/', { fetch: t.fetch, resolve: scripted([PUBLIC]) })
   expect(r).toMatchObject({ ok: false, reason: 'fetch failed: reset mid-body' })
   expect(r.hops.length).toBe(1)
+})
+
+test('the app transport connects to the pinned IP and keeps the URL host name', async () => {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: (q) => new Response(`${q.headers.get('host')} ${new URL(q.url).search}`) })
+  const url = new URL(`http://name.invalid:${server.port}/p?x=1`)
+  const r = await pinnedFetch({ url, ip: '127.0.0.1' })
+  let body = ''
+  for await (const c of r.body!) body += Buffer.from(c).toString()
+  server.stop(true)
+  expect([r.status, body]).toEqual([200, `${url.host} ?x=1`])
 })

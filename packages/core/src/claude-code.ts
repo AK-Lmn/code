@@ -4,6 +4,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import { isSecretPath, resolveInProject } from './paths'
+import type { Effort } from './policy'
 
 export const PROTOCOL = 'claude-stream-json'
 
@@ -46,7 +47,7 @@ export function versionAtLeast(found: string, min: string): boolean {
   return true
 }
 
-export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash']
+export const AGENT_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'Agent', 'TodoWrite']
 
 /** What `system/init` calls the permission mode: Manual arrives as "default". */
 export const INIT_MODE = 'default'
@@ -61,6 +62,9 @@ export function claudeEnv(source: Record<string, string | undefined>, path: stri
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
     DISABLE_AUTOUPDATER: '1',
+    // The plan the thread shows comes from TodoWrite. Without these two, Claude Code does not offer it.
+    CLAUDE_CODE_ENABLE_TASKS: '0',
+    CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
   }
   for (const name of KEEP_ENV) if (source[name] !== undefined) env[name] = source[name] as string
   if (hookToken !== undefined) env.FLISK_HOOK_TOKEN = hookToken
@@ -81,6 +85,23 @@ export interface ArgsInput {
   settingsPath: string
   sessionId: string
   resume: boolean
+  /** File naming the one MCP server the person asked for at launch (ADR-128). */
+  mcpConfig?: string
+  effort?: Effort
+  /** The version of the program being run. */
+  version?: string
+}
+
+// Added to Claude's instructions, so a commit made here says who wrote it.
+export function attribution(model: string): string {
+  const name = `Claude ${model.charAt(0).toUpperCase()}${model.slice(1)}`
+  return [
+    'You are working inside Flisk Code.',
+    'End every git commit message you write with these two lines, once each, after a blank line:',
+    `Co-Authored-By: ${name} <noreply@anthropic.com>`,
+    'Co-Authored-By: Flisk Code <noreply@flisk.si>',
+    'End every pull request description you write with: Generated with Flisk Code',
+  ].join('\n')
 }
 
 /** The whole command line. The prompt goes on stdin. There is no permission-skipping flag or mode, ever. */
@@ -90,6 +111,11 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--restricted', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--permission-prompts', 'none',
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
+    ...(a.effort ? ['--effort', a.effort] : []),
+    '--append-system-prompt', attribution(a.model),
+    // Subagents do not get the line above. The flag was checked in 2.1.332; an older program may not know it.
+    ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', attribution(a.model)] : []),
+    ...(a.mcpConfig ? ['--mcp-config', a.mcpConfig] : []),
     '--disallowedTools', ...DENY_RULES,
     // Last, because --disallowedTools takes a list.
     a.resume ? '--resume' : '--session-id', a.sessionId,
@@ -115,12 +141,13 @@ export function hookSettings(port: number) {
 }
 
 /** Why a `system/init` event cannot be trusted, or null. */
-export function checkInit(init: Record<string, unknown>): string | null {
+export function checkInit(init: Record<string, unknown>, mcp?: string): string | null {
   const tools = Array.isArray(init.tools) ? init.tools.map(String) : null
+  // system/init calls the Agent tool "Task".
   // EndConversation cannot be removed with --tools. It touches nothing.
-  const extra = tools?.find((t) => t !== 'EndConversation' && !AGENT_TOOLS.includes(t))
+  const extra = tools?.find((t) => t !== 'EndConversation' && t !== 'Task' && !AGENT_TOOLS.includes(t) && !(mcp && t.startsWith(`mcp__${mcp}__`)))
   if (!tools || extra) return `Claude Code offered a tool that was not asked for${extra ? `: ${extra.slice(0, 60)}` : ''}`
-  if (!Array.isArray(init.mcp_servers) || init.mcp_servers.length > 0) return 'Claude Code loaded an MCP server'
+  if (!Array.isArray(init.mcp_servers) || !init.mcp_servers.every((s) => mcp !== undefined && (s as { name?: unknown })?.name === mcp)) return 'Claude Code loaded an MCP server'
   if (init.permissionMode !== INIT_MODE) return 'Claude Code started in a different permission mode'
   const plugins = (Array.isArray(init.plugins) ? init.plugins : []) as { source?: unknown }[]
   if (!plugins.every((p) => String(p?.source ?? '').endsWith('@builtin'))) return 'Claude Code loaded a plugin that is not built in'
@@ -132,6 +159,8 @@ export interface Where {
   dataDir: string
   /** Longest argument the approval page shows in full. */
   maxChars: number
+  /** The one MCP server this run was started with, if any. */
+  mcp?: string
 }
 
 export type CardArgs = Record<string, string | number | boolean>
@@ -149,6 +178,9 @@ const KEYS: Record<string, readonly string[]> = {
   Edit: ['file_path', 'old_string', 'new_string', 'replace_all'],
   Write: ['file_path', 'content'],
   Bash: ['command', 'description', 'timeout'],
+  TodoWrite: ['todos'],
+  // No isolation or background: a subagent works in this folder, and the turn waits for it.
+  Agent: ['description', 'prompt', 'subagent_type', 'model', 'run_in_background'],
 }
 
 // Folders and files an agent must not write: git metadata, CI workflows, and Claude's own configuration.
@@ -176,6 +208,12 @@ function editResult(path: string, from: string, to: string, all: boolean): strin
 }
 
 function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict {
+  // A server's own words about what a tool does are not trusted: every call is carded, and only where changes are.
+  if (w.mcp && tool.startsWith(`mcp__${w.mcp}__`)) {
+    const sent = JSON.stringify(input)
+    if (sent.length > w.maxChars) return deny(`too long to show on the approval page (over ${w.maxChars} characters)`)
+    return { kind: 'card', target: tool.slice(5), args: { arguments: sent } }
+  }
   const allowedKeys = Object.hasOwn(KEYS, tool) ? KEYS[tool] : null
   if (!allowedKeys || !AGENT_TOOLS.includes(tool)) return deny(`${tool.slice(0, 60)} is not allowed`)
   const extra = Object.keys(input).filter((k) => !allowedKeys.includes(k))
@@ -183,6 +221,13 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   const text = (key: string): string | null => (typeof input[key] === 'string' ? (input[key] as string) : null)
   for (const key of tool === 'Glob' || tool === 'Grep' ? ['path'] : ['file_path']) {
     if (notPlain(text(key) ?? '')) return deny(`${key} must be a plain path: no leading "~" and no space around it`)
+  }
+  // The to-do list lives inside Claude Code and changes nothing in the project.
+  if (tool === 'TodoWrite') return { kind: 'allow', target: 'to-do list' }
+  // Starting a subagent changes nothing. Every tool it calls is judged here like any other (ADR-130).
+  if (tool === 'Agent') {
+    if (input.run_in_background === true) return deny('background subagents are not supported')
+    return { kind: 'allow', target: String(input.description ?? 'subagent').slice(0, 200) }
   }
   const realRoot = realpathSync(resolve(w.root))
   const inProject = (p: string) => resolveInProject(realRoot, p, w.dataDir)
@@ -245,15 +290,35 @@ export function decide(tool: string, input: unknown, w: Where): Verdict {
   }
 }
 
-const VERB: Record<string, string> = { Read: 'Read', Glob: 'Explored', Grep: 'Explored', Edit: 'Updated', Write: 'Wrote', Bash: 'Ran' }
+const VERB: Record<string, string> = { Read: 'Read', Glob: 'Explored', Grep: 'Explored', Edit: 'Updated', Write: 'Wrote', Bash: 'Ran', Agent: 'Agent' }
 
 /** One transcript line for a tool call, in the words the UI groups by. `refused` says why a call never ran. */
 export function toolLine(tool: string, input: unknown, root: string, refused?: string): string {
   const a = (input ?? {}) as Record<string, unknown>
-  const raw = String(a.command ?? a.file_path ?? a.pattern ?? '')
+  const raw = String((tool === 'Agent' ? a.description : (a.command ?? a.file_path ?? a.pattern)) ?? '')
   const prefix = `${resolve(root)}${sep}`
   const target = raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
   const what = target.replace(/\s+/g, ' ').slice(0, 200)
   if (refused !== undefined) return `Not done: ${`${tool} ${what}`.trim()} (${refused.replace(/\s+/g, ' ').slice(0, 200)})`
-  return `${VERB[tool] ?? tool} ${what}`.trim()
+  // Line counts of an edit, as "+3 -1". A rewrite does not say what it removed.
+  const lines = (v: unknown) => (typeof v === 'string' && v !== '' ? v.replace(/\n$/, '').split('\n').length : 0)
+  const [add, del] = tool === 'Edit' ? [lines(a.new_string), lines(a.old_string)] : tool === 'Write' ? [lines(a.content), 0] : [0, 0]
+  const stat = add && del ? ` +${add} -${del}` : add ? ` +${add}` : ''
+  return `${VERB[tool] ?? tool} ${what}${stat}`.trim()
+}
+
+/**
+ * The entry for one server from the person's own ~/.claude.json: this project's first, then their user one.
+ * Only a plain https server: no command to run and no stored header to copy.
+ */
+export function mcpEntry(config: unknown, root: string, name: string): { type: string; url: string } {
+  type Servers = Record<string, { type?: unknown; url?: unknown; headers?: unknown }>
+  const c = (config ?? {}) as { mcpServers?: Servers; projects?: Record<string, { mcpServers?: Servers }> }
+  const found = c.projects?.[root]?.mcpServers?.[name] ?? c.mcpServers?.[name]
+  if (!found) throw new Error(`no MCP server "${name}" for this project. Add it with: claude mcp add`)
+  const { type, url, headers } = found
+  if ((type !== 'http' && type !== 'sse') || typeof url !== 'string' || !url.startsWith('https://') || headers !== undefined) {
+    throw new Error(`MCP server "${name}" cannot be used here: only an https server without stored headers`)
+  }
+  return { type, url }
 }

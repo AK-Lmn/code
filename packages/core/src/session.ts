@@ -25,6 +25,22 @@ export type Executor = (call: ToolCall) => Promise<ToolOutcome>
 export interface Message {
   readonly role: 'user' | 'assistant' | 'tool'
   readonly content: string
+  // What a tool call printed, for the person to open in the thread. Never sent to a model.
+  readonly detail?: string
+  // A shell command's row appears when it starts; `detail` is added to the same row when it ends.
+  readonly call?: string
+  // Subagents (ADR-130): `spawn` starts one, `parent` marks its steps, `done` ends it.
+  readonly spawn?: string
+  readonly parent?: string
+  readonly done?: 'ok' | 'error'
+  // When it was said: how long a turn, a command or a subagent took.
+  readonly at?: number
+  // A command's row, once its result lands.
+  readonly endedAt?: number
+  // A `spawn` row: the id of the Claude reply that started the subagent, so those started together are grouped.
+  readonly batch?: string
+  // The person pinned this message. It sits on the message, so it is saved, restored and forked with the thread.
+  readonly pinned?: boolean
 }
 
 export interface PendingApproval {

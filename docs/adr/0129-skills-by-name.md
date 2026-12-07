@@ -1,0 +1,29 @@
+# ADR-129: A skill the person types by name
+
+**Status:** Proposed
+**Date:** 2026-12-07
+**Amends:** ADR-112 (no skills in MVP)
+
+## Context
+
+The owner typed `/pr-fast-lane` in Flisk Code and nothing found it. Claude Code is started with no settings, skills or slash commands (ADR-125), so that permissions and hooks from outside cannot skip an approval.
+
+## Decision
+
+1. Each `/name` standing as its own word, anywhere in a message, loads `~/.claude/skills/name/SKILL.md` and sends its text to the model with that turn, at most 8 a message. It works for every model.
+2. The person's own folder, else `flisk-sh/flisk-skills` at one commit pinned in `app/server/skills.ts`. Their own wins a shared name. Never a skill from the project.
+3. Only the text. Frontmatter is dropped, nothing is run, and the launch flags do not change.
+4. A remote skill is outside content (ADR-115): after one is loaded, the task allows no command by itself, neither an exact command allowed earlier nor Autopilot. The thread row names the repository and commit. Each file is capped at 20,000 bytes; the index and texts are read once and kept in memory.
+
+Ranker ranks repositories and `flisk-sh/flisk-tools` is a catalog of links to other people's repositories; neither holds skills of its own, so neither is a source.
+
+## Consequences
+
+- The app calls raw.githubusercontent.com when the skill list opens, or a message names a skill the person does not have. Offline, only their own skills load.
+- Newer remote skills arrive only when the pin is moved.
+
+- Every tool call a skill leads to is asked about as before.
+- A skill that needs tools Flisk Code does not give (subagents, workflows) can only be followed in part.
+- Files beside `SKILL.md` are outside the project, so the model may not be able to read them.
+- Typing `/` in the message box lists the skills and completes the word at the caret.
+- A pasted text with `/name` in it loads that skill too; the thread shows each one loaded.

@@ -1,6 +1,9 @@
 // Every UI file as a Bun file import: dev resolves to the path on disk, `bun build --compile` embeds the bytes
 // (ADR-101 static UI, mac/build.sh --release). static.ts serves only names present here.
 
+import t0 from '../web/terminal.css' with { type: 'file' }
+import t1 from '../web/terminal.html' with { type: 'file' }
+import t2 from '../web/terminal.js' with { type: 'file' }
 import f0 from '../web/api.js' with { type: 'file' }
 import f27 from '../web/astryx.css' with { type: 'file' }
 import f28 from '../web/astryx.html' with { type: 'file' }
@@ -32,6 +35,9 @@ import f23 from '../web/styles.css' with { type: 'file' }
 import f24 from '../web/tasks-list.js' with { type: 'file' }
 
 export const WEB_FILES: Readonly<Record<string, string>> = {
+  'terminal.css': t0,
+  'terminal.html': t1 as unknown as string,
+  'terminal.js': t2,
   'api.js': f0,
   'astryx.css': f27,
   'astryx.html': f28,

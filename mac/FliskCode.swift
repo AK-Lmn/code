@@ -11,7 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var web: WKWebView!
   var server: Process?
   var approvals: URL?
+  var approvalWeb: WKWebView?
+  var approvalTimer: Timer?
   var approvalsItem: NSMenuItem!
+  let nativeMark = WKUserScript(source: "document.documentElement.classList.add('native')", injectionTime: .atDocumentStart, forMainFrameOnly: true)
   var generation = 0  // a restart bumps it so the old child's late output is ignored
 
   var project: String { defaults.string(forKey: "projectDir") ?? NSHomeDirectory() }
@@ -35,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     generation += 1
     let gen = generation
     approvals = nil; approvalsItem?.isEnabled = false
+    closeApprovals()
     web.loadHTMLString(page("Starting Flisk Code…", ""), baseURL: nil)
     var args = ["--no-open", project]
     if let u = defaults.string(forKey: "baseURL"), !u.isEmpty { args += ["--base-url", u] }
@@ -42,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if let k = keyFile() { args += ["--key-file", k] }
     // Off by default. The owner turns it on with: defaults write sh.flisk.code aiLogin claude
     if defaults.string(forKey: "aiLogin") == "claude" { args += ["--ai-login", "claude"] }
+    // Also off by default: your own shell in the panel (ADR-127), and one of your MCP servers (ADR-128).
+    if defaults.bool(forKey: "terminal") { args.append("--terminal") }
+    if let m = defaults.string(forKey: "mcp"), !m.isEmpty { args += ["--mcp", m] }
     let home = NSHomeDirectory()
     var env = ProcessInfo.processInfo.environment
     // Apps start with a bare PATH; add where git, bun and the agent CLIs usually live.
@@ -79,15 +86,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
   }
 
-  /** The launch link opens in the webview; the approvals link never does (ADR-105): it goes to the default browser. */
+  /** The launch link opens in the chat webview. The approvals link never does (ADR-105): it gets a webview of its own. */
   func handle(line: String, gen: Int) {
     guard gen == generation else { return }
     if let r = line.range(of: #"http://127\.0\.0\.1:\d+/index\.html#\S+"#, options: .regularExpression), web.url?.host != "127.0.0.1" {
       if let u = URL(string: String(line[r])) { web.load(URLRequest(url: u)) }
     } else if line.hasPrefix("approvals: ") {
       let token = line.dropFirst("approvals: ".count).split(separator: " ").first.map(String.init) ?? ""
-      if let u = URL(string: token), u.host == "127.0.0.1" { approvals = u; approvalsItem?.isEnabled = true }
+      if let u = URL(string: token), u.host == "127.0.0.1" { approvals = u; approvalsItem?.isEnabled = true; watchApprovals(u) }
+    } else if line.hasPrefix("terminal: ") {
+      let link = line.dropFirst("terminal: ".count).split(separator: " ").first.map(String.init) ?? ""
+      if let u = URL(string: link), u.host == "127.0.0.1", let port = u.port, let secret = u.fragment, secret.allSatisfy(\.isHexDigit) { connectTerminal(port: port, secret: secret) }
     }
+  }
+
+  /** Hands the terminal's secret to its own origin only, so the panel connects without a pasted link. */
+  func connectTerminal(port: Int, secret: String) {
+    let scripts = web.configuration.userContentController
+    scripts.removeAllUserScripts()
+    scripts.addUserScript(nativeMark)
+    scripts.addUserScript(WKUserScript(source: "if (location.origin === 'http://127.0.0.1:\(port)') localStorage.setItem('flisk-terminal', '\(secret)')", injectionTime: .atDocumentStart, forMainFrameOnly: false))
+  }
+
+  // MARK: approvals
+  // The card sits at the bottom centre, above the message box, but is a separate native view with its own webview and storage, on top of the
+  // chat. The chat page has no handle on it, cannot draw over it and cannot click it (ADR-105).
+  func openApprovalsView(_ link: URL) {
+    let cfg = WKWebViewConfiguration()
+    cfg.websiteDataStore = .nonPersistent()
+    cfg.userContentController.addUserScript(WKUserScript(source: "document.documentElement.classList.add('embedded')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 200), configuration: cfg)
+    view.wantsLayer = true
+    view.layer?.cornerRadius = 16
+    view.layer?.borderWidth = 1
+    view.layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
+    view.layer?.masksToBounds = true
+    view.isHidden = true
+    view.load(URLRequest(url: link))
+    window.contentView!.addSubview(view)
+    approvalWeb = view
+  }
+
+  /** Shows the card while something is waiting, sized to its text. */
+  func watchApprovals(_ link: URL) {
+    guard let secret = link.fragment, var parts = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return }
+    parts.fragment = nil; parts.path = "/pending"
+    guard let pending = parts.url else { return }
+    openApprovalsView(link)
+    let gen = generation
+    approvalTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+      var req = URLRequest(url: pending); req.setValue(secret, forHTTPHeaderField: "x-approval-nonce")
+      URLSession.shared.dataTask(with: req) { data, _, _ in
+        guard let data, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let list = body["approvals"] as? [[String: Any]] else { return }
+        DispatchQueue.main.async {
+          guard let self, self.generation == gen else { return }
+          if list.isEmpty { self.approvalWeb?.isHidden = true } else { self.placeApprovals() }
+        }
+      }.resume()
+    }
+  }
+
+  // The frame comes only from the window size and the approvals page. Nothing is read from the chat page, which could
+  // otherwise move a button under the pointer (ADR-105).
+  func placeApprovals() {
+    approvalWeb?.evaluateJavaScript("document.getElementById('list').childElementCount ? document.querySelector('main').offsetHeight : 0") { [weak self] height, _ in
+      guard let self, let view = self.approvalWeb, let content = self.window.contentView, let h = height as? Double, h > 0 else { return }
+      let size = content.bounds.size
+      let width = min(680, size.width - 32)
+      view.frame = NSRect(x: (size.width - width) / 2, y: 128, width: width, height: min(CGFloat(h), size.height - 200))
+      view.isHidden = false
+    }
+  }
+
+  func closeApprovals() {
+    approvalTimer?.invalidate(); approvalTimer = nil
+    approvalWeb?.removeFromSuperview(); approvalWeb = nil
   }
 
   func stopServer() {
@@ -117,9 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if defaults.string(forKey: "projectDir") != nil { startServer() }
   }
 
-  @objc func openApprovals() { if let u = approvals { NSWorkspace.shared.open(u) } }
+  @objc func openApprovals() { placeApprovals() }
 
-  // The page may ask for the approvals page to be shown. It opens in the browser; the page never learns the link.
+  // The page may ask for the approval card to be shown. The page never learns the link.
   func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) { openApprovals() }
 
   @objc func restart() { startServer() }
@@ -163,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     window.isReleasedWhenClosed = false
     window.setFrameAutosaveName("FliskCodeMain3")
     let cfg = WKWebViewConfiguration()
-    cfg.userContentController.addUserScript(WKUserScript(source: "document.documentElement.classList.add('native')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    cfg.userContentController.addUserScript(nativeMark)
     cfg.userContentController.add(self, name: "openApprovals")
     web = WKWebView(frame: window.contentView!.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]

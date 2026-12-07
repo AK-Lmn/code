@@ -189,17 +189,17 @@ describe('/api/tasks/:id/messages', () => {
     expect(sessions.get('task-1')!.messages).toEqual([])
   })
 
-  test('a failed turn is rolled out of the transcript and logged, so a retry shows one bubble', async () => {
+  test('a failed turn stays in the transcript and is logged', async () => {
     const lines: string[] = []
     let fail = true
     const { call } = setup({ runTurn: async () => { if (fail) throw new Error('provider unreachable') }, log: (l) => lines.push(l) })
     await call('/api/tasks', 'POST', { goal: goalBody })
     await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
-    expect(await (await call('/api/tasks/task-1/messages')).json()).toMatchObject({ messages: [] })
+    expect(await (await call('/api/tasks/task-1/messages')).json()).toMatchObject({ messages: [{ role: 'user', content: 'hello' }] })
     expect(lines).toEqual(['turn failed for task task-1: Error: provider unreachable'])
     fail = false
-    await call('/api/tasks/task-1/messages', 'POST', { content: 'hello' })
-    expect((await (await call('/api/tasks/task-1/messages')).json()).messages).toHaveLength(1)
+    await call('/api/tasks/task-1/messages', 'POST', { content: 'go on' })
+    expect((await (await call('/api/tasks/task-1/messages')).json()).messages).toHaveLength(2)
   })
 
   test('POST rejects empty or non-string content', async () => {
@@ -324,4 +324,47 @@ test('a failed inference turn carries only status and kind in detail', async () 
   const text = await r.text()
   expect(JSON.parse(text).detail).toEqual({ status: 402, kind: 'client' })
   expect(text).not.toContain('sk-secret')
+})
+
+describe('/api/tasks/:id/fork and /pin', () => {
+  test('fork copies up to a message into an asking task, pin marks one, and a reply still being written is refused', async () => {
+    let end = () => {}
+    let title = ''
+    const calls: unknown[][] = []
+    const { call, sessions } = setup({
+      runTurn: () => new Promise<void>((done) => { end = done }),
+      fork: (from, id, upTo) => {
+        calls.push(['fork', from, id, upTo])
+        return { ...fakeSession(id), meta: () => ({ title, archived: false }), setMeta: (m) => { title = m.title! } }
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const session = sessions.get('task-1')!
+    session.pin = (index, on) => { calls.push(['pin', index, on]) }
+    session.append({ role: 'user', content: 'q' })
+    session.append({ role: 'assistant', content: 'a' })
+    session.append({ role: 'tool', content: 'Ran ls' })
+
+    const forked = await call('/api/tasks/task-1/fork', 'POST', { upTo: 1 })
+    expect(forked.status).toBe(201)
+    expect(await forked.json()).toMatchObject({ id: 'task-2', mode: 'ask', title: 'Fix the parser (fork)' })
+    expect((await call('/api/tasks/task-1/pin', 'POST', { index: 1, pinned: true })).status).toBe(200)
+    expect(calls).toEqual([['fork', 'task-1', 'task-2', 1], ['pin', 1, true]])
+
+    // A tool row, no row at all, and a flag that is not true or false.
+    for (const [path, body] of [['fork', { upTo: 2 }], ['fork', { upTo: 9 }], ['pin', { index: 0, pinned: 'yes' }]] as const) {
+      expect((await call(`/api/tasks/task-1/${path}`, 'POST', body)).status).toBe(400)
+    }
+    expect((await call('/api/tasks/task-1/fork')).status).toBe(405)
+    expect((await call('/api/tasks/nope/pin', 'POST', { index: 0, pinned: true })).status).toBe(404)
+
+    const turn = call('/api/tasks/task-1/messages', 'POST', { content: 'more' })
+    await Bun.sleep(0)
+    const busy = await call('/api/tasks/task-1/fork', 'POST', { upTo: 3 })
+    expect(busy.status).toBe(409)
+    expect(await busy.json()).toMatchObject({ code: 'busy' })
+    expect((await call('/api/tasks/task-1/fork', 'POST', { upTo: 1 })).status).toBe(201)
+    end()
+    await turn
+  })
 })

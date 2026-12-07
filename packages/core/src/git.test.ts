@@ -312,6 +312,32 @@ test('ordinary paths and magic-free literal names are still allowed', () => {
   expect(buildArgv({ sub: 'log', paths: ['docs/environment.md'] }).ok).toBe(true)
 })
 
+test('a :(literal) path may hold [ ] but still cannot name a secret', () => {
+  const r = buildArgv({ sub: 'diff', flags: ['--merge-base'], revs: ['origin/main'], paths: [':(literal)app/[id]/page.tsx'] })
+  expect(r.ok && r.argv).toEqual(expect.arrayContaining(['--merge-base', ':(literal)app/[id]/page.tsx']))
+  expect(reasonOf({ sub: 'diff', paths: ['app/[id]/page.tsx'] })).toMatch(/^refused: wildcard path/)
+  expect(reasonOf({ sub: 'diff', paths: [':(glob)app/*'] })).toMatch(/^refused: wildcard path/)
+  for (const p of [':(literal).env', ':(literal)app/[id]/.env', ':(literal)certs/[a].pem']) {
+    expect(reasonOf({ sub: 'diff', paths: [p] })).toBe('refused: secret path')
+  }
+  expect(reasonOf({ sub: 'log', flags: ['--merge-base'] })).toBe('flag not allowed: --merge-base')
+})
+
+test('git reads a literal bracket path as that one file, not as a pattern', async () => {
+  const dir = makeRepo()
+  // As a pattern, app/[id] would match app/i.
+  for (const folder of ['[id]', 'i']) {
+    mkdirSync(join(dir, 'app', folder), { recursive: true })
+    writeFileSync(join(dir, 'app', folder, 'page.tsx'), 'one\n')
+  }
+  git(dir, 'add', 'app')
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'pages')
+  for (const folder of ['[id]', 'i']) writeFileSync(join(dir, 'app', folder, 'page.tsx'), 'two\n')
+  const r = await gitRead(dir, { sub: 'diff', flags: ['--merge-base'], revs: ['HEAD'], paths: [':(literal)app/[id]/page.tsx'] })
+  expect(r.ok && r.stdout).toContain('app/[id]/page.tsx')
+  expect(r.ok && r.stdout).not.toContain('app/i/page.tsx')
+})
+
 test('scanRepo refuses a filter driver set in config.worktree when extensions.worktreeConfig is on (G2)', () => {
   const dir = makeRepo()
   git(dir, 'config', 'extensions.worktreeConfig', 'true')

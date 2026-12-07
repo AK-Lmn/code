@@ -1,4 +1,4 @@
-# ADR index: ADR-101 to ADR-126
+# ADR index: ADR-101 to ADR-134
 
 Index of the Flisk Code decision records. Status, implementation and test columns are derived from the ADR files and the code in this repo. Pass counts come from `bun test <file>` run on 2026-12-02. The ADR files themselves are not edited by this index.
 
@@ -35,6 +35,13 @@ Legend:
 | 124 | Hosted code.flisk.si on login.flisk.si, workspaces on fleet pods (supersedes ADR-101 for the hosted product, if accepted) | Proposed (draft, owner decisions open) | none (not implemented) | none | yes: sign-in scope; provider and public URL; fleet tenant binding; per-user keys; ADR-108 token storage; token handoff (POST or URL); hosted origin rules; session lifecycle |
 | 125 | The person's own Claude Code runs as the agent, behind Flisk Code's approvals | Proposed | `packages/core/src/claude-code.ts`, `app/server/claude-agent.ts`, `app/server/agent-hook.ts` | `packages/core/src/claude-code.test.ts`, `app/server/claude-agent.test.ts` (fake claude) | yes: Anthropic's terms; one real run by the owner |
 | 126 | Two modes, Co-pilot and Autopilot; Plan mode is removed | Accepted (owner's local app) | `app/server/approval.ts`, `app/server/agent-runtime.ts`, `app/server/routes-agent.ts` | `app/server/agent-e2e.test.ts`, `app/server/claude-agent.test.ts` | no |
+| 127 | A terminal the person can type in, on its own loopback origin | Proposed | `app/server/terminal.ts`, `app/astryx/terminal.ts` | `app/server/approval.test.ts` (terminal origin) | yes: Mac app link delivery; Safari check |
+| 128 | Connectors reach every model through one gateway, behind approval cards | Proposed | none (not implemented) | none | yes: token issuing for a local app; provider apps; whether to take the Linear-only path first |
+| 130 | Claude may start subagents | Proposed | none | amends 125 | no |
+| 129 | A skill the person types by name | Proposed | none | amends 112 | no |
+| 132 | Deny with a note, and allow one exact command for a task | Proposed | `app/server/approval.ts`, `app/server/agent-runtime.ts`, `app/web/approvals.js` | `app/server/claude-agent.test.ts`, `app/server/agent-runtime.test.ts` | yes: the narrower reading of taint |
+| 133 | Keyless read connectors run in the app, behind approval cards | Proposed | `packages/core/src/connectors.ts` | `packages/core/src/tools/registry.test.ts`, `app/server/agent-runtime.test.ts` | yes: accept the ADR |
+| 134 | The Changes view gets the diff text of one listed file | Proposed | `app/server/routes-git.ts`, `packages/core/src/git-panel.ts`, `packages/core/src/git.ts` | `app/server/routes.test.ts`, `packages/core/src/git-panel.test.ts`, `packages/core/src/git.test.ts` | yes: only saved keys and known token shapes are masked in that text |
 
 ## Notes
 
@@ -42,4 +49,4 @@ Legend:
 - ADR-106 is implemented, but its G3 sentinel and route tests fail in the current run (5 failing tests across `sentinel.test.ts` and `routes.test.ts`).
 - ADR-121 cookie exchange is implemented (`app/server/approval.ts`, routed at `POST /session` in `app/server/index.ts`). The SSE route is not implemented; `hostile.test.ts` marks case 2b (redirect) and case 11b (SSE with cookie) as `test.todo`.
 - ADR-101 names `bin/flisk-code.ts`, which is tracked in the repo. ADR-105 names `minter.ts`, which is not in the repo; the minter is `mint()` in `app/server/approval.ts`.
-- Every ADR is `Proposed` and carries an owner question, so the `Owner decision needed` column is `yes` for all 22.
+- Every ADR is `Proposed` and carries an owner question, so the `Owner decision needed` column is `yes` for all of them.

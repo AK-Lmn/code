@@ -1,6 +1,9 @@
 // web_fetch adapter (ADR-113). Per hop: resolve once, deny by range (net.ts), pin the IP, then hand the
 // pinned target to an injected transport. Redirects are re-resolved and re-pinned, at most MAX_REDIRECTS.
 // The transport must connect to ip with the original hostname for SNI and Host, and must not look it up again.
+import { request as http } from 'node:http'
+import { request as https } from 'node:https'
+import { isIP } from 'node:net'
 import { MAX_REDIRECTS, pinTarget, systemResolver, type Resolver } from '../net'
 
 export const DEFAULT_MAX_BYTES = 512 * 1024
@@ -44,6 +47,20 @@ export type WebFetchResult =
       hops: Hop[]
     }
   | { ok: false; reason: string; hops: Hop[] }
+
+// The app's transport: connects to the pinned IP, with the URL's own name for Host, SNI and the certificate check.
+export const pinnedFetch: FetchFn = ({ url, ip }) =>
+  new Promise((resolve, reject) => {
+    const name = url.hostname.replace(/^\[|\]$/g, '')
+    const options = { host: ip, port: url.port || undefined, path: `${url.pathname}${url.search}`, servername: isIP(name) ? undefined : name, headers: { host: url.host, 'accept-encoding': 'identity' }, agent: false, signal: AbortSignal.timeout(20_000) }
+    const req = (url.protocol === 'https:' ? https : http)(options, (res) => {
+      const status = res.statusCode ?? 0
+      if (REDIRECT_STATUS.has(status)) res.destroy()
+      resolve({ status, location: res.headers.location, contentType: res.headers['content-type'], body: res })
+    })
+    req.on('error', reject)
+    req.end()
+  })
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
