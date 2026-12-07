@@ -53,6 +53,9 @@ describe('what runs', () => {
     }
     expect(JSON.stringify(hooks)).not.toMatch(/Bearer (?!\$FLISK_HOOK_TOKEN)/)
   })
+  test('commits and pull requests are labelled Flisk Code', () => {
+    expect(hookSettings(1).attribution).toEqual({ commit: 'Co-Authored-By: Flisk Code <noreply@flisk.si>', pr: 'Generated with Flisk Code' })
+  })
   test('init may list EndConversation and nothing else extra', () => {
     const init = { tools: ['Read', 'Glob', 'Grep', 'EndConversation'], mcp_servers: [], permissionMode: 'default', plugins: [] }
     expect(checkInit(init)).toBeNull()

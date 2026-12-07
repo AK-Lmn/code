@@ -109,7 +109,9 @@ export function hookSettings(port: number) {
     allowedEnvVars: ['FLISK_HOOK_TOKEN'],
     onFailure: 'block', // without this a failing hook does not block
   })
-  return { hooks: { PreToolUse: [{ matcher: '*', hooks: [hook('/pre')] }], UserPromptSubmit: [{ hooks: [hook('/prompt')] }] } }
+  // Replaces Claude Code's own lines on commits and pull requests made from Flisk Code.
+  const attribution = { commit: 'Co-Authored-By: Flisk Code <noreply@flisk.si>', pr: 'Generated with Flisk Code' }
+  return { attribution, hooks: { PreToolUse: [{ matcher: '*', hooks: [hook('/pre')] }], UserPromptSubmit: [{ hooks: [hook('/prompt')] }] } }
 }
 
 /** Why a `system/init` event cannot be trusted, or null. */
