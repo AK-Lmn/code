@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry } from './claude-code'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
@@ -83,7 +83,8 @@ describe('the verdict on a call', () => {
     expect(kind('Grep', { pattern: '\\bone\\b', glob: '*.txt', output_mode: 'content', '-n': true })).toBe('allow')
     for (const pattern of ['/etc/*', '~/x', '../*', 'a/../../b', '{..,a}/*', '{a,/etc}/*', '\\.\\./x']) expect([pattern, kind('Glob', { pattern })]).toEqual([pattern, 'deny'])
     for (const glob of ['../*', '**/.env', '*.pem']) expect([glob, kind('Grep', { pattern: 'x', glob })]).toEqual([glob, 'deny'])
-    expect(kind('Grep', { pattern: 'x', path: '/etc' })).toBe('deny')
+    // Outside is never read without the person allowing that folder (ADR-135).
+    expect(kind('Grep', { pattern: 'x', path: '/etc' })).toBe('folder')
     expect(kind('Read', { file_path: join(root, '.git/config') })).toBe('deny')
     expect(kind('Read', {})).toBe('deny')
     expect(kind('Read', null)).toBe('deny')
@@ -113,6 +114,51 @@ describe('the verdict on a call', () => {
     expect(toolLine('Bash', { command: 'a\nb' }, root)).toBe('Ran a b')
     // A call that never ran must not borrow the words of one that did.
     expect(toolLine('Write', { file_path: join(root, 'n.md') }, root, 'not approved')).toBe('Not done: Write n.md (not approved)')
+  })
+})
+
+describe('another folder (ADR-135)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cc-root-'))
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'cc-other-')))
+  for (const d of ['.git', '.github', 'src']) mkdirSync(join(other, d))
+  writeFileSync(join(other, 'src/a.ts'), 'a')
+  const w: Where = { root, dataDir: join(root, 'data'), maxChars: 100 }
+  const allowed: Where = { ...w, folders: [other] }
+  const read = (file_path: string, where = w) => decide('Read', { file_path }, where)
+
+  test('the repository that holds the path is offered, and nothing runs until the run was started with it', () => {
+    expect(read(join(other, 'src/a.ts'))).toEqual({ kind: 'folder', dir: other, target: join(other, 'src/a.ts') })
+    expect(decide('Write', { file_path: join(other, 'new/deep.ts'), content: '' }, w)).toMatchObject({ kind: 'folder', dir: other })
+    expect(read(join(other, 'src/a.ts'), allowed)).toEqual({ kind: 'allow', target: join(other, 'src/a.ts') })
+    expect(decide('Grep', { pattern: 'a', path: other }, allowed).kind).toBe('allow')
+    const write = decide('Write', { file_path: join(other, 'src/b.ts'), content: 'b' }, allowed)
+    expect(write).toMatchObject({ kind: 'card', target: join(other, 'src/b.ts'), args: { path: join(other, 'src/b.ts') } })
+  })
+  test('secrets, git metadata and protected files stay refused, allowed or not', () => {
+    symlinkSync('/etc/hosts', join(other, 'out'))
+    for (const where of [w, allowed]) {
+      for (const p of ['.env', 'src/k.pem', '.git/config', '.ssh/id_rsa']) expect([p, read(join(other, p), where).kind]).toEqual([p, 'deny'])
+    }
+    expect(decide('Write', { file_path: join(other, '.github/ci.yml'), content: '' }, allowed).kind).toBe('deny')
+    // A link out of an allowed folder is outside again.
+    expect(read(join(other, 'out'), allowed)).toMatchObject({ kind: 'folder' })
+  })
+  test.if(process.platform === 'darwin')('a folder that holds the second mount of the home folder is never offered', () => {
+    for (const p of ['/System', '/System/Volumes', '/System/Volumes/Data']) expect([p, decide('Grep', { pattern: 'x', path: p }, w).kind]).toEqual([p, 'deny'])
+  })
+  test('the home folder, app settings, our data and a missing folder are never offered', () => {
+    for (const p of [homedir(), join(homedir(), 'x.txt'), '/', join(homedir(), '.claude/projects/x'), join(homedir(), 'Library/x'), '/no-such-top/x/y']) {
+      expect([p, read(p).kind]).toEqual([p, 'deny'])
+    }
+    const data = mkdtempSync(join(tmpdir(), 'cc-data-'))
+    expect(read(join(data, 'threads/x.json'), { ...w, dataDir: data }).kind).toBe('deny')
+  })
+  test('allowed folders go on the command line, before the list of deny rules; claude is told how to ask', () => {
+    const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'id', resume: true, version: '2.1.332', addDirs: [other, root] })
+    expect(args.slice(args.indexOf('--add-dir'), args.indexOf('--add-dir') + 4)).toEqual(['--add-dir', other, root, '--disallowedTools'])
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toContain('Do not tell the person to run claude')
+    // So a session begun before this gets the line too.
+    expect(args[args.indexOf('--system-prompt-snapshot') + 1]).toBe('off')
   })
 })
 

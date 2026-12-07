@@ -122,7 +122,7 @@ export function transcriptRows(messages = []) {
   return rows
 }
 
-const LINE_VERB = /^(Not done|Ran|Wrote|Updated|Explored|Edited|Read|Skill)\b:?\s*/
+const LINE_VERB = /^(Not done|Ran|Wrote|Updated|Explored|Edited|Read|Skill|Allowed)\b:?\s*/
 
 // One tool line, taken apart for the renderer. `failed` is true however the line is then drawn, and a call that
 // never ran ("Not done: ...") keeps those words instead of a file chip.
@@ -190,6 +190,7 @@ export function transcriptKey(messages = []) {
 // Short, human-readable summary of a tool call's arguments. Known keys win over raw JSON.
 export function argsSummary(args = {}) {
   const a = args ?? {}
+  if (typeof a.folder === 'string') return a.folder
   if (typeof a.path === 'string') return a.path
   if (typeof a.url === 'string') return a.url
   if (typeof a.command === 'string') return a.command
@@ -213,7 +214,7 @@ export function approvalCards(pending = [], now = Date.now()) {
     return {
       id: String(p.id),
       tool,
-      title: `Approve ${tool}?`,
+      title: tool === 'add_folder' ? 'Allow another folder?' : `Approve ${tool}?`,
       summary: argsSummary(p.call?.args ?? {}),
       remainingMs: known ? Math.max(0, expiresAt - now) : 0,
       expired: !known || expiresAt <= now,
@@ -369,7 +370,7 @@ export function stepGroups(calls) {
 // Finished steps fold into one muted line. What the person should see stays out of it: a failed or refused call, one
 // still running, a skill that did not load, and a warning of the app's own (a tool line that names no tool).
 const TOOL_NAME = /^[a-z][a-z0-9]*(?:_+[A-Za-z0-9-]+)+$/
-const folds = (c) => c.status === 'complete' && !c.running && !(c.name === 'Skill' && / not loaded: /.test(c.target)) && (c.name !== 'Other' || TOOL_NAME.test(c.target.split(' ')[0]))
+const folds = (c) => c.status === 'complete' && !c.running && c.name !== 'Allowed' && !(c.name === 'Skill' && / not loaded: /.test(c.target)) && (c.name !== 'Other' || TOOL_NAME.test(c.target.split(' ')[0]))
 
 // Neighbours that fold, and neighbours that do not, in the order they happened.
 export function foldRuns(calls) {

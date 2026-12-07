@@ -157,6 +157,8 @@ export class TaskAgent implements AgentSession {
   private readonly grants = new Set<string>()
   // Content from outside the project reached this task. Sticky, and no command is allowed by itself after it.
   private outside = false
+  // Other folders the person allowed for this task (ADR-135). Never saved: a command could write the thread file.
+  private readonly folders: string[] = []
 
   constructor(o: RuntimeOpts, id: string, mode: Mode, goal?: Goal, saved?: Thread & { stamp?: string | null }) {
     this.goal = goal
@@ -384,6 +386,7 @@ export class TaskAgent implements AgentSession {
         prompt: [...this.earlier(), ...note, ...turn.map((m) => m.content)].join('\n\n'),
         mode: this.session.mode,
         effort: this.effort,
+        folders: this.folders,
         say: (m) => this.say(m),
         changed: () => this.keep(),
         plan: (checklist) => {
@@ -497,11 +500,12 @@ export class TaskAgent implements AgentSession {
 
   // Mints an approval on the approval origin and polls its status until a decision or expiry.
   // In Autopilot Code answers itself. The mode is read live, so switching back stops the next call of a running turn.
-  // web_fetch, connector calls and the person's MCP server are still asked about (ADR-113, ADR-128, ADR-133).
+  // web_fetch, connector calls, the person's MCP server and another folder are still asked about
+  // (ADR-113, ADR-128, ADR-133, ADR-135).
   private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string }> {
-    // A tool of the person's own MCP server brings in content from outside the project.
-    if (call.name.startsWith('mcp__')) this.outside = true
-    if (this.session.mode === 'autopilot' && call.name !== 'web_fetch' && !isConnector(call.name) && !call.name.startsWith('mcp__') && !this.session.messages.some(fromRemote) && this.o.approvals.autopilot?.() === 'on') {
+    // A tool of the person's own MCP server, or another folder, brings in content from outside the project.
+    if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
+    if (this.session.mode === 'autopilot' && call.name !== 'web_fetch' && call.name !== 'add_folder' && !isConnector(call.name) && !call.name.startsWith('mcp__') && !this.session.messages.some(fromRemote) && this.o.approvals.autopilot?.() === 'on') {
       return gone?.aborted ? false : 'auto'
     }
     const key = this.outside ? null : exactKey(call, this.o.root)

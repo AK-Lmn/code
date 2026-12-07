@@ -227,7 +227,7 @@ Autopilot needs one confirmation on the approvals page per launch, and is never 
 
 <sub>Screenshots 2 and 3 were taken against the repo's scripted mock provider (`scripts/mock-inference.ts`), so the model name and the reply text are the mock's.</sub>
 
-In Co-pilot each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. You can deny and say what to do instead, or allow one exact command for the rest of the task ([ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md)). Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only.
+In Co-pilot each write or shell call stops and shows a card with the exact arguments: the argv and working directory for `run_command`, the file path for writes, and the URL for `web_fetch`. An approval is single-use and expires after 10 minutes. You can deny and say what to do instead, or allow one exact command for the rest of the task ([ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md)). Decisions are made on a second loopback origin with its own secret ([ADR-105](docs/adr/0105-approval-ui-second-loopback-origin.md)). The launcher prints that approvals link in the terminal only. When Claude (this computer) needs a folder outside the project, a card there asks you to allow it for that task, in both modes ([ADR-135](docs/adr/0135-another-folder-for-one-task.md)).
 
 <div align="right">
 
@@ -318,6 +318,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-132](docs/adr/0132-deny-with-a-note-and-allow-an-exact-command.md) Deny with a note, and allow one exact command for a task (proposed)
 - [ADR-133](docs/adr/0133-keyless-read-connectors-in-the-app.md) Keyless read connectors (maps, weather) run in the app, behind approval cards (proposed)
 - [ADR-134](docs/adr/0134-changes-view-sends-one-files-diff.md) The Changes view gets the diff text of one listed file (proposed)
+- [ADR-135](docs/adr/0135-another-folder-for-one-task.md) The person can allow another folder for one task
 
 </details>
 

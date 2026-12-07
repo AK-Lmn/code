@@ -1,9 +1,10 @@
 // The adapter for the unmodified Claude Code program as an outside coding agent (ADR-125). The connector file defines
 // the login (models, protocol, minimum version). Everything that decides what runs is here, not in that file: the
 // command line, the environment, the tool list, and the verdict on each tool call. No process or network is touched.
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { relative, resolve, sep } from 'node:path'
-import { isSecretPath, resolveInProject } from './paths'
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { isInside, isSecretPath, realpathOfExisting, resolveInProject } from './paths'
 import type { Effort } from './policy'
 
 export const PROTOCOL = 'claude-stream-json'
@@ -90,6 +91,8 @@ export interface ArgsInput {
   effort?: Effort
   /** The version of the program being run. */
   version?: string
+  /** Folders outside the project that the person allowed for this task (ADR-135). */
+  addDirs?: readonly string[]
 }
 
 // Added to Claude's instructions, so a commit made here says who wrote it.
@@ -104,6 +107,12 @@ export function attribution(model: string): string {
   ].join('\n')
 }
 
+// Without this Claude takes the folder limit as final and sends the person to a terminal.
+const FOLDERS = [
+  'Your file tools work in the project folder and in folders the person has allowed. For another folder or repository, just read or search it with its absolute path: Flisk Code asks the person to allow it, then you carry on. Do this even if an earlier turn said it could not be done.',
+  'Do not tell the person to run claude or paste commands in a terminal, and do not read or edit another folder through the shell instead. Read a folder\'s AGENTS.md before you change it.',
+].join('\n')
+
 /** The whole command line. The prompt goes on stdin. There is no permission-skipping flag or mode, ever. */
 export function claudeArgs(a: ArgsInput): string[] {
   return [
@@ -112,10 +121,12 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     ...(a.effort ? ['--effort', a.effort] : []),
-    '--append-system-prompt', attribution(a.model),
-    // Subagents do not get the line above. The flag was checked in 2.1.332; an older program may not know it.
-    ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', attribution(a.model)] : []),
+    '--append-system-prompt', `${attribution(a.model)}\n${FOLDERS}`,
+    // Subagents do not get the lines above. By default a resumed session also keeps the lines it began with.
+    // Both flags were checked in 2.1.332; an older program may not know them.
+    ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model)}\n${FOLDERS}`, '--system-prompt-snapshot', 'off'] : []),
     ...(a.mcpConfig ? ['--mcp-config', a.mcpConfig] : []),
+    ...(a.addDirs?.length ? ['--add-dir', ...a.addDirs] : []),
     '--disallowedTools', ...DENY_RULES,
     // Last, because --disallowedTools takes a list.
     a.resume ? '--resume' : '--session-id', a.sessionId,
@@ -161,6 +172,8 @@ export interface Where {
   maxChars: number
   /** The one MCP server this run was started with, if any. */
   mcp?: string
+  /** Real paths of the other folders this run was started with (ADR-135). */
+  folders?: readonly string[]
 }
 
 export type CardArgs = Record<string, string | number | boolean>
@@ -169,6 +182,8 @@ export type Verdict =
   | { kind: 'allow'; target: string }
   | { kind: 'deny'; reason: string }
   | { kind: 'card'; target: string; args: CardArgs; write?: { path: string; after: string | undefined } }
+  /** `target` lies outside every folder of this run; only the person may allow `dir`. */
+  | { kind: 'folder'; dir: string; target: string }
 
 // Every argument a tool may carry. Anything else (dangerouslyDisableSandbox, run_in_background, a future flag) is refused.
 const KEYS: Record<string, readonly string[]> = {
@@ -207,6 +222,35 @@ function editResult(path: string, from: string, to: string, all: boolean): strin
   return parts.length < 2 || (!all && parts.length > 2) ? undefined : parts.join(to)
 }
 
+class Outside extends Error {
+  constructor(readonly real: string) {
+    super(`path escapes project root: ${real}`)
+  }
+}
+
+// Which folder the person may be asked to allow for a path outside: its repository, else the folder it is in.
+// Secrets, git metadata, the home folder, app settings and our own data are never offered (ADR-135).
+function otherFolder(real: string, w: Where): Verdict {
+  const parts = (p: string) => p.split(sep).map((s) => s.toLowerCase())
+  if (isSecretPath(real) || parts(real).includes('.git')) return deny(`path is on the secret deny list or inside .git: ${real}`)
+  const home = realpathOfExisting(homedir())
+  const data = realpathOfExisting(w.dataDir)
+  const own = statSync(real, { throwIfNoEntry: false })?.isDirectory() ? real : dirname(real)
+  let repo = own
+  while (!existsSync(join(repo, '.git')) && repo !== dirname(repo)) repo = dirname(repo)
+  const dir = existsSync(join(repo, '.git')) && !isInside(repo, home) ? repo : own
+  const top = isInside(home, dir) ? parts(relative(home, dir))[0]! : ''
+  const why = !existsSync(dir) ? 'it does not exist'
+    : isInside(dir, home) ? 'it is your home folder or above it'
+    // macOS mounts the home folder a second time under /System/Volumes/Data, so a search there would reach it.
+    : isInside('/System', dir) || isInside(dir, '/System') ? 'it is a system folder'
+    : top.startsWith('.') || top === 'library' ? 'it holds app settings and sign-ins'
+    : isInside(data, dir) || isInside(dir, data) ? 'it holds Flisk Code data'
+    : dir !== repo && PROTECTED.some((p) => parts(dir).includes(p)) ? 'it is protected'
+    : null
+  return why ? deny(`path escapes project root: ${real}. Flisk Code cannot open ${dir}: ${why}`) : { kind: 'folder', dir, target: real }
+}
+
 function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict {
   // A server's own words about what a tool does are not trusted: every call is carded, and only where changes are.
   if (w.mcp && tool.startsWith(`mcp__${w.mcp}__`)) {
@@ -230,8 +274,16 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
     return { kind: 'allow', target: String(input.description ?? 'subagent').slice(0, 200) }
   }
   const realRoot = realpathSync(resolve(w.root))
-  const inProject = (p: string) => resolveInProject(realRoot, p, w.dataDir)
-  const shown = (real: string) => relative(realRoot, real) || '.'
+  // The project, or an allowed folder, that holds this real path. Every refusal inside it applies (ADR-117).
+  const baseOf = (real: string) => [realRoot, ...(w.folders ?? [])].find((d) => isInside(d, real))
+  const inProject = (p: string) => {
+    const real = realpathOfExisting(resolve(realRoot, p), p)
+    const base = baseOf(real)
+    if (!base) throw new Outside(real)
+    return resolveInProject(base, real, w.dataDir)
+  }
+  // Outside the project the whole path is shown, so the person sees which folder it is.
+  const shown = (real: string) => (isInside(realRoot, real) ? relative(realRoot, real) || '.' : real)
 
   if (tool === 'Read') {
     const file = text('file_path')
@@ -243,7 +295,7 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
     for (const key of tool === 'Glob' ? ['pattern'] : ['glob']) {
       if (input[key] === undefined) continue
       const glob = text(key)
-      if (glob === null || leavesFolder(glob) || isSecretPath(glob)) return deny(`${key} must stay inside the project and away from secret files`)
+      if (glob === null || leavesFolder(glob) || isSecretPath(glob)) return deny(`${key} must be relative and away from secret files; to search another folder, put it in "path"`)
     }
     if (input.path !== undefined && text('path') === null) return deny('path must be text')
     return { kind: 'allow', target: `${pattern.slice(0, 200)} in ${shown(inProject(text('path') ?? '.'))}` }
@@ -264,7 +316,7 @@ function judge(tool: string, input: Record<string, unknown>, w: Where): Verdict 
   if (file === null) return deny('file_path is required')
   const real = inProject(file)
   const rel = shown(real)
-  if (rel.split(sep).some((s) => PROTECTED.includes(s.toLowerCase()))) return deny(`${rel} is protected: change it yourself`)
+  if (relative(baseOf(real)!, real).split(sep).some((s) => PROTECTED.includes(s.toLowerCase()))) return deny(`${rel} is protected: change it yourself`)
   // A write through a link may replace the link instead of the file, which undo could not restore.
   if (lstatSync(resolve(realRoot, file), { throwIfNoEntry: false })?.isSymbolicLink()) return deny(`${file} is a symbolic link; use ${rel}`)
   if (tool === 'Write') {
@@ -286,6 +338,11 @@ export function decide(tool: string, input: unknown, w: Where): Verdict {
   try {
     return judge(tool, input as Record<string, unknown>, w)
   } catch (e) {
+    try {
+      if (e instanceof Outside) return otherFolder(e.real, w)
+    } catch {
+      /* refused below */
+    }
     return deny(e instanceof Error ? e.message : 'could not check the call')
   }
 }

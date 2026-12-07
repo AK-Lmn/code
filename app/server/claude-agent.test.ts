@@ -1,6 +1,6 @@
 // Claude (this computer): the whole server path against scripts/fake-claude.mjs. No real claude, login or model.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { readDecisions } from '../../packages/core/src/journal'
@@ -231,7 +231,7 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(
       (await a.send(ask, [
         { tool: 'Read', input: { file_path: at('.env') } },
-        { tool: 'Read', input: { file_path: '/etc/hosts' } },
+        { tool: 'Read', input: { file_path: join(homedir(), 'x.txt') } },
         { tool: 'Glob', input: { pattern: '../*' } },
         { tool: 'Write', input: { file_path: at('.claude/settings.json'), content: '{}' } },
         { tool: 'Write', input: { file_path: at('link.txt'), content: 'z' } },
@@ -361,6 +361,98 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect((await turn).status).toBe(201)
     expect(read('slow.txt')).toBe('slow')
   }, 40_000)
+})
+
+// The owner's flow: the project is one repository, the work is in another one next to it.
+describe.skipIf(!posix)('work in another folder (ADR-135)', () => {
+  const repo = () => {
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'fca-code-')))
+    mkdirSync(join(other, '.git'))
+    writeFileSync(join(other, 'app.tsx'), 'attach: off\n')
+    writeFileSync(join(other, '.env'), 'A=1')
+    return other
+  }
+  const steps = (other: string): Step[] => [
+    { tool: 'Grep', input: { pattern: 'attach', path: other } },
+    { tool: 'Read', input: { file_path: join(other, 'app.tsx') } },
+    { tool: 'Edit', input: { file_path: join(other, 'app.tsx'), old_string: 'off', new_string: 'on' } },
+    { tool: 'Bash', input: { command: `cd '${other}' && echo ran > ran.txt` } },
+    { tool: 'Read', input: { file_path: join(other, '.env') } },
+    { text: 'Built.' },
+  ]
+
+  test('even Autopilot waits for the person; then the same session is resumed with the folder and finishes', async () => {
+    const other = repo()
+    const a = app()
+    await a.autopilot()
+    const id = await a.task('autopilot')
+    const turn = a.send(id, steps(other))
+    const card = await a.nextCard()
+    expect(card.payload).toMatchObject({ tool: 'add_folder', args: { folder: other, asked_for: `Grep ${other}` } })
+    expect((card as any).exact).toBeUndefined()
+    await Bun.sleep(100)
+    expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: off\n')
+    await a.decide(card, '/approve')
+    expect((await turn).status).toBe(201)
+    expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: on\n')
+    expect(existsSync(join(other, 'ran.txt'))).toBe(true)
+    // The secret file stays refused in the allowed folder.
+    expect(jsonl('results.jsonl').at(-1)).toMatchObject({ tool: 'Read', allowed: false, content: expect.stringContaining('secret') })
+
+    const [, first, second] = jsonl('calls.jsonl')
+    expect(first.args).not.toContain('--add-dir')
+    expect(second.args[second.args.indexOf('--add-dir') + 1]).toBe(other)
+    expect(second.args.slice(-2)).toEqual(['--resume', first.args.at(-1)])
+    expect(second.prompt).toContain(`allowed this task to use ${other}`)
+    const lines = (await a.transcript(id)).filter((m) => m.role !== 'user').map((m) => m.content)
+    expect(lines.slice(1)).toEqual([
+      `Allowed folder ${other} for this task`, `Explored attach`, `Read ${join(other, 'app.tsx')}`, `Updated ${join(other, 'app.tsx')} +1 -1`,
+      `Ran cd '${other}' && echo ran > ran.txt`, expect.stringMatching(/^Not done: Read .*secret/), 'Built.',
+    ])
+    expect(readDecisions(dataDir).filter((l) => (l.payload as any).tool === 'add_folder').map((l) => (l.payload as any).auto)).toEqual([undefined])
+
+    // The same task keeps the folder, another task does not, and Undo covers it.
+    expect((await a.send(id, [{ tool: 'Read', input: { file_path: join(other, 'app.tsx') } }])).status).toBe(201)
+    expect(jsonl('results.jsonl').at(-1).allowed).toBe(true)
+    expect(((await (await a.api('/api/undo', 'POST', { task: id })).json()) as any).status).toBe('undone')
+    expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: off\n')
+    // Gone from disk: it is not put on the next command line.
+    rmSync(other, { recursive: true })
+    expect((await a.send(id, [{ text: 'after' }])).status).toBe(201)
+    expect(jsonl('calls.jsonl').at(-1).args).not.toContain('--add-dir')
+    mkdirSync(join(other, '.git'), { recursive: true })
+    writeFileSync(join(other, 'app.tsx'), 'attach: off\n')
+    const next = await a.task('ask')
+    const again = a.send(next, [{ tool: 'Read', input: { file_path: join(other, 'app.tsx') } }])
+    await a.decide(await a.nextCard(), '/deny')
+    expect((await again).status).toBe(201)
+    expect(jsonl('results.jsonl').at(-1)).toMatchObject({ allowed: false, content: expect.stringContaining('did not allow') })
+    expect(jsonl('calls.jsonl').at(-1).args).not.toContain('--add-dir')
+  })
+
+  test('a resumed run that fails keeps what ran before the folder card in the turn', async () => {
+    configure({ failResume: true })
+    const other = repo()
+    const a = app()
+    const id = await a.task()
+    const turn = a.send(id, [{ tool: 'Write', input: { file_path: at('first.txt'), content: 'x' } }, { tool: 'Read', input: { file_path: join(other, 'app.tsx') } }])
+    await a.decide(await a.nextCard(), '/approve')
+    await a.decide(await a.nextCard(), '/approve')
+    expect((await turn).status).toBe(201)
+    expect((await a.transcript(id)).at(-1)!.content).toMatch(/^Claude stopped: .*overloaded.*Anything already changed stays/)
+  })
+
+  test('Stop while the folder card waits ends the turn and allows nothing', async () => {
+    const other = repo()
+    const a = app()
+    const id = await a.task()
+    const turn = a.send(id, steps(other))
+    await a.nextCard()
+    expect((await a.api(`/api/tasks/${id}/stop`, 'POST', {})).status).toBe(200)
+    expect((await turn).status).toBe(201)
+    expect(await a.approvals()).toEqual([])
+    expect(jsonl('calls.jsonl').filter((c) => c.args.includes('--add-dir'))).toEqual([])
+  })
 })
 
 describe('hook listener', () => {

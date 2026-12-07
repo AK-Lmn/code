@@ -3,7 +3,7 @@
 // looking like what was asked for. This module never reads Claude's credentials and never runs its login.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { readFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { checkInit, claudeArgs, claudeEnv, decide, hookSettings, INIT_MODE, mcpEntry, readDefinition, toolLine, versionAtLeast, type Where } from '../../packages/core/src/claude-code'
@@ -36,6 +36,10 @@ const PREFLIGHT_TIMEOUT_MS = 60_000
 const KILL_GRACE_MS = 3_000
 const MAX_LINE_CHARS = 20_000_000
 const INTERRUPTED = 'Interrupted: Flisk Code was closed.'
+// Claude Code takes its folders from the command line only: the run is ended and its session resumed with the new one.
+const REOPEN = 'reopening with the folder you allowed'
+const reopened = (folders: readonly string[]) =>
+  `Note from Flisk Code: the person allowed this task to use ${folders.join(', ')}. You have it now: read, edit and run commands there, and carry on with what they asked. Earlier refusals about it no longer apply. Read its AGENTS.md first if it has one.`
 const NO_HOOKS = 'Claude Code did not load the approval hooks, so it was stopped. Check for managed settings that turn hooks off'
 
 /** A failure with a sentence that is safe to show: no token, no credential, no raw program output beyond a result line. */
@@ -55,6 +59,8 @@ export interface ClaudeTurn {
   prompt: string
   mode: Mode
   effort?: Effort
+  /** Real paths of other folders the person allowed for this task (ADR-135). In memory only. */
+  folders: string[]
   say(message: Message): void
   /** A message already said was updated in place. */
   changed(): void
@@ -233,7 +239,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       pre: async () => ({ decision: 'deny', reason: 'preflight' }),
     })
     try {
-      const args = claudeArgs({ model, settingsPath, sessionId: randomUUID(), resume: false, version, ...mcpArgs(t, settingsPath) })
+      const args = claudeArgs({ model, settingsPath, sessionId: randomUUID(), resume: false, version, addDirs: t.folders, ...mcpArgs(t, settingsPath) })
       const r = await launch(bin, args, claudeEnv(o.env, searchPath(), token), 'preflight', (line) => {
         const ev = eventOf(line)
         if (ev?.type === 'assistant' && !hooked) return NO_HOOKS
@@ -250,8 +256,11 @@ export function createClaudeAgent(o: ClaudeOpts) {
     }
   }
 
-  async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string }): Promise<string> {
-    const where: Where = { root: o.root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t) }
+  /** One claude process. Null means the person allowed another folder, and the session must be started again with it. */
+  async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string }, done: { ran: boolean; acted: boolean }): Promise<string | null> {
+    const where: Where = { root: o.root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders] }
+    const asking = new Map<string, ReturnType<ClaudeTurn['approve']>>()
+    const reopening = new Set<string>()
     const clean = (s: string) => redact(s, o.knownKeys?.() ?? [])
     const token = randomBytes(32).toString('hex')
     const sessionId = t.session.id
@@ -266,7 +275,6 @@ export function createClaudeAgent(o: ClaudeOpts) {
     let result: Event | null = null
     let lastText = ''
     let unapproved = false
-    let acted = false // an approved write or command: something in the project may have changed
     const running = new Set<string>() // subagents that have not answered yet
     const commands = new Map<string, Message>() // rows of shell commands that have not answered yet
     // Updated in place: the transcript holds this same object.
@@ -306,6 +314,26 @@ export function createClaudeAgent(o: ClaudeOpts) {
       seen.add(id)
       let v = decide(tool, body.tool_input, where)
       if (v.kind === 'deny') return no(v.reason)
+      if (v.kind === 'folder') {
+        const { dir, target } = v
+        if (!t.folders.includes(dir)) {
+          const left = AbortSignal.any([gone, over.signal, t.signal])
+          // Calls made together share one card.
+          const ask = asking.get(dir) ?? t.approve({ id, name: 'add_folder', args: { folder: dir, asked_for: `${tool} ${target}` } }, left)
+          asking.set(dir, ask)
+          const yes = await ask
+          if (left.aborted) return no('nobody is waiting for this call any more')
+          // Only the person's own yes: never 'auto'.
+          if (yes !== true) return no(`the person did not allow the folder ${dir}${typeof yes === 'object' ? `. They said what to do instead: ${yes.note}` : ''}`)
+          if (!t.folders.includes(dir)) {
+            log('add_folder', id, 'allow', dir)
+            t.folders.push(dir)
+            t.say({ role: 'tool', content: clean(`Allowed folder ${dir} for this task`) })
+          }
+        }
+        reopening.add(id)
+        return { decision: 'deny', reason: `the person allowed ${dir}. Flisk Code is reopening this session with it` }
+      }
       let auto = false
       if (v.kind === 'card') {
         const left = AbortSignal.any([gone, over.signal, t.signal])
@@ -322,7 +350,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         if (again.kind !== 'card' || again.target !== v.target || left.aborted) return no('the target changed while the approval waited')
         v = again
         auto = yes === 'auto'
-        acted = true
+        done.acted = true
         if (v.write) {
           const key = `${t.taskId}:${id}`
           beginWrite(o.dataDir, key, v.write.path, v.write.after)
@@ -332,6 +360,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         }
       }
       allowed.add(id)
+      done.ran = true
       log(tool, id, 'allow', v.target, auto)
       if (tool === 'Bash') {
         const parent = uses.get(id)?.parent
@@ -394,6 +423,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
           }
         } else if (block.type === 'tool_result') {
           const id = String(block.tool_use_id)
+          // The session now holds this call and its answer, so it can be resumed.
+          if (reopening.has(id)) return REOPEN
           const use = uses.get(id)
           const ran = block.is_error !== true
           // Input errors and deny rules never call the hook, but they always fail. A success without an allow is not ours.
@@ -437,7 +468,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     })
     let end: { code: number | null; failure: string | null }
     try {
-      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, ...mcpArgs(t, settingsPath) })
+      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: where.folders, ...mcpArgs(t, settingsPath) })
       end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), t.prompt, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS)
     } finally {
       over.abort()
@@ -450,6 +481,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (!t.session.started) t.session.id = randomUUID()
     }
 
+    if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
     const r = result as Event | null
     const said = clean(String(r?.result ?? '')).slice(0, 2000)
     let problem: string | null = end.failure
@@ -462,11 +494,11 @@ export function createClaudeAgent(o: ClaudeOpts) {
     }
     const stopped = t.signal.aborted
     // Nothing ran: fail the turn. The message goes to Claude again with the next one.
-    if (!closing && !stopped && !unapproved && allowed.size === 0) {
+    if (!closing && !stopped && !unapproved && !done.ran) {
       if (!resumed) Object.assign(t.session, { id: randomUUID(), started: false })
       throw new AgentError(`${problem}.`)
     }
-    const note = `${closing ? INTERRUPTED : stopped ? 'Stopped by you.' : `Claude stopped: ${problem}.`}${acted ? ' Anything already changed stays; Undo restores edited files, not what commands did.' : ''}`
+    const note = `${closing ? INTERRUPTED : stopped ? 'Stopped by you.' : `Claude stopped: ${problem}.`}${done.acted ? ' Anything already changed stays; Undo restores edited files, not what commands did.' : ''}`
     t.say({ role: 'assistant', content: note })
     return note
   }
@@ -502,9 +534,16 @@ export function createClaudeAgent(o: ClaudeOpts) {
         }
         writeFileSync(`${settingsPath}.mcp`, JSON.stringify({ mcpServers: { [mcp]: entry } }), { mode: 0o600 })
       }
+      // A folder that was moved or swapped for a link since it was allowed has to be allowed again.
+      t.folders.splice(0, Infinity, ...t.folders.filter((d) => safeReal(d) === d && existsSync(d)))
       await preflight(bin, hooks, settingsPath, model, t, info.version)
       if (t.signal.aborted) return stopped()
-      return await work(bin, hooks, settingsPath, model, t, info)
+      // Every further round needs another folder allowed by the person. What ran counts for the whole turn.
+      const done = { ran: false, acted: false }
+      for (let turn = t; ; turn = { ...t, prompt: reopened(t.folders) }) {
+        const answer = await work(bin, hooks, settingsPath, model, turn, info, done)
+        if (answer !== null) return answer
+      }
     } catch (e) {
       // Closed before anything ran: say it was closed, not that it failed.
       if (!closing) throw e

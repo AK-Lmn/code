@@ -64,10 +64,18 @@ function describeAutopilot(c) {
   c.append(el('p', '', 'Tasks you switch to Autopilot change files and run commands without asking you. Commands are not sandboxed: they can read and send anything your account can. This lasts until Flisk Code is restarted.'))
 }
 
+// Also covers future calls: reading in another folder (ADR-135).
+function describeFolder(c) {
+  c.className = 'card autopilot'
+  c.append(el('strong', '', 'Let this task work in another folder?'))
+  c.append(el('p', '', 'It reads files there without asking (secret files stay refused) and changes them like project files: with a card in Co-pilot, without asking in Autopilot. What it reads goes to the model. This lasts until Flisk Code is restarted.'))
+}
+
 function card(a) {
   const { tool, args, autopilot } = a.payload ?? {}
   const c = el('div', 'card')
   if (autopilot === true) describeAutopilot(c)
+  else if (tool === 'add_folder') describeFolder(c)
   else c.append(el('strong', '', visible(String(tool ?? 'unknown')).text))
   const a2 = args && typeof args === 'object' ? args : {}
   const host = { maps: 'maps.flisk.si', weather: 'open-meteo.com' }[/^(maps|weather)_/.exec(tool)?.[1]]
@@ -98,7 +106,7 @@ function card(a) {
     })
     into.append(b)
   }
-  const labels = autopilot === true ? ['Turn on Autopilot', 'Keep Co-pilot'] : ['Approve', 'Deny']
+  const labels = autopilot === true ? ['Turn on Autopilot', 'Keep Co-pilot'] : tool === 'add_folder' ? ['Allow this folder', 'Do not allow'] : ['Approve', 'Deny']
   button(row, 'approve', labels[0], '/approve')
   if (a.exact) button(row, '', 'Allow this exact command for this task', '/approve', () => ({ always: true }))
   button(row, 'deny', labels[1], '/deny')

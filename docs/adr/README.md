@@ -1,4 +1,4 @@
-# ADR index: ADR-101 to ADR-134
+# ADR index: ADR-101 to ADR-135
 
 Index of the Flisk Code decision records. Status, implementation and test columns are derived from the ADR files and the code in this repo. Pass counts come from `bun test <file>` run on 2026-12-02. The ADR files themselves are not edited by this index.
 
@@ -42,6 +42,7 @@ Legend:
 | 132 | Deny with a note, and allow one exact command for a task | Proposed | `app/server/approval.ts`, `app/server/agent-runtime.ts`, `app/web/approvals.js` | `app/server/claude-agent.test.ts`, `app/server/agent-runtime.test.ts` | yes: the narrower reading of taint |
 | 133 | Keyless read connectors run in the app, behind approval cards | Proposed | `packages/core/src/connectors.ts` | `packages/core/src/tools/registry.test.ts`, `app/server/agent-runtime.test.ts` | yes: accept the ADR |
 | 134 | The Changes view gets the diff text of one listed file | Proposed | `app/server/routes-git.ts`, `packages/core/src/git-panel.ts`, `packages/core/src/git.ts` | `app/server/routes.test.ts`, `packages/core/src/git-panel.test.ts`, `packages/core/src/git.test.ts` | yes: only saved keys and known token shapes are masked in that text |
+| 135 | The person can allow another folder for one task | Proposed | `packages/core/src/claude-code.ts`, `app/server/claude-agent.ts`, `app/server/agent-runtime.ts`, `app/web/approvals.js` | `packages/core/src/claude-code.test.ts`, `app/server/claude-agent.test.ts` | yes: accept the ADR |
 
 ## Notes
 

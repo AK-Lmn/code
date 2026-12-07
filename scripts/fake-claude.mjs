@@ -3,9 +3,11 @@
 // requests named in --settings, and stream-json events. FAKE_CLAUDE_DIR holds fake.json (behaviour) and calls.jsonl.
 // The prompt on stdin is the script: JSON {"steps":[{"text"} | {"tool","input","skipHook"?,"parent"?,"batch"?,"open"?} | {"hang":true}]}.
 // "batch" is the id of the reply that made the call. "open": true leaves the call without a result, still running.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+// Like 2.1.332 under --restricted, file tools work only in the working folder and --add-dir folders, whatever a hook
+// says. When Flisk Code says it is reopening the session, the rest of the script waits for the resumed run.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 
 const dir = process.env.FAKE_CLAUDE_DIR
 const configFile = join(dir, 'fake.json')
@@ -57,6 +59,19 @@ if (submitted === null || submitted.decision === 'block') {
   process.exit(0)
 }
 
+const addDirs = []
+for (let i = args.indexOf('--add-dir') + 1; i > 0 && args[i] && !args[i].startsWith('--'); i++) addDirs.push(args[i])
+const real = (p) => (existsSync(p) || dirname(p) === p ? realpathSync(p) : join(real(dirname(p)), p.slice(dirname(p).length + 1)))
+const outside = (tool, input) => {
+  const path = ['Read', 'Edit', 'Write'].includes(tool) ? input.file_path : ['Glob', 'Grep'].includes(tool) ? input.path : undefined
+  return typeof path === 'string' && path.startsWith('/') && ![process.cwd(), ...addDirs].some((d) => `${real(path)}${sep}`.startsWith(`${real(d)}${sep}`))
+}
+const resumeFile = join(dir, `rest-${session}.json`)
+if (config.failResume && !prompt.includes('{')) {
+  emit({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, result: 'overloaded' })
+  process.exit(1)
+}
+
 const run = (tool, input) => {
   if (tool === 'Write') {
     mkdirSync(dirname(input.file_path), { recursive: true })
@@ -70,7 +85,8 @@ const run = (tool, input) => {
 
 let n = 0
 let last = 'done'
-for (const step of JSON.parse(prompt.slice(prompt.indexOf('{'))).steps) {
+const script = prompt.includes('{') ? JSON.parse(prompt.slice(prompt.indexOf('{'))).steps : JSON.parse(readFileSync(resumeFile, 'utf8'))
+for (const [at, step] of script.entries()) {
   if (step.hang) await new Promise(() => setInterval(() => undefined, 1000))
   if (step.text) {
     last = step.text
@@ -88,8 +104,16 @@ for (const step of JSON.parse(prompt.slice(prompt.indexOf('{'))).steps) {
     reason = reply?.hookSpecificOutput?.permissionDecisionReason ?? reason
   }
   if (step.open) continue
-  const content = allowed ? run(step.tool, step.input) : `PreToolUse:${step.tool} hook error: ${reason}`
+  const reopening = reason.includes('is reopening this session')
+  if (reopening) writeFileSync(resumeFile, JSON.stringify(script.slice(at)))
+  let content = `PreToolUse:${step.tool} hook error: ${reason}`
+  if (allowed && outside(step.tool, step.input)) {
+    allowed = false
+    content = `outside ${process.cwd()}; --restricted confines the file tools to the working directory.`
+  } else if (allowed) content = run(step.tool, step.input)
   appendFileSync(join(dir, 'results.jsonl'), `${JSON.stringify({ tool: step.tool, allowed, content })}\n`)
   emit({ type: 'user', ...from, message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...(allowed ? {} : { is_error: true }) }] } })
+  // Waiting for the model's next reply, where Flisk Code ends this run.
+  if (reopening) await new Promise(() => setInterval(() => undefined, 1000))
 }
 emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last })
