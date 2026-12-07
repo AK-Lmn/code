@@ -13,6 +13,7 @@ import {
 
 const call = (name: string, args: unknown): ToolCall => ({ id: `c-${name}`, name, args })
 const GH = 'ghp_' + 'a'.repeat(30)
+// Synthetic truncated PEM fixture (48 bytes, not a real RSA key) for redaction testing (#62).
 const PEM = '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----'
 
 describe('run_command card', () => {
