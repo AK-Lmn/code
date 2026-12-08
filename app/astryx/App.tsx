@@ -36,7 +36,6 @@ import { Spinner } from '@astryxdesign/core/Spinner'
 import { StatusDot } from '@astryxdesign/core/StatusDot'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import { Text, Heading } from '@astryxdesign/core/Text'
-import { TextArea } from '@astryxdesign/core/TextArea'
 import { Toolbar } from '@astryxdesign/core/Toolbar'
 import { useToast } from '@astryxdesign/core/Toast'
 import { useClipboard, useHotkeys } from '@astryxdesign/core/hooks'
@@ -896,37 +895,6 @@ function RenameDialog({ agent, task, onClose }) {
   )
 }
 
-function NewTaskDialog({ agent, isOpen, onOpenChange }) {
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const submit = async () => {
-    const goal = text.trim()
-    if (goal === '' || busy) return
-    // Keep the text and the dialog until the task exists: a failed create must not lose the goal.
-    setBusy(true)
-    try {
-      if (await agent.startTask(goal)) {
-        setText('')
-        onOpenChange(false)
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={520}>
-      <DialogHeader title="New Task" onOpenChange={onOpenChange} hasDivider />
-      <VStack gap={3} style={{ padding: 16 }}>
-        <TextArea label="Task goal" value={text} onChange={setText} rows={3} maxLength={500} placeholder="What should the agent do?" hasAutoFocus />
-        <HStack gap={2} hAlign="end">
-          <Button label="Cancel" variant="ghost" onClick={() => onOpenChange(false)} />
-          <Button label="Start task" variant="primary" isDisabled={text.trim() === '' || busy} onClick={submit} />
-        </HStack>
-      </VStack>
-    </Dialog>
-  )
-}
-
 const keyFetch = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
 
 // Settings, built from the Astryx settings-dialog layout: a navigation rail with grouped panels, and one card per
@@ -1092,7 +1060,6 @@ export function App() {
   const toast = useToast()
   const [value, setValue] = useState('')
   const [skillsOpen, setSkillsOpen] = useState(false)
-  const [newOpen, setNewOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
   useEffect(() => { if (!DEMO && agent.status.hasKey === false) setKeyOpen(true) }, [agent.status.hasKey])
   const [previewOpen, setPreviewOpen] = useState(true)
@@ -1175,19 +1142,25 @@ export function App() {
         agent.undoAll()
       },
     })
+  // New Task is a page, not a dialog: no task is open, and the composer under the landing starts one.
+  const newTask = () => {
+    setWide(false)
+    agent.select(null)
+    requestAnimationFrame(() => document.querySelector('.fl-chat [contenteditable="true"], .fl-chat textarea')?.focus())
+  }
   useEffect(() => {
     const onKey = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
-        setNewOpen(true)
+        newTask()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [agent.select])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={() => setNewOpen(true)} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} />}>
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Toolbar
@@ -1253,7 +1226,6 @@ export function App() {
       </HStack>
       {confirm.element}
       <RenameDialog agent={agent} task={renaming} onClose={() => setRenaming(null)} />
-      <NewTaskDialog agent={agent} isOpen={newOpen} onOpenChange={setNewOpen} />
       <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} />
     </AppShell></Card>
   )
