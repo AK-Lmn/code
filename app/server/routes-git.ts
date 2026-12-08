@@ -1,5 +1,6 @@
 // GET /api/git: the read-only Git panel data (plan v0.4 M1, section 10). GET /api/changes: what differs from the
-// default branch, and with ?path= the diff of one listed file (ADR-134). Both run the Host, Origin and token guard
+// default branch, and with ?path= the diff of one listed file (ADR-134), or with
+// &view=text its text (ADR-143). Both run the Host, Origin and token guard
 // from guard.ts first and read git through the git_read wrapper. Output is JSON only. /api/git sends no diff text,
 // just paths, counts and the draft message. /api/changes sends the text of one listed file at a time, with saved
 // keys and known token shapes masked. Dependencies are injected so tests can run without a real repo.
@@ -44,7 +45,7 @@ const MAX_DIFF_CHARS = 200_000
 const MAX_LINE_CHARS = 2_000
 const SNIFF_BYTES = 8_000 // as git does: a NUL near the start means binary
 
-type Shown = { diff: string } | { note: string }
+type Shown = { diff: string } | { text: string } | { note: string }
 const LINK: Shown = { note: 'A link. It is not followed.' }
 const BINARY: Shown = { note: 'A binary file.' }
 const TOO_LARGE: Shown = { note: 'Too large to show.' }
@@ -100,16 +101,25 @@ function listable(repo: string, files: readonly BranchFile[]): { files: BranchFi
   return { files: out, truncated: false }
 }
 
-// An untracked file as a diff: one hunk in which every line is new.
-function newFileDiff(full: string): Shown {
+// The text of a listed file as it is now, or a note.
+function fileText(full: string): { text: string } | { note: string } {
   const st = lstatSync(full, { throwIfNoEntry: false })
-  if (st?.isSymbolicLink()) return LINK
-  if (st && st.size > MAX_FILE_BYTES) return TOO_LARGE
-  const bytes = st && readStart(full, st.size)
+  if (!st) return { note: 'This file is no longer there.' }
+  if (st.isSymbolicLink()) return LINK
+  if (!st.isFile()) return { note: 'Not a plain file.' }
+  if (st.size > MAX_FILE_BYTES) return TOO_LARGE
+  const bytes = readStart(full, st.size)
   if (!bytes) return { note: 'This file could not be read.' }
   if (bytes.includes(0)) return BINARY
   const text = bytes.toString('utf8')
-  if (!text) return { note: 'An empty file.' }
+  return text ? { text } : { note: 'An empty file.' }
+}
+
+// An untracked file as a diff: one hunk in which every line is new.
+function newFileDiff(full: string): Shown {
+  const got = fileText(full)
+  if (!('text' in got)) return got
+  const { text } = got
   const added = lines(text).map((l) => `+${l}`)
   return { diff: [`@@ -0,0 +1,${added.length} @@`, ...added, ...(text.endsWith('\n') ? [] : ['\\ No newline at end of file'])].join('\n') }
 }
@@ -124,13 +134,15 @@ async function trackedDiff(read: GitRead, base: string, path: string): Promise<S
 
 // A note instead of text the page cannot show well, and keys masked in what is sent.
 function masked(shown: Shown, keys: readonly string[]): Shown {
-  if (!('diff' in shown)) return shown
-  if (shown.diff.length > MAX_DIFF_CHARS) return TOO_LARGE
-  const rows = shown.diff.split('\n')
+  if ('note' in shown) return shown
+  const raw = 'diff' in shown ? shown.diff : shown.text
+  if (raw.length > MAX_DIFF_CHARS) return TOO_LARGE
+  const rows = raw.split('\n')
   if (rows.some((l) => l.length > MAX_LINE_CHARS)) return { note: 'Its lines are too long to show (a minified file?).' }
-  const diff = redact(shown.diff, keys, { guess: false })
+  const safe = redact(raw, keys, { guess: false })
   // A masked block of several lines would shift every line number after it.
-  return diff.split('\n').length === rows.length ? { diff } : { note: 'Not shown: it holds what looks like a private key.' }
+  if (safe.split('\n').length === rows.length) return 'diff' in shown ? { diff: safe } : { text: safe }
+  return { note: 'Not shown: it holds what looks like a private key.' }
 }
 
 export async function handleChanges(req: Request, guardOpts: GuardOpts, deps: GitRouteDeps = {}): Promise<Response> {
@@ -160,8 +172,14 @@ export async function handleChanges(req: Request, guardOpts: GuardOpts, deps: Gi
     if (!file) return unlisted()
     // A file replaced by a folder, or the reverse: git would print the folder's files along with it.
     const shared = () => found.files.some((f) => f.status !== 'untracked' && f.path.startsWith(`${file.path}/`))
+    // The folder is checked again for tracked files: a link on the way would lead the read out of the project.
+    const inside = () => {
+      const dir = dirname(join(repo, file.path))
+      return existsSync(dir) && isInside(realpathSync(repo), realpathSync(dir))
+    }
     const shown =
-      file.status === 'untracked' ? newFileDiff(join(repo, file.path))
+      new URL(req.url).searchParams.get('view') === 'text' ? (inside() ? fileText(join(repo, file.path)) : { note: 'This file is no longer there.' })
+      : file.status === 'untracked' ? newFileDiff(join(repo, file.path))
       : file.binary ? BINARY
       : shared() ? { note: 'A file and a folder share this name. Its text is not shown.' }
       : await trackedDiff(read, found.base, file.path)

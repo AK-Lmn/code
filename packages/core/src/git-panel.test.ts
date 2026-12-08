@@ -218,6 +218,12 @@ describe('loadBranchChanges', () => {
     }
   })
 
+  test('a base git cannot compare with, as in a partial clone that cannot download, gives way to HEAD', async () => {
+    const { read } = branchRead({ head: 'origin/main', others: ok('new.md\0') })
+    const offline: GitRead = async (call) => (call.sub === 'diff' && call.revs![0] !== 'HEAD' ? fail('fatal: could not read Username') : read(call))
+    expect(await loadBranchChanges(offline)).toMatchObject({ ok: true, base: 'HEAD', files: [{ path: 'new.md' }] })
+  })
+
   test('says why there is nothing to compare, and keeps tracked changes when untracked ones cannot be listed', async () => {
     expect(await loadBranchChanges(async () => fail('fatal: Needed a single revision'))).toEqual({ ok: false, reason: 'This repository has no commits yet.' })
     expect(await loadBranchChanges(async () => fail('refused: repo config sets core.fsmonitor'))).toEqual({ ok: false, reason: 'refused: repo config sets core.fsmonitor' })

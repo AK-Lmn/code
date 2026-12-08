@@ -320,6 +320,14 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
       expect(await a.open(path)).toEqual({ status: 404, error: 'not in the change list' })
     }
 
+    // view=text: the file as it is now, under the same list.
+    const text = async (path: string) => (await a.get(`?path=${encodeURIComponent(path)}&view=text`)).json() as Promise<any>
+    expect(await text('a.txt')).toEqual({ path: 'a.txt', text: expect.stringContaining('one\ncommitted\n') })
+    expect(await text('app/[id]/page.tsx')).toEqual({ path: 'app/[id]/page.tsx', text: 'two\n' })
+    expect(await text('gone.txt')).toEqual({ path: 'gone.txt', note: 'This file is no longer there.' })
+    expect(await text('turned')).toEqual({ path: 'turned', note: 'A link. It is not followed.' })
+    expect(await text('.pypirc')).toEqual({ error: 'not in the change list' })
+
     expect((await a.get('', { origin: a.p.url })).status).toBe(403)
     expect((await a.get('', { authorization: `Bearer ${a.p.token}`, origin: 'http://evil.example' })).status).toBe(403)
     const post = await fetch(`${a.p.url}/api/changes`, { method: 'POST', headers: { authorization: `Bearer ${a.p.token}`, origin: a.p.url }, body: '{}' })

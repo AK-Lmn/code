@@ -109,7 +109,7 @@ import { SkillMenu } from './SkillPicker'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, matchPath, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows } from '../web/model.js'
+import { agentState, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows } from '../web/model.js'
 import { agentCalls, Agents, Calls, Checklist, Mark, reveal, Steps, Terminal, Took } from './Steps'
 import { useOfferParallel, Working } from './Live'
 import { Actions, BranchGlyph, Pinned, useReadAloud } from './Actions'
@@ -699,32 +699,57 @@ function Diff({ agent, path, stat }) {
   )
 }
 
+// A picked file as it is now: Markdown as a document, anything else as code.
+function FileText({ agent, path, stat }) {
+  const [got, setGot] = useState(null)
+  useEffect(() => {
+    let off = false
+    agent.fileText(path).then(
+      (r) => !off && setGot({ ...r, asked: path }),
+      (err) => !off && setGot({ asked: path, note: err?.status === 404 ? 'Only files that differ from the default branch can be read here.' : 'Could not load this file.' }),
+    )
+    return () => { off = true }
+  }, [path, stat, agent.working])
+  if (got?.asked !== path) return <Spinner size="sm" label="Loading file" />
+  if (got.text === undefined) return <Text type="supporting" color="secondary">{got.note || 'Nothing to show.'}</Text>
+  if (/\.(md|markdown)$/i.test(path)) return <Markdown>{got.text}</Markdown>
+  return <CodeBlock code={got.text} language={langOf(path)} hasLineNumbers isWrapped size="sm" width="100%" />
+}
+
 // The pick and the filter belong to the app, so they are still there after a look at another tab.
+// The tab shows the tree, or the one picked file.
 function FilesView({ agent, pick, setPick, filter, setFilter }) {
+  const [mode, setMode] = useState('content')
   const picked = pick?.task === agent.activeId ? pick.path : ''
   const changed = agent.changes?.files ?? []
   const all = [...new Set([...changed.map((f) => f.path), ...(agent.git?.rows ?? []).map((r) => r.path)])].filter((p) => !p.endsWith('/'))
   const paths = all.filter((p) => p.toLowerCase().includes(filter.toLowerCase()))
-  const sel = picked ? matchPath(all, picked) : all[0] || ''
+  const sel = picked ? matchPath(all, picked) : ''
   const row = (agent.git?.rows ?? []).find((r) => r.path === sel)
   const stat = changed.find((f) => f.path === sel)
+  if (sel) {
+    return (
+      <Pane>
+        <HStack gap={2} vAlign="center">
+          <IconButton label="All files" variant="ghost" size="sm" icon={<Icon icon={ArrowLeftIcon} size="sm" />} onClick={() => setPick(null)} />
+          <Heading level={3} accessibilityLevel={2} maxLines={1}>{sel.split('/').pop()}</Heading>
+        </HStack>
+        <Text type="supporting" color="secondary" maxLines={1}>{sel} · {row?.statusLabel ?? 'Changed'}{stat ? ` · +${stat.added} −${stat.removed}` : ''}</Text>
+        {stat && (
+          <TabList size="sm" value={mode} onChange={setMode} aria-label="File view">
+            <Tab value="content" label="Content" />
+            <Tab value="changes" label="Changes" />
+          </TabList>
+        )}
+        {stat && mode === 'changes' ? <Diff agent={agent} path={sel} stat={stat.stat} /> : <FileText agent={agent} path={sel} stat={stat?.stat} />}
+      </Pane>
+    )
+  }
   if (!all.length) return <EmptyState isCompact icon={<Icon icon={FolderIcon} size="md" />} title="No changed files" description="Files the agent changes in this project show up here." />
   return (
     <Pane>
       <TextInput label="Filter files" isLabelHidden size="sm" value={filter} onChange={setFilter} placeholder="Filter files" startIcon={MagnifyingGlassIcon} hasClear />
       <TreeList aria-label="Changed files" density="compact" items={treeOf(paths, (path) => setPick({ task: agent.activeId, path }), sel)} />
-      {sel && (
-        <VStack gap={2}>
-          <Heading level={3} accessibilityLevel={2} maxLines={1}>{sel.split('/').pop()}</Heading>
-          <Text type="supporting" color="secondary" maxLines={1}>{sel}</Text>
-          <MetadataList>
-            <MetadataListItem label="Status">{row?.statusLabel ?? 'Changed'}</MetadataListItem>
-            {stat && <MetadataListItem label="Added">+{stat.added}</MetadataListItem>}
-            {stat && <MetadataListItem label="Removed">−{stat.removed}</MetadataListItem>}
-          </MetadataList>
-          {stat ? <Diff agent={agent} path={sel} stat={stat.stat} /> : <Text type="supporting" color="secondary">This task did not change this file.</Text>}
-        </VStack>
-      )}
     </Pane>
   )
 }

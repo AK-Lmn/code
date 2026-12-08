@@ -130,6 +130,15 @@ export function getBranchDiff(fetchImpl, path) {
   return call(fetchImpl, `/api/changes?path=${encodeURIComponent(path)}`).then((r) => (outdated(r) ? { path, note: RESTART_FOR_CHANGES } : must(r)))
 }
 
+// The file as it is now. A server from before this answers with the diff, so say what to do.
+export function getFileText(fetchImpl, path) {
+  return call(fetchImpl, `/api/changes?path=${encodeURIComponent(path)}&view=text`).then((r) => {
+    if (outdated(r)) return { path, note: RESTART_FOR_CHANGES }
+    const got = must(r)
+    return got.diff === undefined ? got : { path, note: RESTART_FOR_CHANGES }
+  })
+}
+
 // Fork and Pin are routes such an older server does not have either.
 const post = (fetchImpl, url, body) => call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then((r) => {
   if (outdated(r)) throw new ApiError('Restart Flisk Code to use this.', 404)

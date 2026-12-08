@@ -171,12 +171,20 @@ export async function loadBranchChanges(read: GitRead): Promise<BranchChanges> {
   base ||= 'HEAD'
 
   const flags = ['--merge-base', '--no-renames', '--no-color']
-  const [numstat, names, branch, others] = await Promise.all([
+  const compare = () => Promise.all([
     run({ sub: 'diff', flags: [...flags, '--numstat'], revs: [base] }),
     run({ sub: 'diff', flags: [...flags, '--name-status'], revs: [base] }),
+  ])
+  let [[numstat, names], branch, others] = await Promise.all([
+    compare(),
     run({ sub: 'branch', flags: ['--show-current'] }),
     run({ sub: 'ls-files', flags: ['--others', '--exclude-standard', '-z'] }),
   ])
+  // A partial clone has to download the base's files to compare, and that can fail. HEAD is checked out already.
+  if (base !== 'HEAD' && !(numstat.ok && names.ok)) {
+    base = 'HEAD'
+    ;[numstat, names] = await compare()
+  }
   if (!numstat.ok) return { ok: false, reason: `diff: ${numstat.reason}` }
   if (!names.ok) return { ok: false, reason: `diff: ${names.reason}` }
   if (!branch.ok) return { ok: false, reason: `branch: ${branch.reason}` }
