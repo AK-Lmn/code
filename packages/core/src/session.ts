@@ -32,6 +32,8 @@ export interface Message {
   readonly detail?: string
   // A shell command's row appears when it starts; `detail` is added to the same row when it ends.
   readonly call?: string
+  /** What a command is for, in the model's own plain words. Shown while it runs. */
+  readonly about?: string
   // Subagents (ADR-130): `spawn` starts one, `parent` marks its steps, `done` ends it.
   readonly spawn?: string
   readonly parent?: string

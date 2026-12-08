@@ -48,7 +48,7 @@ const RunningLine = ({ call }) => (
   <span className="fl-line">
     <Spinner size="sm" label="Running" isLabelHidden />
     <b>Running</b>
-    <span className="fl-line-text">{call.target}</span>
+    <span className="fl-line-text">{call.about ?? call.target}</span>
     {call.startedAt ? <span className="fl-took"><Timer startTime={call.startedAt} /></span> : null}
   </span>
 )

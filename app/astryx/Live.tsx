@@ -24,7 +24,7 @@ export function Working({ rows }) {
     <div className="fl-working">
       <span className="fl-line">
         <Spinner size="sm" label="Working" isLabelHidden />
-        <span className="fl-line-text">{!step ? 'Working' : step.name.startsWith('Agent: ') ? step.name : 'Running a command'}</span>
+        <span className="fl-line-text">{!step ? 'Working' : step.name.startsWith('Agent: ') ? step.name : step.about ?? 'Running a command'}</span>
         {step?.startedAt && <span className="fl-elapsed">{duration(now - step.startedAt)}</span>}
         {running.length > 1 && <span className="fl-elapsed">+{running.length - 1} more</span>}
         {since && <span className="fl-took">{duration(now - since)} total</span>}

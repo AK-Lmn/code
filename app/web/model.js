@@ -78,6 +78,7 @@ function toolItem(m, i) {
     text,
     preview: truncate(text, 120),
     ...(m.detail ? { detail: String(m.detail) } : {}),
+    ...(m.about ? { about: String(m.about) } : {}),
     ...(m.call ? { call: String(m.call), running: m.detail === undefined && text.startsWith('Ran ') } : {}),
     ...(m.at ? { at: m.at } : {}),
     ...(m.endedAt ? { endedAt: m.endedAt } : {}),
@@ -146,7 +147,7 @@ export function toolCalls(items = [], fallback = 'Other') {
     return {
       key: it.key,
       ...(it.detail ? { data: stripAnsi(it.detail) } : {}),
-      ...(it.running ? { running: true, call: it.call, ...(it.at ? { startedAt: it.at } : {}) } : {}),
+      ...(it.running ? { running: true, call: it.call, ...(it.about ? { about: it.about } : {}), ...(it.at ? { startedAt: it.at } : {}) } : {}),
       name: verb,
       target: files.length > 0 ? files.join(', ') : rest,
       status: failed || refused ? 'error' : 'complete',
@@ -537,7 +538,7 @@ export function liveWork(rows = []) {
     for (const it of row.items ?? []) {
       seen(it.at, it.endedAt)
       const { verb, rest, failed, refused } = toolLineView(it.text)
-      if (it.running) running.push({ name: rest, startedAt: it.at })
+      if (it.running) running.push({ name: rest, startedAt: it.at, ...(it.about ? { about: it.about } : {}) })
       else if (verb !== 'Allowed') finished(it.text.replace(/\s*Failed$/, ''), failed || refused, it.endedAt ? it.at : undefined, it.endedAt ?? it.at)
     }
   }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, taskListKey, toolLineView, transcriptKey, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, foldRuns, stepSummary, ago, plainText } from './model.js'
+import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, foldRuns, stepSummary, ago, plainText } from './model.js'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -577,4 +577,9 @@ test('finished steps fold into a line worded from the tools; what failed, was re
 test('a time is said only when it is known, and a reply is read aloud without its Markdown marks', () => {
   expect([ago(undefined), ago(0), ago(1000, 1500), ago(1000, 121_000), ago(1000, 3_601_000), ago(1000, 172_801_000)]).toEqual(['', '', 'just now', '2 minutes ago', '1 hour ago', '2 days ago'])
   expect(plainText('## Title\n\n- **bold** `a_b` [link](http://x)\n\n```sh\nrm\n```').split(/\s*\n+\s*/)).toEqual(['Title', 'bold a_b link', 'Code block.'])
+})
+
+test('a running command carries its description to the live line', () => {
+  const rows = transcriptRows([{ role: 'user', content: 'go' }, { role: 'tool', content: 'Ran sleep 99', call: 'c1', about: 'Wait for CI', at: 5000 }])
+  expect(liveWork(rows).running[0]).toMatchObject({ name: 'sleep 99', about: 'Wait for CI' })
 })

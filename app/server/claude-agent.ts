@@ -366,7 +366,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
       log(tool, id, 'allow', v.target, auto)
       if (tool === 'Bash') {
         const parent = uses.get(id)?.parent
-        const row: Message = { role: 'tool', content: clean(toolLine(tool, body.tool_input, o.root)), call: id, ...(parent ? { parent } : {}) }
+        const about = clean(String((body.tool_input as { description?: unknown })?.description ?? '')).slice(0, 200)
+        const row: Message = { role: 'tool', content: clean(toolLine(tool, body.tool_input, o.root)), call: id, ...(about ? { about } : {}), ...(parent ? { parent } : {}) }
         commands.set(id, row)
         t.say(row)
       }

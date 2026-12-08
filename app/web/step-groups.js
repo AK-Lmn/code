@@ -56,6 +56,7 @@ function buildGroup(draft) {
       text: String(s.text ?? ''),
       preview: s.preview ?? truncate(s.text ?? '', 120),
       ...(s.detail ? { detail: s.detail } : {}),
+      ...(s.about ? { about: s.about } : {}),
       ...(s.call ? { call: s.call, running: s.running } : {}),
       ...(s.at ? { at: s.at } : {}),
       ...(s.endedAt ? { endedAt: s.endedAt } : {}),
