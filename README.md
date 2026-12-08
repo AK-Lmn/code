@@ -154,7 +154,7 @@ Open the launch link once, then paste your inference key in the app.
 - `--base-url <url>`: inference endpoint (https, or http on localhost); env `FLISK_INFERENCE_URL`.
 - `--model <id>`: model id to request.
 - `--key-file <path>`: inference key file (`~` is expanded; must be mode 600); env `FLISK_KEY_FILE`.
-- `--ai-login claude`: add "Claude (this computer)", off by default. See below.
+- `--ai-login claude`: start with "Claude (this computer)" on. See below.
 
 `--base-url` and `--model` only set the first-run defaults. Once you save provider settings in the app, `~/.flisk-code/provider.json` wins over these flags, so a later launch with different flags keeps the saved provider. Change it in the app's settings, or delete that file to go back to the flags.
 
@@ -176,7 +176,7 @@ In the message box, `/model` opens the model picker and `/model nexus` switches 
 
 ### Claude (this computer)
 
-Start with `--ai-login claude` and pick "Claude (this computer)" to code with your own Claude Code and its own sign-in (`claude auth login`). It reads and edits files in the project and runs commands; every change and command waits for your approval. What it reads goes to Anthropic under your own account. For the owner of the computer only. Limits: [known limits](docs/known-limits.md#claude-this-computer).
+"Claude (this computer)" is in the model picker, off until you pick one of its models and confirm on the approvals page (or start with `--ai-login claude`). The choice is remembered; turn it off in Settings. It lets you code with your own Claude Code and its own sign-in (`claude auth login`). It reads and edits files in the project and runs commands; every change and command waits for your approval. What it reads goes to Anthropic under your own account. For the owner of the computer only. Limits: [known limits](docs/known-limits.md#claude-this-computer).
 
 Start with `--terminal` to type in your own shell in the Terminal panel. Open the printed `terminal:` link once. A command in a reply can be pasted there; you press Enter ([ADR-127](docs/adr/0127-person-terminal-in-panel.md)).
 

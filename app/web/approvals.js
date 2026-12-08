@@ -64,6 +64,13 @@ function describeAutopilot(c) {
   c.append(el('p', '', 'Tasks you switch to Autopilot change files and run commands without asking you. Commands are not sandboxed: they can read and send anything your account can. This lasts until Flisk Code is restarted.'))
 }
 
+// Claude (this computer) is turned on for good, not for one action (ADR-125).
+function describeAiLogin(c) {
+  c.className = 'card autopilot'
+  c.append(el('strong', '', 'Turn on Claude (this computer)?'))
+  c.append(el('p', '', 'Your own Claude Code, with its own sign-in, works in this project. What it reads goes to Anthropic under your account. It asks before changes and commands, except in Autopilot. Commands are not sandboxed. For the owner of this computer only. It stays on after restarts until you turn it off in Settings.'))
+}
+
 // Also covers future calls: reading in another folder (ADR-135).
 function describeFolder(c) {
   c.className = 'card autopilot'
@@ -72,9 +79,10 @@ function describeFolder(c) {
 }
 
 function card(a) {
-  const { tool, args, autopilot } = a.payload ?? {}
+  const { tool, args, autopilot, aiLogin } = a.payload ?? {}
   const c = el('div', 'card')
   if (autopilot === true) describeAutopilot(c)
+  else if (aiLogin) describeAiLogin(c)
   else if (tool === 'add_folder') describeFolder(c)
   else c.append(el('strong', '', visible(String(tool ?? 'unknown')).text))
   const a2 = args && typeof args === 'object' ? args : {}
@@ -106,12 +114,12 @@ function card(a) {
     })
     into.append(b)
   }
-  const labels = autopilot === true ? ['Turn on Autopilot', 'Keep Co-pilot'] : tool === 'add_folder' ? ['Allow this folder', 'Do not allow'] : ['Approve', 'Deny']
+  const labels = autopilot === true ? ['Turn on Autopilot', 'Keep Co-pilot'] : aiLogin ? ['Turn on Claude', 'Keep it off'] : tool === 'add_folder' ? ['Allow this folder', 'Do not allow'] : ['Approve', 'Deny']
   button(row, 'approve', labels[0], '/approve')
   if (a.exact) button(row, '', 'Allow this exact command for this task', '/approve', () => ({ always: true }))
   button(row, 'deny', labels[1], '/deny')
   c.append(row)
-  if (autopilot !== true) {
+  if (autopilot !== true && !aiLogin) {
     const instead = el('div', 'row')
     const note = el('textarea', 'note')
     note.rows = 2

@@ -83,11 +83,11 @@ const read = (name: string) => readFileSync(join(root, name), 'utf8')
 const at = (name: string) => join(root, name)
 
 describe('off by default', () => {
-  test('without --ai-login the provider is not offered, cannot be selected, and a saved choice does not fall back', async () => {
+  test('without --ai-login it is listed as off, cannot be selected, and a saved choice does not fall back', async () => {
     let upstream = 0
     const off = app({ aiLogins: [], fetch: (async () => (upstream++, new Response('{}'))) as unknown as typeof fetch })
-    const status = (await (await off.api('/api/status')).json()) as { providers: { id: string }[] }
-    expect(status.providers.map((p) => p.id)).toEqual(['flisk', 'nexus', 'opencode-go'])
+    const listed = async (a: typeof off) => ((await (await a.api('/api/status')).json()) as { providers: { id: string }[] }).providers.find((p) => p.id === 'claude-local')
+    expect(await listed(off)).toMatchObject({ off: true, pending: false })
     expect((await off.api('/api/settings', 'PUT', { active: 'claude-local' })).status).toBe(400)
     expect((await off.api('/api/models?provider=claude-local')).status).toBe(400)
     writeFileSync(join(dataDir, 'provider.json'), JSON.stringify({ active: 'claude-local', providers: {} }))
@@ -98,6 +98,31 @@ describe('off by default', () => {
     expect(((await res.json()) as { error: string }).error).toContain('turned off')
     expect(upstream).toBe(0)
     expect(jsonl('calls.jsonl')).toEqual([])
+  })
+
+  test('only an approval on the approvals origin turns it on, it is remembered, and it can be turned off', async () => {
+    const a = app({ aiLogins: [] })
+    const claude = async (s: typeof a) => ((await (await s.api('/api/status')).json()) as { providers: Record<string, unknown>[] }).providers.find((p) => p.id === 'claude-local')!
+    // Asking again, or having Autopilot, turns nothing on.
+    await a.api('/api/ai-login', 'POST', {})
+    await a.api('/api/ai-login', 'POST', {})
+    expect(await claude(a)).toMatchObject({ off: true, pending: true })
+    await a.decide(await a.nextCard(), '/deny')
+    expect(await claude(a)).toMatchObject({ off: true, pending: false })
+    await a.autopilot()
+    expect(await claude(a)).toMatchObject({ off: true })
+    expect(await claude(app({ aiLogins: [] }))).toMatchObject({ off: true })
+    await a.api('/api/ai-login', 'POST', {})
+    const card = await a.nextCard()
+    expect(card.payload as object).toEqual({ aiLogin: 'claude' })
+    await a.decide(card, '/approve')
+    expect(await claude(a)).toMatchObject({ canTurnOff: true })
+    expect((await a.api('/api/settings', 'PUT', { active: 'claude-local' })).status).toBe(200)
+    const next = app({ aiLogins: [] })
+    expect(await claude(next)).toMatchObject({ canTurnOff: true })
+    await next.api('/api/ai-login', 'DELETE')
+    expect(await claude(next)).toMatchObject({ off: true })
+    expect(await claude(app({ aiLogins: [] }))).toMatchObject({ off: true })
   })
 })
 

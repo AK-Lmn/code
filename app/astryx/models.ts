@@ -52,11 +52,13 @@ export interface Row {
   kind: 'local' | 'use' | 'key' | 'settings'
   /** Short text at the end of the row: the price tier, or what is missing. */
   meta?: string
+  /** A login that is off: picking it asks to turn it on. */
+  off?: boolean
   model?: string
   search: string
 }
 
-export interface Provider { id: string; label: string; agent?: boolean; hasKey?: boolean; models?: string[]; note?: string; baseUrl?: string }
+export interface Provider { id: string; label: string; agent?: boolean; hasKey?: boolean; models?: string[]; note?: string; baseUrl?: string; off?: boolean; pending?: boolean; canTurnOff?: boolean }
 export interface CatalogModel { id: string; name: string; provider: string; providerName: string; price: string; free: boolean; model: string }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -72,7 +74,7 @@ export function buildRows(providers: Provider[], catalog: CatalogModel[], provid
   for (const p of providers.filter((x) => x.agent)) {
     const short = p.label.replace(/ \(.*\)$/, '')
     for (const m of p.models ?? []) {
-      add({ id: `${p.id}/${m}`, label: `${short} ${capital(m)}`, company: companyOf(short.toLowerCase(), p.id), group: LOCAL, provider: p.id, providerName: 'This computer', kind: 'local', model: m, meta: p.hasKey === false ? 'not installed' : undefined })
+      add({ id: `${p.id}/${m}`, label: `${short} ${capital(m)}`, company: companyOf(short.toLowerCase(), p.id), group: LOCAL, provider: p.id, providerName: 'This computer', kind: 'local', model: m, off: p.off, meta: p.hasKey === false ? 'not installed' : p.pending ? 'waiting for you' : p.off ? 'off · turn on' : undefined })
     }
   }
   for (const m of catalog.filter((x) => x.free)) {

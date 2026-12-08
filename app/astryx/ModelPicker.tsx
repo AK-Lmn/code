@@ -7,7 +7,7 @@ import { CommandPalette, CommandPaletteInput } from '@astryxdesign/core/CommandP
 import { Popover } from '@astryxdesign/core/Popover'
 import { useToast } from '@astryxdesign/core/Toast'
 import { ArrowTopRightOnSquareIcon, CheckIcon, ChevronDownIcon, ComputerDesktopIcon, CpuChipIcon, PlusIcon, Squares2X2Icon } from '@heroicons/react/24/outline'
-import { DEMO } from './agent'
+import { DEMO, openApprovals } from './agent'
 import { LOGOS } from './logos'
 import { buildRows, companyOf, searchRows } from './models'
 import { call } from '../web/api.js'
@@ -80,16 +80,44 @@ export function ModelPicker({ label, onChanged, onOpenSettings, openSignal = 0 }
     return { bootstrap: () => items(shown), search: (q) => items(searchRows(q.trim() ? rows : shown, q)) }
   }, [rows, rail])
 
+  // A login that is off is turned on by the person on the approvals page (ADR-125), never from here. Once it is, the
+  // model they picked is selected.
+  const [wanted, setWanted] = useState(null)
+  const say = (body, type) => toast({ body, type, uniqueID: 'model' })
+  const select = async (r) => {
+    const p = providers.find((x) => x.id === r.provider)
+    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.provider, providers: { [r.provider]: { baseUrl: p?.baseUrl ?? '', model: r.model } } }) })
+    if (!res?.ok) { say('Could not switch model. Try again.', 'error'); return }
+    loadStatus()
+    onChanged()
+  }
+  useEffect(() => {
+    if (!wanted) return
+    const timer = setInterval(async () => {
+      const res = await call(keyFetch, '/api/status').catch(() => null)
+      const p = res?.ok && res.body.providers.find((x) => x.id === wanted.provider)
+      if (!p || p.pending) return
+      setWanted(null)
+      if (p.off) { setStatus(res.body); say(`${p.label} stays off.`) } else select(wanted)
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [wanted])
+  const turnOn = async (r) => {
+    const res = await call(keyFetch, '/api/ai-login', { method: 'POST' }).catch(() => null)
+    if (!res?.ok) { say('Could not ask to turn it on. Try again.', 'error'); return }
+    setWanted(r)
+    openApprovals?.()
+    say(`To turn on Claude, confirm it on the approvals page ${openApprovals ? '(⇧⌘A).' : '(the “approvals:” link in your terminal).'}`)
+    loadStatus()
+  }
+
   const choose = async (next) => {
     const r = rows.find((x) => x.id === next)
     if (!r) return
+    if (r.off) return turnOn(r)
     if (r.kind === 'key') { window.open('https://inference.flisk.si/?section=model', '_blank', 'noopener'); return }
     if (r.kind === 'settings') { onOpenSettings?.(); return }
-    const p = providers.find((x) => x.id === r.provider)
-    const res = await call(keyFetch, '/api/settings', { method: 'PUT', body: JSON.stringify({ active: r.provider, providers: { [r.provider]: { baseUrl: p?.baseUrl ?? '', model: r.model } } }) })
-    if (!res?.ok) { toast({ body: 'Could not switch model. Try again.', type: 'error', uniqueID: 'model' }); return }
-    loadStatus()
-    onChanged()
+    await select(r)
   }
 
   const notice = catalog === null ? 'Loading models…' : !catalog.length ? 'Could not load the model list.' : keyed.some((p) => providerModels[p.id] === undefined) ? 'Loading models…' : ''

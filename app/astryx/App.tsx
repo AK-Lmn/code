@@ -505,6 +505,10 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
       const body = status.body ?? {}
       const p = providerFor(body.providers ?? [], target)
       if (!p) return failed(`No provider matches “${target}”. Try flisk, nexus, opencode-go or claude-local.`)
+      if (p.off) {
+        setOpenModel((n) => n + 1)
+        return failed(`${p.label} is off. Pick one of its models to turn it on.`)
+      }
       if (!p.agent && p.id !== 'flisk' && !p.hasKey) {
         onOpenSettings?.()
         return failed(`${p.label} needs its API key first. Paste it in Settings.`)
@@ -920,7 +924,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
   useEffect(() => {
     setKeyValue('')
     setMessage('')
-    if (!(current?.hasKey || current?.agent) || DEMO) return
+    if (!(current?.hasKey || current?.agent) || current?.off || DEMO) return
     if (models[tab]) return
     setLoadingModels(true)
     call(keyFetch, `/api/models?provider=${encodeURIComponent(tab)}`)
@@ -951,6 +955,11 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 
   const modelOptions = (models[tab] && models[tab].length ? models[tab] : []).concat(draft.model && !(models[tab] ?? []).includes(draft.model) ? [draft.model] : [])
   const isActive = status?.active === tab
+  const turnOff = async () => {
+    const r = await call(keyFetch, '/api/ai-login', { method: 'DELETE' }).catch(() => null)
+    if (!r?.ok) { setMessage('Could not turn it off. Try again.'); return }
+    onSaved()
+  }
   return (
     <VStack gap={3}>
       <SegmentedControl value={tab} onChange={setTab} label="Provider">
@@ -963,10 +972,10 @@ function ProviderPanel({ status, setStatus, onSaved }) {
               <Text type="label" weight="semibold">Use for chat</Text>
               <Text type="supporting" color="secondary">Chat runs on the active provider.</Text>
             </VStack>
-            <Switch label="Use for chat" isLabelHidden value={isActive} onChange={(on) => on && save()} />
+            <Switch label="Use for chat" isLabelHidden isDisabled={!!current?.off} value={isActive} onChange={(on) => on && save()} />
           </HStack>
           <Divider />
-          {current?.agent ? <Text color="secondary">{current.note} {current.hasKey ? 'Claude Code was found on this computer. If it is not signed in, run claude auth login in a terminal.' : 'Claude Code was not found: install it, then run claude auth login in a terminal.'}</Text> : <>
+          {current?.agent ? <Text color="secondary">{current.note} {current.off ? 'It is off. To turn it on, pick one of its models in the model picker under the message box. ' : ''}{current.hasKey ? 'Claude Code was found on this computer. If it is not signed in, run claude auth login in a terminal.' : 'Claude Code was not found: install it, then run claude auth login in a terminal.'}</Text> : <>
           <HStack gap={3} vAlign="center" hAlign="between" style={{ width: '100%' }}>
             <Text type="label" weight="semibold">Base URL</Text>
             <TextInput label="Base URL" isLabelHidden value={draft.baseUrl} onChange={(v) => setDraft({ baseUrl: v })} width={260} autoComplete="off" />
@@ -989,7 +998,8 @@ function ProviderPanel({ status, setStatus, onSaved }) {
       </Card>
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
-        <Button label="Save" variant="primary" isDisabled={busy} isLoading={busy} onClick={save} />
+        {current?.canTurnOff && <Button label={`Turn off ${current.label}`} variant="ghost" onClick={turnOff} />}
+        <Button label="Save" variant="primary" isDisabled={busy || !!current?.off} isLoading={busy} onClick={save} />
       </HStack>
     </VStack>
   )

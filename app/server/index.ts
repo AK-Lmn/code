@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
@@ -25,7 +26,7 @@ export interface Deps {
   baseUrl?: string
   model?: string
   fetch?: typeof fetch
-  /** AI logins the person turned on at launch (--ai-login). "claude" adds Claude (this computer). Off by default. */
+  /** AI logins turned on at launch (--ai-login). Without it, Claude (this computer) is off until the person turns it on. */
   aiLogins?: readonly string[]
   /** --mcp <name>: one of the person's own MCP servers, handed to Claude (this computer) in Co-pilot mode (ADR-128). */
   mcp?: string
@@ -69,8 +70,19 @@ export function start(port = 0, deps: Deps = {}) {
   }
   // Each provider's key sits in its own 0600 file next to the flisk key (the flisk key keeps its original name).
   const keyPathFor = (keyFile: string) => (keyFile === 'key' ? keyPath : join(dirname(keyPath), keyFile))
-  const claudeOn = deps.aiLogins?.includes('claude') === true
-  const offered = PRESETS.filter((p) => !p.agent || claudeOn)
+  // Claude (this computer) is off until --ai-login claude, or until the person turns it on and confirms on the
+  // approval origin. That choice is remembered in the data folder, which the file tools refuse (ADR-125).
+  const byFlag = deps.aiLogins?.includes('claude') === true
+  const loginPath = join(dataDir, 'ai-login')
+  const remembered = (() => { try { return readFileSync(loginPath, 'utf8').trim() === 'claude' } catch { return false } })()
+  const remember = () => {
+    try {
+      mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+      writeFileSync(loginPath, 'claude\n', { mode: 0o600 })
+    } catch {
+      console.error('could not save the Claude choice; it lasts until Flisk Code is restarted')
+    }
+  }
   const token = randomBytes(24).toString('hex')
   // Browser sessions (ADR-121 D3). `cookies` is created once the port is known, below; requests arrive only after start() returns.
   const opts: GuardOpts = { port, token, session: (r) => cookies.verify(r) }
@@ -78,7 +90,9 @@ export function start(port = 0, deps: Deps = {}) {
   // The approval origin is the only minter of approvals (ADR-105). Its secret leaves this process only in the
   // approvals link (URL fragment): printed by the launcher to the terminal only; no main-origin route serves it.
   const approvalSecret = randomBytes(24).toString('hex')
-  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs })
+  const approval = startApprovals({ port: deps.approvalPort ?? 0, secret: approvalSecret, ttlMs: deps.approvalTtlMs, aiLogin: remembered, onAiLogin: remember })
+  const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
+  const offered = (p: (typeof PRESETS)[number]) => !p.agent || claudeOn()
   const approvalsLink = `${approval.url}/#${approvalSecret}`
   const chatFn: ChatFn = withTextTools(({ messages, tools }) => {
     const p = activeProvider()
@@ -88,18 +102,17 @@ export function start(port = 0, deps: Deps = {}) {
     return chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000 })
   })
   // Claude (this computer) is not a chat backend: the person's own claude runs the whole turn (ADR-125).
-  const claude = claudeOn
-    ? createClaudeAgent({
-        definition: claudeLocal,
-        mcp: deps.mcp,
-        root: deps.projectRoot ?? process.cwd(),
-        dataDir,
-        env: deps.claude?.env ?? process.env,
-        bin: deps.claude?.bin,
-        timeoutMs: deps.claude?.timeoutMs,
-        knownKeys: () => savedKeys(),
-      })
-    : null
+  let started: ReturnType<typeof createClaudeAgent> | undefined
+  const claude = () => (started ??= createClaudeAgent({
+    definition: claudeLocal,
+    mcp: deps.mcp,
+    root: deps.projectRoot ?? process.cwd(),
+    dataDir,
+    env: deps.claude?.env ?? process.env,
+    bin: deps.claude?.bin,
+    timeoutMs: deps.claude?.timeoutMs,
+    knownKeys: () => savedKeys(),
+  }))
   // The project's own skills first, then the person's; ADR-129 only reads SKILL.md text from either.
   const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
   // Every provider's key file, so no saved key is written out or shown.
@@ -122,8 +135,8 @@ export function start(port = 0, deps: Deps = {}) {
       if (settings.active !== 'claude-local') return null
       const model = settings.providers['claude-local'].model
       // No silent fallback to another provider (ADR-120): a saved choice that is turned off says so.
-      if (!claude) return () => Promise.reject(new AgentError('Claude (this computer) is turned off. Start Flisk Code with --ai-login claude, or choose another model.'))
-      return (turn) => claude.run(model, turn)
+      if (!claudeOn()) return () => Promise.reject(new AgentError('Claude (this computer) is turned off. Turn it on in the model picker, or choose another model.'))
+      return (turn) => claude().run(model, turn)
     },
   })
   const agent = createAgentRoutes({
@@ -176,16 +189,23 @@ export function start(port = 0, deps: Deps = {}) {
         }
         if (pathname === '/api/status' && req.method === 'GET') {
           const a = activeProvider()
-          const providers = offered.map((preset) => ({
+          const providers = PRESETS.map((preset) => ({
             id: preset.id,
             label: preset.label,
             baseUrl: settings.providers[preset.id].baseUrl,
             model: settings.providers[preset.id].model,
             // For Claude (this computer) this means the program was found. Its login is its own business.
-            hasKey: preset.agent ? claude!.installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
-            ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS } : {}),
+            hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
+            ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
           return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, project: basename(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+        }
+        // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
+        if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
+        if (pathname === '/api/ai-login' && req.method === 'DELETE') {
+          rmSync(loginPath, { force: true })
+          approval.aiLogin.off()
+          return json({ state: byFlag ? 'on' : 'off' })
         }
         if (pathname === '/api/key' && req.method === 'PUT') {
           const body = (await jsonObject(req)) as { key?: unknown; provider?: unknown } | null
@@ -204,7 +224,7 @@ export function start(port = 0, deps: Deps = {}) {
           const body = (await jsonObject(req)) as { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const named = [body.active, ...Object.keys(body.providers ?? {})]
-          if (!claudeOn && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)
+          if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)
           const checked = validateSettings(body, settings)
           if (!checked.ok) return json({ error: checked.error }, 400)
           saveSettings(settingsPath, checked.value)
@@ -220,7 +240,7 @@ export function start(port = 0, deps: Deps = {}) {
         }
         if (pathname === '/api/models' && req.method === 'GET') {
           const preset = presetOf(new URL(req.url).searchParams.get('provider') ?? settings.active)
-          if (!preset || !offered.includes(preset)) return json({ error: 'unknown provider' }, 400)
+          if (!preset || !offered(preset)) return json({ error: 'unknown provider' }, 400)
           if (preset.agent) return json({ models: CLAUDE_MODELS })
           const key = loadKey(keyPathFor(preset.keyFile))
           if (!key) return json({ error: 'no key' }, 400)
@@ -265,7 +285,7 @@ export function start(port = 0, deps: Deps = {}) {
     /** The link goes to the launcher's terminal only, like the approvals link. */
     terminal,
     /** Stops any claude process and shell this server started. */
-    shutdown: async () => { terminal?.server.stop(true); await claude?.shutdown() },
+    shutdown: async () => { terminal?.server.stop(true); await started?.shutdown() },
   }
 }
 

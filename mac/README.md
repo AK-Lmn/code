@@ -13,8 +13,8 @@ with flisk-code compiled in (no Bun needed) and zips it to `mac/build/Flisk-Code
 Menu: Choose Project Folder (remembered), Provider settings (base URL, model, key file; the key file defaults to
 `~/.flisk-code/key`, else `~/.flisk-code/openrouter-key`), Restart, Quit. Quitting stops the server.
 
-Claude (this computer) is off by default. To turn it on (ADR-125): `defaults write sh.flisk.code aiLogin claude`,
-then Restart. `defaults delete sh.flisk.code aiLogin` turns it off again.
+Claude (this computer) is off by default. To turn it on (ADR-125), pick one of its models in the model picker and
+confirm on the approvals card. Turn it off in Settings. `defaults write sh.flisk.code aiLogin claude` still works.
 
 The terminal panel and one MCP server are off by default. Turn them on, then Restart:
 `defaults write sh.flisk.code terminal -bool true` and `defaults write sh.flisk.code mcp linear-server`.

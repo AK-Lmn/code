@@ -8,9 +8,13 @@ export const APPROVAL_TTL_MS = 10 * 60 * 1000
 /** Longest argument string the approval page shows. A caller that must not be approved partly unseen refuses longer ones. */
 export const CARD_MAX_CHARS = 100_000
 export type Status = 'pending' | 'approved' | 'denied' | 'expired' | 'unknown'
-export type Autopilot = 'off' | 'pending' | 'on'
+export type Switch = 'off' | 'pending' | 'on'
 
-export interface ApprovalOpts { port: number; secret: string; now?: () => number; ttlMs?: number }
+export interface ApprovalOpts {
+  port: number; secret: string; now?: () => number; ttlMs?: number
+  /** Claude (this computer) was left on by the person, and what to do when they turn it on here (ADR-125). */
+  aiLogin?: boolean; onAiLogin?: () => void
+}
 interface Entry { payload: unknown; payloadSha256: string; expiresAt: number; state: Exclude<Status, 'unknown'>; exact: boolean; note?: string; always?: boolean }
 /** What the person added to a decision: what to do instead, or "allow this exact command for this task". */
 export interface Extra { note?: string; always?: boolean }
@@ -118,15 +122,21 @@ export function startApprovalServer(opts: ApprovalOpts) {
     if (status(id) === 'pending') records.get(id)!.state = 'expired'
   }
 
-  // Autopilot (ADR-126): the main origin may only ask for it. One approval of that card, made here, turns it on
-  // until this process ends. Nothing is written to disk.
-  let autopilotOn = false
-  let autopilotAsk = ''
-  const autopilot = (): Autopilot => (autopilotOn ? 'on' : status(autopilotAsk) === 'pending' ? 'pending' : 'off')
-  function requestAutopilot(): Autopilot {
-    if (autopilot() === 'off') autopilotAsk = mint({ autopilot: true }).approvalId
-    return autopilot()
+  // Settings the main origin may only ask for: Autopilot (ADR-126, until this process ends) and Claude (this
+  // computer) (ADR-125, which the caller remembers). Only an approval of that card, made here, turns one on.
+  const asked: ((id: string) => void)[] = []
+  function oneSwitch(payload: object, on = false, turnedOn?: () => void) {
+    let ask = ''
+    const state = (): Switch => (on ? 'on' : status(ask) === 'pending' ? 'pending' : 'off')
+    asked.push((id) => { if (id === ask) { on = true; turnedOn?.() } })
+    return {
+      state,
+      request: (): Switch => { if (state() === 'off') ask = mint(payload).approvalId; return state() },
+      off: (): void => { on = false; cancel(ask); ask = '' },
+    }
   }
+  const autopilot = oneSwitch({ autopilot: true })
+  const aiLogin = oneSwitch({ aiLogin: 'claude' }, opts.aiLogin, opts.onAiLogin)
 
   // Pending rows for the approval page. Strings are capped so one huge argument cannot flood the page.
   const cap = (v: unknown): unknown =>
@@ -170,7 +180,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
       r.note = body.note.trim() || undefined
     }
     r.state = want
-    if (want === 'approved' && body.approvalId === autopilotAsk) autopilotOn = true
+    if (want === 'approved') for (const turnOn of asked) turnOn(body.approvalId)
     return json({ ok: true, decision: want })
   }
 
@@ -199,7 +209,7 @@ export function startApprovalServer(opts: ApprovalOpts) {
   // Port 0 asks the OS for a free port; the Origin check reads opts.port on every request, so record it.
   if (opts.port === 0) opts.port = server.port as number
   const extra = (id: string): Extra => ({ note: records.get(id)?.note, always: records.get(id)?.always })
-  return { server, url: `http://127.0.0.1:${server.port}`, extra, mint, status, cancel, autopilot, requestAutopilot, recordCount: () => records.size }
+  return { server, url: `http://127.0.0.1:${server.port}`, extra, mint, status, cancel, autopilot, aiLogin, recordCount: () => records.size }
 }
 
 /** The approval origin as the agent runtime sees it: open a card for a payload, read its status, and the secret the page must echo. */
@@ -211,8 +221,9 @@ export function startApprovals(opts: ApprovalOpts) {
     secret: opts.secret,
     status: s.status,
     cancel: s.cancel,
-    autopilot: s.autopilot,
-    requestAutopilot: s.requestAutopilot,
+    autopilot: s.autopilot.state,
+    requestAutopilot: s.autopilot.request,
+    aiLogin: s.aiLogin,
     extra: s.extra,
     open: (payload: unknown, exact?: boolean): string => s.mint(payload, exact).approvalId,
   }

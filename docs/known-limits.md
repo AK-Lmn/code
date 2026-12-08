@@ -26,10 +26,11 @@ The launcher uses the working directory as the project root unless you pass one 
 
 ### Claude (this computer)
 
-Off unless you start with `--ai-login claude`. It is your own Claude Code (2.1.295 or later, signed in with `claude auth login`) working in the project, behind Flisk Code's approval step ([ADR-125](adr/0125-external-agent-behind-our-approvals.md)). Open the approvals page, or a run waits and each card expires after 10 minutes.
+Off until you pick one of its models in the model picker and confirm on the approvals page, or start with `--ai-login claude`. It is your own Claude Code (2.1.295 or later, signed in with `claude auth login`) working in the project, behind Flisk Code's approval step ([ADR-125](adr/0125-external-agent-behind-our-approvals.md)). Open the approvals page, or a run waits and each card expires after 10 minutes.
 
 - **What it reads goes to Anthropic** under your own account, without Flisk Code's output redaction (ADR-117).
 - **An approved command is not sandboxed, and this is wider than `run_command` (ADR-119).** It is a shell string with your `HOME` and `USER`, and it can read anything your account can.
+- **The remembered "on" can be forged.** It is a file, `~/.flisk-code/ai-login`. A command (approved, or run in Autopilot) or another program of yours can write it, and Claude is on from the next start.
 - **Only Edit and Write can be undone.** What a command did is not recorded.
 - **Searches over a folder** are kept away from secret files by Claude Code's own deny rules, not by Flisk Code. Treat that as best effort.
 - **An approved command can see the run's hook token.** With it, it can raise extra approval cards in that run. It cannot approve them.

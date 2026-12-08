@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     if let u = defaults.string(forKey: "baseURL"), !u.isEmpty { args += ["--base-url", u] }
     if let m = defaults.string(forKey: "model"), !m.isEmpty { args += ["--model", m] }
     if let k = keyFile() { args += ["--key-file", k] }
-    // Off by default. The owner turns it on with: defaults write sh.flisk.code aiLogin claude
+    // Off by default. The owner turns it on in the model picker; this default still turns it on at launch (ADR-125).
     if defaults.string(forKey: "aiLogin") == "claude" { args += ["--ai-login", "claude"] }
     // Also off by default: your own shell in the panel (ADR-127), and one of your MCP servers (ADR-128).
     if defaults.bool(forKey: "terminal") { args.append("--terminal") }

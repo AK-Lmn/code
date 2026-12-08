@@ -19,8 +19,8 @@ export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-
   --base-url <url>  inference endpoint, https (or http on localhost); env FLISK_INFERENCE_URL
   --model <id>      model id to request from the inference endpoint
   --key-file <path> inference key file, mode 0600; ~ is expanded; env FLISK_KEY_FILE
-  --ai-login claude add "Claude (this computer)": your own Claude Code codes in this project, behind approval
-                    cards. Off by default. For the owner of this computer only.
+  --ai-login claude turn on "Claude (this computer)": your own Claude Code codes in this project, behind approval
+                    cards. Off by default (or turn it on in the model picker). For the owner of this computer only.
   --terminal        add your own shell to the Terminal panel. Off by default; open the printed link once.
   --mcp <name>      with --ai-login claude: one https MCP server you added with "claude mcp add"; every
                     call asks you first, in Co-pilot mode only
