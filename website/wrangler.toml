@@ -1,0 +1,17 @@
+# The Flisk Code website. Deploy: cd website && bunx wrangler@4 deploy
+# code.flisk.si belongs to the hosted app; these routes put the website in front of its front page only (worker.js).
+# getcode.flisk.si was the first address and redirects.
+name = "flisk-code-site"
+main = "worker.js"
+compatibility_date = "2026-11-09"
+routes = [
+  { pattern = "code.flisk.si/", zone_name = "flisk.si" },
+  { pattern = "code.flisk.si/signin", zone_name = "flisk.si" },
+  { pattern = "code.flisk.si/site/*", zone_name = "flisk.si" },
+  { pattern = "getcode.flisk.si", custom_domain = true },
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true

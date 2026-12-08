@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flisk Code: a coding agent that asks before it changes anything</title>
+<meta name="description" content="Flisk Code is a lean coding agent that runs on your machine, works in your project folder, asks before it writes or runs anything, and can undo its file changes.">
+<meta name="theme-color" content="#000000">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Flisk Code: a coding agent that asks first">
+<meta property="og:description" content="Runs on your machine, stays in your folder, waits for your OK, and can undo.">
+<link rel="stylesheet" href="/site/site.css">
+<script src="/site/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+<nav class="wrap" aria-label="Site">
+<a class="brand" href="/">&gt;_ Flisk Code</a>
+<a href="#safety">Safety</a>
+<a href="#install">Install</a>
+<a href="https://github.com/flisk-sh/code">GitHub</a>
+<a href="/signin">Sign in</a>
+</nav>
+</header>
+
+<main id="main">
+<div class="wrap hero">
+<h1>It asks first.<br><span>Then it codes.</span></h1>
+<p class="lede">A lean coding agent that runs on your machine and stays in your project folder. See every write and command before it happens, and undo file changes afterwards.</p>
+<p class="actions"><a class="button primary" href="https://github.com/flisk-sh/code/releases/latest/download/Flisk-Code-macOS.zip">Download for Mac</a><a class="button" href="#install">Install from source</a><a class="button" href="https://github.com/flisk-sh/code">Read the source</a></p>
+
+<div class="demo" id="demo" data-state="waiting">
+<p class="demo-bar"><b>Approvals</b><span aria-live="polite" id="status">1 waiting</span></p>
+<p class="tool">write_file <span>path: NOTES.md</span></p>
+<pre># Project notes
+
+- Listed the project root, then read `README.md`.</pre>
+<p class="actions when-waiting"><button class="button primary" type="button" data-set="approved">Approve</button><button class="button" type="button" data-set="denied">Deny</button></p>
+<p class="actions when-approved">1 file changed <em>+3 −0</em><button class="button" type="button" data-set="undone">Undo</button></p>
+<p class="actions when-denied">Nothing was written.<button class="button" type="button" data-set="waiting">Start over</button></p>
+<p class="actions when-undone">NOTES.md is gone again.<button class="button" type="button" data-set="waiting">Start over</button></p>
+</div>
+<p class="note">Try it. This is an illustration in your browser; no files are touched.</p>
+</div>
+
+<section class="wrap">
+<h2>Co-pilot or Autopilot</h2>
+<p class="lede">Co-pilot is the default: reads run, every write and shell command waits for you. Autopilot runs them without asking, after one confirmation per launch, and is never saved.</p>
+<img src="/site/media/task.webp" width="1600" height="1000" loading="lazy" alt="A finished task in Flisk Code: one file changed, with an Undo button, beside the Git panel">
+<p class="note">A sample project with a scripted test model.</p>
+</section>
+
+<section class="wrap" id="safety">
+<h2>Strict where it counts</h2>
+<ul class="grid">
+<li><h3>Your folder</h3><p>File tools work in the folder you start it from.</p></li>
+<li><h3>Loopback only</h3><p>The server binds to 127.0.0.1, with a one-time launch link.</p></li>
+<li><h3>Separate approvals</h3><p>You decide on a second local page with its own secret. Each approval works once and expires.</p></li>
+<li><h3>Undo per task</h3><p>File writes are journaled. Shell commands and web fetches are not covered.</p></li>
+<li><h3>Key stays put</h3><p>One file, mode 0600. The app never shows it back.</p></li>
+<li><h3>Known limits</h3><p>Approved commands are not sandboxed. <a href="https://github.com/flisk-sh/code/blob/main/docs/known-limits.md">Read the limits</a>.</p></li>
+</ul>
+</section>
+
+<section class="wrap">
+<h2>Choose your model</h2>
+<p class="lede">flisk-inference by default. OpenCode Go and Nexus (Fireworks) are one key away, or use your own Claude Code and its sign-in. It never switches models silently.</p>
+</section>
+
+<section class="wrap" id="install">
+<h2>Run it</h2>
+<p class="lede">Early software, for macOS and Linux. You need <a href="https://bun.sh">Bun</a> and a provider key or sign-in.</p>
+<h3>Mac app (macOS 13+)</h3>
+<p>Download it, move it to Applications, then run this once. Apple has not notarized it, so macOS blocks it otherwise.</p>
+<div class="command"><code>xattr -dr com.apple.quarantine "/Applications/Flisk Code.app"</code><button class="button" type="button" data-copy>Copy</button></div>
+<h3>From source: get it, then start it from your project</h3>
+<div class="command"><code>git clone https://github.com/flisk-sh/code ~/flisk-code</code><button class="button" type="button" data-copy>Copy</button></div>
+<div class="command"><code>cd ~/your-project &amp;&amp; bun ~/flisk-code/bin/flisk-code.ts</code><button class="button" type="button" data-copy>Copy</button></div>
+<h3>Or build the Mac app yourself (needs Xcode command-line tools)</h3>
+<div class="command"><code>cd ~/flisk-code &amp;&amp; ./mac/build.sh --release</code><button class="button" type="button" data-copy>Copy</button></div>
+</section>
+</main>
+
+<footer class="wrap">Part of <a href="https://flisk.sh">Flisk</a> · <a href="https://github.com/flisk-sh/code">GitHub</a> · <a href="https://discord.gg/qMu5Xn8Kaq">Discord</a></footer>
+</body>
+</html>
