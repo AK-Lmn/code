@@ -20,7 +20,7 @@ import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../.
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
-import type { ClaudeTurn } from './claude-agent'
+import { planOf, type ClaudeTurn } from './claude-agent'
 import type { AgentSession } from './routes-agent'
 
 // A command result is JSON for the model; the person reads what it printed.
@@ -505,6 +505,12 @@ export class TaskAgent implements AgentSession {
           // Here and not from the result, so a turn that fails later stays tainted.
           turnTaint = afterResult(turnTaint, call.name)
           // Fan-out works with any provider: it is a loop over the same chat function, not a Claude-only tool.
+          if (call.name === 'update_plan') {
+            const checklist = planOf(call.args, (s) => redact(s, this.knownKeys()))
+            if (this.goal) this.goal = { ...this.goal, checklist }
+            this.keep()
+            return JSON.stringify({ ok: true, steps: checklist.length })
+          }
           if (call.name === 'subagents') return this.runSubagents(call, stopper.signal)
           if (call.name === 'workflow') return this.runWorkflow(call, stopper.signal)
           const out = await this.exec({ id: call.id, name: call.name, args: call.args as Record<string, unknown> })
@@ -528,6 +534,8 @@ export class TaskAgent implements AgentSession {
             if (m.content) this.say({ role: m.role as Message['role'], content: m.content })
             return
           }
+          // The plan has its own card; a step line for each update would only repeat it.
+          if (call.name === 'update_plan') return
           const running = commands.get(id)
           commands.delete(id)
           if (!running) return this.say(resultRow(call, m.content))

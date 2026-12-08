@@ -13,8 +13,8 @@ function useNow() {
   return now
 }
 
-// What runs now and for how long, then how long since anything happened and what finished last. A time that was never
-// written down is left out.
+// One short line: what runs now and for how long. The steps above name the commands. Only after a quiet half minute
+// does it add what finished last, so a long wait does not look stuck. A time that was never written down is left out.
 export function Working({ rows }) {
   const now = useNow()
   const since = rows.findLast((r) => r.role === 'user')?.at
@@ -24,13 +24,12 @@ export function Working({ rows }) {
     <div className="fl-working">
       <span className="fl-line">
         <Spinner size="sm" label="Working" isLabelHidden />
-        <b>{step ? 'Running' : 'Working'}</b>
-        {step && <span className="fl-line-text">{step.name}</span>}
+        <span className="fl-line-text">{!step ? 'Working' : step.name.startsWith('Agent: ') ? step.name : 'Running a command'}</span>
         {step?.startedAt && <span className="fl-elapsed">{duration(now - step.startedAt)}</span>}
         {running.length > 1 && <span className="fl-elapsed">+{running.length - 1} more</span>}
         {since && <span className="fl-took">{duration(now - since)} total</span>}
       </span>
-      {activeAt > 0 && (
+      {activeAt > 0 && now - activeAt > 30_000 && (
         <span className="fl-line">
           <span className="fl-elapsed">Last activity {duration(now - activeAt)} ago</span>
           {last && <span className="fl-line-text">· {last.failed ? 'Failed last' : 'Finished last'}: {last.name}</span>}

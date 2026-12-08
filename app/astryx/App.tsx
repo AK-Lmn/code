@@ -471,7 +471,6 @@ function Thread({ agent, onOpen, onPaste }) {
       )}
       {agent.goal?.checklist.length > 0 && (
         <Card variant="muted" padding={3} width="100%" className="fl-plan">
-          <HStack><Text type="label" weight="semibold">Plan</Text><Spacer /><Text type="supporting" color="secondary">{agent.goal.progress.done} of {agent.goal.progress.total}</Text></HStack>
           <Checklist items={agent.goal.checklist} busy={busy} />
         </Card>
       )}

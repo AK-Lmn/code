@@ -17,6 +17,26 @@ const P = (...keys: string[]) => ({
 // Everything else is W; run_command is 'shell' and is carded or denied like W.
 const ENTRIES: readonly ToolEntry[] = [
   {
+    // The checklist the thread shows.
+    name: 'update_plan',
+    cls: 'read',
+    description: 'Show the person your plan. For any request that needs another tool, call this first with the short steps you will take, then again as steps start and finish. Send the whole list each time.',
+    parameters: {
+      type: 'object',
+      properties: {
+        todos: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { content: { type: 'string' }, status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] } },
+            required: ['content', 'status'],
+          },
+        },
+      },
+      required: ['todos'],
+    },
+  },
+  {
     name: 'subagents',
     cls: 'read',
     description: 'Run several independent agents at once. Each task gets its own context and read-only tools (files, git, maps, weather); answers come back together. Use for parallel research or when one answer needs several independent looks.',

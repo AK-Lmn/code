@@ -23,7 +23,7 @@ const resultText = (content: unknown): string =>
   (typeof content === 'string' ? content : Array.isArray(content) ? content.map((c) => String((c as { text?: unknown })?.text ?? '')).join('\n') : '').trim()
 
 // Claude's to-do tool sends the whole list each time.
-function planOf(input: unknown, clean: (s: string) => string): ChecklistItem[] {
+export function planOf(input: unknown, clean: (s: string) => string): ChecklistItem[] {
   const todos = (input as { todos?: unknown })?.todos
   return (Array.isArray(todos) ? todos : []).slice(0, 100).flatMap((t, i) => {
     const label = clean(String(t?.content ?? '')).trim().slice(0, 500)

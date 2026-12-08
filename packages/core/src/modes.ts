@@ -17,6 +17,26 @@ const P = (...keys: string[]) => ({
 // Class R is read-only (auto). Everything else is W; run_command is 'shell'.
 export const TOOLS: readonly ToolDef[] = [
   {
+    // The checklist the thread shows. Claude Code has its own (TodoWrite); this is the same for every other model.
+    name: 'update_plan',
+    cls: 'read',
+    description: 'Show the person your plan. For any request that needs another tool, call this first with the short steps you will take, then again as steps start and finish. Send the whole list each time.',
+    parameters: {
+      type: 'object',
+      properties: {
+        todos: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { content: { type: 'string' }, status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] } },
+            required: ['content', 'status'],
+          },
+        },
+      },
+      required: ['todos'],
+    },
+  },
+  {
     // Fan-out for any provider: each task gets its own context and runs at the same time as its siblings.
     name: 'subagents',
     cls: 'read',
@@ -65,7 +85,7 @@ export function schemasFor(tools: readonly ToolDef[] = TOOLS): ToolSpec[] {
 }
 
 /** What a subagent may use: reads only, never writes, commands or another fan-out. */
-export const SUBAGENT_TOOLS: readonly ToolDef[] = TOOLS.filter((t) => t.cls === 'read' && t.name !== 'subagents')
+export const SUBAGENT_TOOLS: readonly ToolDef[] = TOOLS.filter((t) => t.cls === 'read' && t.name !== 'subagents' && t.name !== 'update_plan')
 
 // Hard-refused at the write boundary (write_file and edit_file) in every mode: .git/** (hooks, config),
 // root .github/** (CI workflows), and .claude/** and .mcp.json (agent configuration). Input is a project-relative path. Case-insensitive, like the default APFS volume.

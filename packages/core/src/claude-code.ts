@@ -113,6 +113,9 @@ const FOLDERS = [
   'Do not tell the person to run claude or paste commands in a terminal, and do not read or edit another folder through the shell instead. Read a folder\'s AGENTS.md before you change it.',
 ].join('\n')
 
+// The person watches the plan to know what to expect; left to itself the model rarely writes one.
+const PLAN = 'The person follows your work through your to-do list. For any request that needs a tool, call TodoWrite first with the short steps you will take, and keep it current as you go: one step in progress, finished ones completed.'
+
 /** The whole command line. The prompt goes on stdin. There is no permission-skipping flag or mode, ever. */
 export function claudeArgs(a: ArgsInput): string[] {
   return [
@@ -121,7 +124,7 @@ export function claudeArgs(a: ArgsInput): string[] {
     '--permission-mode', 'manual', '--tools', AGENT_TOOLS.join(','),
     '--settings', a.settingsPath,
     ...(a.effort ? ['--effort', a.effort] : []),
-    '--append-system-prompt', `${attribution(a.model)}\n${FOLDERS}`,
+    '--append-system-prompt', `${attribution(a.model)}\n${FOLDERS}\n${PLAN}`,
     // Subagents do not get the lines above. By default a resumed session also keeps the lines it began with.
     // Both flags were checked in 2.1.332; an older program may not know them.
     ...(a.version && versionAtLeast(a.version, '2.1.332') ? ['--append-subagent-system-prompt', `${attribution(a.model)}\n${FOLDERS}`, '--system-prompt-snapshot', 'off'] : []),

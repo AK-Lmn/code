@@ -320,10 +320,11 @@ button.fl-mode-btn.fl-mode-autopilot * { color: #fbbf24 !important; }
 
 /* The plan: one row per step, an icon then its words. */
 .fl-todo { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }
-.fl-todo li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.fl-todo li { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
 .fl-todo li > :first-child { flex: none; }
-.fl-todo li > i { box-sizing: border-box; width: 14px; height: 14px; margin: 0 1px; border: 1px solid var(--color-text-secondary); border-radius: 50%; }
-.fl-todo li.is-done { color: var(--color-text-secondary); }
+.fl-todo li > i { box-sizing: border-box; width: 14px; height: 14px; margin: 0 1px; border: 1px dashed var(--color-text-secondary); border-radius: 50%; }
+.fl-todo li:not(.is-now) { color: var(--color-text-secondary); }
+.fl-todo li.is-done > :first-child { color: var(--color-text-secondary); }
 
 /* Marks of the Parallel execution tab and the thread: one square per agent, the time at the end of its line. */
 .fl-squares .astryx-status-dot { width: 8px; height: 8px; border-radius: 2px; }

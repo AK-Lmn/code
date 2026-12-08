@@ -60,6 +60,25 @@ describe('subagents fan-out for any provider', () => {
     rmSync(data, { recursive: true, force: true })
   })
 
+  test('update_plan fills the checklist without a step row of its own', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-plan-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-plan-data-'))
+    const todos = [{ content: 'Look', status: 'completed' }, { content: 'Fix', status: 'in_progress' }]
+    const plan: Reply = { text: '', model: 'test', toolCalls: [{ id: 'p1', name: 'update_plan', args: { todos } }] }
+    const agent = new TaskAgent(
+      { chat: scripted([plan, says('final')]), root, dataDir: data, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 },
+      'task-plan',
+      'ask',
+      { text: 'fix it', state: 'idle', checklist: [] } as never,
+    )
+    agent.append({ role: 'user', content: 'fix it' })
+    await agent.run()
+    expect(agent.checklist()?.map((i) => [i.label, i.done])).toEqual([['Look', true], ['Fix', false]])
+    expect(agent.messages.filter((m) => m.role === 'tool')).toHaveLength(0)
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
+  })
+
   test('a workflow script fans out through parallel() and returns its result', async () => {
     const root = mkdtempSync(join(tmpdir(), 'agent-rt-wf-root-'))
     const data = mkdtempSync(join(tmpdir(), 'agent-rt-wf-data-'))
