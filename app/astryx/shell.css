@@ -389,3 +389,16 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 /* Queued messages above the composer (ADR-142): a long queue scrolls instead of pushing the thread away. */
 .fl-queue { max-height: 180px; overflow-y: auto; width: 100%; }
 .fl-queue button { flex-shrink: 0; }
+
+/* Calm reading: one font and one size in a reply. Bold is only a step up (500), headings are not larger than the text,
+   and an inline code word keeps the text font on its chip. Code blocks, diffs and terminals stay monospace. */
+.fl-assistant-text :is(h1, h2, h3, h4, h5, h6) { font-size: 13px !important; font-weight: 600 !important; line-height: 1.6 !important; }
+.fl-assistant-text :is(strong, b, th), .fl-assistant-text :is(strong, b, th) * { font-weight: 500 !important; }
+.fl-main [role="log"] a { font-weight: 400; }
+.fl-main [role="log"] .astryx-code, .fl-main [role="log"] :not(pre) > code { font-family: var(--font-family-body) !important; font-size: inherit !important; font-weight: 400 !important; }
+/* The same calm around a reply: smaller terminal text, and no bold in step lines, changed files or command buttons. */
+.fl-term, .fl-term * { font-size: 11px !important; line-height: 1.5 !important; font-weight: 400 !important; }
+.fl-line b, .fl-step > button, .fl-step > button * { font-weight: 400 !important; }
+.fl-changes > :not(:first-child), .fl-changes > :not(:first-child) * { font-size: 12px !important; font-weight: 400 !important; }
+.fl-changes > :first-child, .fl-changes > :first-child * { font-weight: 500 !important; }
+.fl-term-actions .astryx-button { font-size: 12px !important; font-weight: 400 !important; color: var(--color-text-secondary) !important; }

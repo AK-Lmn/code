@@ -464,7 +464,7 @@ function Thread({ agent, onOpen, onPaste }) {
             />
             <Divider />
             {agent.changes.files.map((f) => (
-              <Item key={f.path} density="compact" startContent={<FileMark path={f.path} />} label={f.path} endContent={<Delta added={`+${f.added}`} removed={`-${f.removed}`} />} onClick={() => onOpen('files', f.path)} />
+              <Item key={f.path} density="compact" startContent={<FileMark path={f.path} />} label={<span title={f.path}>{f.path.startsWith('/') ? `…/${f.path.split('/').slice(-3).join('/')}` : f.path}</span>} endContent={<Delta added={`+${f.added}`} removed={`-${f.removed}`} />} onClick={() => onOpen('files', f.path)} />
             ))}
           </Card>
         </ChatMessage>
