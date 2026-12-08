@@ -412,6 +412,13 @@ describe('describeTurnError', () => {
 })
 
 describe('a page that lost its server, and a freshly loaded page', () => {
+  test('a refusal keeps its code, and a task says how its last turn ended', async () => {
+    const busy = await sendMessage(fakeFetch(() => ({ status: 409, body: { error: 'This task is still working.', code: 'busy' } })).impl, 't', 'hi').catch((e) => e)
+    expect(busy).toMatchObject({ name: 'ApiError', status: 409, code: 'busy' })
+    expect(toTask({ id: 't', ended: 'halted' })).toMatchObject({ ended: 'halted' })
+    expect(toTask({ id: 't' })).not.toHaveProperty('ended')
+  })
+
   test('a stale session reads as a restart, in words; a refusal with its own sentence does not', async () => {
     const { lostServer, lostServerMessage } = await import('./api.js')
     const stale = await listTasks((async () => new Response('no token', { status: 403 })) as unknown as typeof fetch).catch((e) => e)

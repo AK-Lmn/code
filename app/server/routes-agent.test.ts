@@ -368,3 +368,31 @@ describe('/api/tasks/:id/fork and /pin', () => {
     await turn
   })
 })
+
+describe('how the last turn ended, for the queue in the page (ADR-142)', () => {
+  test('ok only after a turn that finished; halted after Stop, an unfinished or a failed one; absent while working', async () => {
+    let end: (finished?: boolean) => void = () => {}
+    let fail = () => {}
+    const { call, sessions } = setup({
+      runTurn: () => new Promise<boolean | void>((done, no) => { end = done; fail = () => no(new Error('boom')) }),
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    sessions.get('task-1')!.stop = () => true
+    const listed = async () => ((await (await call('/api/tasks'))!.json()) as { tasks: { ended?: string }[] }).tasks[0]!
+    const turn = async (finish: () => unknown) => {
+      const posted = call('/api/tasks/task-1/messages', 'POST', { content: 'go' })
+      await Bun.sleep(0)
+      expect(await listed()).not.toHaveProperty('ended')
+      await finish()
+      await posted
+      return (await listed()).ended
+    }
+    expect(await listed()).not.toHaveProperty('ended')
+    expect(await turn(() => end())).toBe('ok')
+    expect(await turn(() => end(false))).toBe('halted')
+    expect(await turn(() => fail())).toBe('halted')
+    expect(await turn(async () => { await call('/api/tasks/task-1/stop', 'POST', {}); end() })).toBe('halted')
+    // A Stop belongs to the turn it stopped, not to the next one.
+    expect(await turn(() => end(true))).toBe('ok')
+  })
+})

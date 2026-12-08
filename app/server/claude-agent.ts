@@ -70,6 +70,8 @@ export interface ClaudeTurn {
   approve(call: ToolCall, gone: AbortSignal): Promise<boolean | 'auto' | { note: string }>
   /** Aborted by the Stop button. */
   signal: AbortSignal
+  /** The turn returns an answer but did not finish: Claude stopped part way. */
+  halt?(): void
 }
 
 export interface ClaudeOpts {
@@ -499,6 +501,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       throw new AgentError(`${problem}.`)
     }
     const note = `${closing ? INTERRUPTED : stopped ? 'Stopped by you.' : `Claude stopped: ${problem}.`}${done.acted ? ' Anything already changed stays; Undo restores edited files, not what commands did.' : ''}`
+    t.halt?.()
     t.say({ role: 'assistant', content: note })
     return note
   }

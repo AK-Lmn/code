@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { LOGOS } from './logos'
+import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, wouldQueue, type Queues } from './queue'
 import { buildRows, companyOf, modelCommand, providerFor, searchRows, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
@@ -86,4 +87,81 @@ test('binary and oversized files are refused, and secrets are masked', async () 
   const got = await addFiles([], [new File(['\0'], 'a.png'), new File(['x'.repeat(MESSAGE_LIMIT)], 'big.txt'), new File(['DB_PASSWORD=hunter2hunter2'], '.env')])
   expect(got.refused).toHaveLength(2)
   expect(got.files).toEqual([{ name: '.env', text: 'DB_PASSWORD=[redacted]' }])
+})
+
+// 'a' was submitted before 'b', and so on: the key says so.
+const said = (words: string) => ({ key: words.charCodeAt(0), words, names: [], content: words })
+const keys = (q: Queues, id: string) => q[id]?.items.map((m) => m.words)
+const two = enqueue(enqueue({}, 't', said('a')), 't', said('b'))
+const idle = { id: 't', ended: 'ok' }
+
+test('a queued message goes after a turn that ended well, oldest first and only once', () => {
+  expect(wouldQueue({}, 't', false)).toBe(false)
+  expect(wouldQueue({}, 't', true)).toBe(true)
+  // The turn just ended and 'a' has not left yet: a new message does not jump ahead of it.
+  expect(wouldQueue(two, 't', false)).toBe(true)
+  // Working, waiting for approval (still working), being stopped, in flight from here, or not listed: nothing leaves.
+  for (const task of [{ ...idle, working: true }, { ...idle, canStop: true }]) expect(drain(two, [task], new Set())).toEqual({ queues: two, send: [] })
+  expect(drain(two, [idle], new Set(['t'])).send).toEqual([])
+  expect(drain(two, [], new Set())).toEqual({ queues: two, send: [] })
+  const first = drain(two, [idle], new Set())
+  expect(first.send).toEqual([{ id: 't', item: said('a') }])
+  expect(keys(first.queues, 't')).toEqual(['b'])
+  const last = drain(first.queues, [idle], new Set())
+  expect(last.send.map((s) => s.item.words)).toEqual(['b'])
+  expect(last.queues).toEqual({})
+  // Every task has its own queue, the one on screen or not.
+  const both = enqueue(two, 'u', said('c'))
+  expect(drain(both, [idle, { id: 'u', ended: 'ok' }], new Set()).send.map((s) => s.item.words)).toEqual(['a', 'c'])
+})
+
+test('after Stop or a turn that did not finish the queue waits for the person', () => {
+  for (const task of [{ id: 't', ended: 'halted' }, { id: 't' }, { ...idle, archived: true }]) {
+    const got = drain(two, [task], new Set())
+    expect(got.send).toEqual([])
+    expect(got.queues.t).toEqual({ items: two.t!.items, held: true })
+  }
+  const held = hold(two, 't')
+  expect(drain(held, [idle], new Set()).send).toEqual([])
+  expect(isWaiting(held)).toBe(false)
+  expect(isWaiting(two)).toBe(true)
+  // A message typed now goes straight out; while a turn runs it joins the paused queue, which stays paused.
+  expect(wouldQueue(held, 't', false)).toBe(false)
+  expect(enqueue(held, 't', said('c')).t!.held).toBe(true)
+  const [rest, item] = release(held, 't')
+  expect(item).toEqual(said('a'))
+  expect(rest.t).toEqual({ items: [said('b')], held: false })
+  expect(release({}, 't')).toEqual([{}, undefined])
+})
+
+test('a message that did not get through goes back in front, and removing the last one forgets the pause', () => {
+  const [rest, item] = release(two, 't')
+  expect(keys(putBack(rest, 't', item!, false), 't')).toEqual(['a', 'b'])
+  expect(putBack({}, 't', item!, true).t!.held).toBe(true)
+  expect(putBack(hold(rest, 't'), 't', item!, false).t!.held).toBe(true)
+  expect(keys(dequeue(two, 't', said('a').key), 't')).toEqual(['b'])
+  expect(dequeue(dequeue(hold(two, 't'), 't', said('a').key), 't', said('b').key)).toEqual({})
+  expect(dequeue({}, 't', said('a').key)).toEqual({})
+  expect(hold({}, 't')).toEqual({})
+})
+
+test('a message refused as busy keeps its place ahead of what was typed after it', () => {
+  // 'b' was typed while 'a' was still on its way, and 'a' came back refused.
+  const behind = enqueue({}, 't', said('b'))
+  expect(keys(putBack(behind, 't', said('a'), false), 't')).toEqual(['a', 'b'])
+  // A paused queue already held an older one: the order stays the order of typing, and it stays paused.
+  const paused = enqueue(hold(enqueue({}, 't', said('a')), 't'), 't', said('c'))
+  const got = putBack(paused, 't', said('b'), false)
+  expect(keys(got, 't')).toEqual(['a', 'b', 'c'])
+  expect(got.t!.held).toBe(true)
+})
+
+// The page and the Mac app agree on one name. WKWebView shows no leave-page prompt, so without it Cmd-R drops the queue.
+test('the Mac app is told while messages wait, and asks before it drops them', async () => {
+  const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text()
+  const [page, app] = await Promise.all([read('./agent.ts'), read('../../mac/FliskCode.swift')])
+  expect(page).toContain('messageHandlers?.unsent')
+  expect(page).toContain('nativeUnsent?.postMessage(unsent)')
+  expect(app).toContain('userContentController.add(self, name: "unsent")')
+  for (const action of ['Quit', 'Restart', 'Choose Folder', 'Reload']) expect(app).toContain(`mayDropQueue("${action}")`)
 })

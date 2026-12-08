@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var approvalsItem: NSMenuItem!
   let nativeMark = WKUserScript(source: "document.documentElement.classList.add('native')", injectionTime: .atDocumentStart, forMainFrameOnly: true)
   var generation = 0  // a restart bumps it so the old child's late output is ignored
+  var unsent = false  // the page holds queued messages that a reload or restart would drop (ADR-142)
 
   var project: String { defaults.string(forKey: "projectDir") ?? NSHomeDirectory() }
 
@@ -182,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   // MARK: actions
   @objc func chooseProject() {
+    guard mayDropQueue("Choose Folder") else { return }
     let panel = NSOpenPanel()
     panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false
     panel.prompt = "Choose"; panel.message = "Choose the project folder for Flisk Code"
@@ -192,10 +194,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   @objc func openApprovals() { placeApprovals() }
 
-  // The page may ask for the approval card to be shown. The page never learns the link.
-  func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) { openApprovals() }
+  // The page may ask for the approval card to be shown (the page never learns the link), and says whether messages wait.
+  func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+    if message.name == "unsent" { unsent = message.body as? Bool ?? false } else { openApprovals() }
+  }
 
-  @objc func restart() { startServer() }
+  // A web view shows no leave-page prompt, so the app asks before anything that drops the page's queue (ADR-142).
+  func mayDropQueue(_ action: String) -> Bool {
+    if !unsent { return true }
+    let alert = NSAlert()
+    alert.messageText = "Queued messages will be lost"
+    alert.informativeText = "Messages waiting to be sent are kept only in this window."
+    alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: action)
+    NSApp.activate(ignoringOtherApps: true)
+    guard alert.runModal() == .alertSecondButtonReturn else { return false }
+    unsent = false
+    return true
+  }
+
+  func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply { mayDropQueue("Quit") ? .terminateNow : .terminateCancel }
+
+  @objc func restart() { if mayDropQueue("Restart") { startServer() } }
 
   @objc func providerSettings() {
     let alert = NSAlert()
@@ -212,7 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     alert.accessoryView = container
     alert.addButton(withTitle: "Save and Restart"); alert.addButton(withTitle: "Cancel")
     NSApp.activate(ignoringOtherApps: true)
-    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    guard alert.runModal() == .alertFirstButtonReturn, mayDropQueue("Restart") else { return }
     for (f, k) in [(base, "baseURL"), (model, "model"), (key, "keyFile")] {
       let v = f.stringValue.trimmingCharacters(in: .whitespaces)
       if v.isEmpty { defaults.removeObject(forKey: k) } else { defaults.set(v, forKey: k) }
@@ -220,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     startServer()
   }
 
-  @objc func reload() { if web.url?.host == "127.0.0.1" { web.reload() } }
+  @objc func reload() { if web.url?.host == "127.0.0.1", mayDropQueue("Reload") { web.reload() } }
   @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
 
   // MARK: UI
@@ -238,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let cfg = WKWebViewConfiguration()
     cfg.userContentController.addUserScript(nativeMark)
     cfg.userContentController.add(self, name: "openApprovals")
+    cfg.userContentController.add(self, name: "unsent")
     web = WKWebView(frame: window.contentView!.bounds, configuration: cfg)
     web.autoresizingMask = [.width, .height]
     web.navigationDelegate = self; web.uiDelegate = self

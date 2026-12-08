@@ -496,7 +496,8 @@ describe('TaskAgent hosted turns', () => {
     expect(agent.busy()).toBe(true)
     expect(agent.messages.at(-1)).toEqual({ role: 'tool', content: 'Ran sleep 5', call: 'c1', at: expect.any(Number) })
     expect(agent.stop()).toBe(true)
-    await turn
+    // Not a finished turn: nothing queued in the page follows it (ADR-142).
+    expect(await turn).toBe(false)
     expect(asked).toBe(1)
     expect(agent.messages.map((m) => m.content)).toEqual(['wait', 'Ran sleep 5 Failed', 'Stopped by you.'])
     // The same row, ended in place: when it started and when its result landed.

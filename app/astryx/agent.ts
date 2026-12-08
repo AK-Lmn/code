@@ -9,6 +9,7 @@ import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
 import { describeError } from '../web/dom.js'
 import { startNewTask } from '../web/task-start.js'
+import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, wouldQueue } from './queue'
 
 const REFRESH_MS = 3000
 const NONE = []
@@ -19,6 +20,8 @@ const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-o
 // The Mac app shows the approvals page in a window of its own. This page never sees that link (ADR-105).
 const nativeApprovals = (window as any).webkit?.messageHandlers?.openApprovals
 export const openApprovals = nativeApprovals ? () => nativeApprovals.postMessage('') : null
+// Its web view shows no leave-page prompt, so the app is told while messages wait, and asks itself (ADR-142).
+const nativeUnsent = (window as any).webkit?.messageHandlers?.unsent
 
 // Exchange the one-time launch token (URL fragment) for the HttpOnly session cookie, then drop it from the URL.
 export async function exchangeLaunchToken() {
@@ -69,9 +72,21 @@ export function useAgent() {
   // Set while the server this page belongs to is gone. Nothing on screen about modes or running work holds then.
   const [lost, setLost] = useState('')
   const [retry, setRetry] = useState({})
-  // The task a message is on its way to.
-  const [sending, setSending] = useState(null)
-  const sent = (id) => setSending((now) => (now === id ? null : now))
+  // The tasks a message from this page is on its way to. The ref decides; the state draws.
+  const flights = useRef(new Set())
+  const [flying, setFlying] = useState(NONE)
+  // Counts messages leaving and answered: a task list asked for before either says nothing about the queue.
+  const epoch = useRef(0)
+  // Messages waiting for their task (ADR-142). The ref is written first, so one message is never taken twice.
+  const queuesRef = useRef({})
+  const [queues, setQueues] = useState({})
+  const setQueue = useCallback((next) => {
+    queuesRef.current = next
+    setQueues(next)
+  }, [])
+  const tasksRef = useRef([])
+  const postRef = useRef(null)
+  const queueKey = useRef(0)
   // The mode for the next new task. A task that exists shows the mode the server holds for it.
   const [newMode, setNewMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'ask')
   // Set while an Autopilot pick waits for its confirmation on the approvals page: { id } of the task, or null for a new one.
@@ -81,6 +96,8 @@ export function useAgent() {
   const [effort, setEffort] = useState(DEMO ? DEMO_COMPOSER.effortValue : 'medium')
   const activeRef = useRef(activeId)
   activeRef.current = activeId
+  const lostRef = useRef(false)
+  lostRef.current = lost !== ''
   const setNotice = useCallback((text, task = activeRef.current) => setNotices((n) => ({ ...n, [task ?? '']: text })), [])
   const busy = useRef(false)
   const again = useRef(false)
@@ -125,8 +142,16 @@ export function useAgent() {
       const gitRes = await call(fetchImpl, '/api/git')
       commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       const before = activeRef.current
+      const asked = epoch.current
       const list = await listTasks(fetchImpl)
       setLost('')
+      tasksRef.current = list
+      // Every task, not only the one on screen: the next message of each turn that ended well goes now.
+      if (asked === epoch.current) {
+        const next = drain(queuesRef.current, list, flights.current)
+        if (next.queues !== queuesRef.current) setQueue(next.queues)
+        for (const { id: to, item } of next.send) postRef.current(to, item, true)
+      }
       let id = activeRef.current
       // A task opened while the list was on its way (a fork, a new one) may not be in that list yet.
       if (id && id === before && !list.some((t) => String(t.id) === id)) {
@@ -180,9 +205,9 @@ export function useAgent() {
         /* keep defaults */
       }
     })()
-    // Poll only while the page is visible; catch up once when it becomes visible again.
+    // Poll only while the page is visible, or a queued message waits; catch up once when it becomes visible again.
     const tick = () => {
-      if (!document.hidden) refresh()
+      if (!document.hidden || isWaiting(queuesRef.current)) refresh()
     }
     const onVisible = () => {
       if (!document.hidden) refresh()
@@ -243,6 +268,28 @@ export function useAgent() {
     [refresh],
   )
 
+  // One message to the server. The task is in flight from here to the answer: this page sends it nothing else meanwhile.
+  const postToTask = useCallback(async (id, content, effort, images) => {
+    const flight = (on) => {
+      epoch.current++
+      flights.current[on ? 'add' : 'delete'](id)
+      setFlying([...flights.current])
+    }
+    flight(true)
+    try {
+      await sendMessage(fetchImpl, id, content, effort, images)
+    } catch (err) {
+      // A browser gives up on a request that stays quiet for minutes while a long run goes on. If the server says
+      // the task is still working, the message was delivered: do not offer to send it again.
+      if (err?.name !== 'ApiError' && (await listTasks(fetchImpl).catch(() => [])).some((t) => t.id === id && t.canStop)) return
+      // Anything but "busy" is a turn that did not end well: what is queued behind it waits for the person.
+      if (err?.code !== 'busy') setQueue(hold(queuesRef.current, id))
+      throw err
+    } finally {
+      flight(false)
+    }
+  }, [])
+
   const startTask = useCallback(
     (text, images) => {
       if (DEMO) return Promise.resolve(false)
@@ -257,53 +304,96 @@ export function useAgent() {
         }),
         select,
         // The poll that follows shows the task as working without waiting for the next tick.
-        deliver: (id, goal) => (setTimeout(refresh, 300), sendMessage(fetchImpl, id, goal, effort, images)),
+        deliver: (id, goal) => (setTimeout(refresh, 300), postToTask(id, goal, effort, images)),
         // With no task made, the error is about the one that was asked for here.
         onNotice: (text) => setNotice(text, made ?? activeRef.current),
-        onRunning: (on) => (on ? setSending(made) : sent(made)),
+        // postToTask tracks that itself.
+        onRunning: () => {},
         onDone: refresh,
         onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
       })
     },
-    [effort, newMode, refresh, select],
+    [effort, newMode, refresh, select, postToTask],
   )
 
-  const send = useCallback(
-    async (content, images) => {
-      const text = content.trim()
-      if (text === '' || DEMO) return false
-      if (!activeRef.current) {
-        return startTask(text, images)
-      }
-      const id = activeRef.current
-      setSending(id)
+  // One message into a task that is idle. `queued` says it came out of the queue, so a failure puts it back there.
+  const post = useCallback(
+    async (id, item, queued) => {
       try {
         setNotice('', id)
         // "Changes undone" is about the turns before this one.
-        setUndo(null)
+        if (id === activeRef.current) setUndo(null)
         setTimeout(refresh, 300)
-        await sendMessage(fetchImpl, id, text, effort, images)
+        await postToTask(id, item.content, item.effort, item.images)
         await refresh()
         return true
       } catch (err) {
-        // A browser gives up on a request that stays quiet for minutes while a long run goes on. If the server says
-        // the task is still working, the message was delivered: do not offer to send it again.
-        if (err?.name !== 'ApiError' && (await listTasks(fetchImpl).catch(() => [])).some((t) => t.id === id && t.canStop)) {
+        // Something else started a turn first. The message waits for it instead of failing.
+        if (err?.code === 'busy') {
+          setQueue(putBack(queuesRef.current, id, item, false))
+          refresh()
           return true
         }
         // A lost server has its own line in the composer; the refresh below draws it.
-        if (lostServer(err)) refresh()
-        else setNotice(describeTurnError(err), id)
-        // Hand the text back to this task's composer, even if the person has moved to another task meanwhile.
-        // Not after a failed turn (502): the transcript keeps the message.
-        if (err?.status !== 502) setRetry((r) => ({ ...r, [id]: text }))
+        if (!lostServer(err)) setNotice(describeTurnError(err), id)
+        // At once, not at the next tick: until then the old list says "working", and "try again" would be queued.
+        refresh()
+        // Not after a failed turn (502): the transcript keeps the message. Otherwise it goes back where it came from:
+        // the queue, or this task's composer, even if the person has moved to another task meanwhile.
+        if (err?.status !== 502) {
+          if (queued) setQueue(putBack(queuesRef.current, id, item, true))
+          else setRetry((r) => ({ ...r, [id]: item.content }))
+        }
         return false
-      } finally {
-        sent(id)
       }
     },
-    [effort, refresh, startTask],
+    [refresh, postToTask],
   )
+  postRef.current = post
+
+  const workingNow = useCallback((id) => flights.current.has(id) || (!lostRef.current && tasksRef.current.some((t) => t.id === id && (t.working || t.canStop))), [])
+
+  // `shown` is what the queue lists for this message: the words typed and the names of what was attached.
+  const send = useCallback(
+    async (content, images, shown) => {
+      const text = content.trim()
+      if (text === '' || DEMO) return false
+      const id = activeRef.current
+      if (!id) return startTask(text, images)
+      const item = { key: ++queueKey.current, words: shown?.words ?? text, names: shown?.names ?? [], content: text, images, effort }
+      if (!wouldQueue(queuesRef.current, id, workingNow(id))) return post(id, item, false)
+      setNotice('', id)
+      setQueue(enqueue(queuesRef.current, id, item))
+      refresh()
+      return true
+    },
+    [effort, post, refresh, startTask, workingNow],
+  )
+
+  const sendQueued = useCallback(
+    (id) => {
+      if (DEMO || workingNow(id)) return
+      const [next, item] = release(queuesRef.current, id)
+      if (!item) return
+      setQueue(next)
+      post(id, item, true)
+    },
+    [post, workingNow],
+  )
+  const removeQueued = useCallback((id, key) => setQueue(dequeue(queuesRef.current, id, key)), [])
+
+  // The queue lives in this page only, so leaving it asks first.
+  const unsent = Object.keys(queues).length > 0
+  useEffect(() => {
+    nativeUnsent?.postMessage(unsent)
+    if (!unsent) return undefined
+    const ask = (e) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [unsent])
 
   const undoAll = useCallback(async () => {
     if (!activeRef.current || DEMO) return
@@ -318,6 +408,8 @@ export function useAgent() {
   // Stopping ends the whole run of that thread: every subagent and command in it.
   const stopThread = useCallback(async (id) => {
     if (!id || DEMO) return
+    // Before the request: nothing queued may follow a turn the person stopped.
+    setQueue(hold(queuesRef.current, id))
     try {
       await stopTask(fetchImpl, id)
       await refresh()
@@ -372,6 +464,10 @@ export function useAgent() {
   const rows = useMemo(() => groupSteps(flat), [flat])
   // A lost server leaves the old task list behind, so nothing in it counts as running.
   const working = !DEMO && lost === '' && active?.working === true
+  const sending = flying.includes(activeId)
+  const occupied = sending || (!DEMO && lost === '' && (active?.working === true || active?.canStop === true))
+  const queue = activeId ? queues[activeId] : undefined
+  const willQueue = !DEMO && activeId !== null && wouldQueue(queues, activeId, occupied)
   const parallel = useMemo(() => parallelRuns(flat, { live: working }), [flat, working])
   const otherRunning = useMemo(
     () => (lost ? [] : tasks.filter((t) => t.working && String(t.id) !== activeId).map((t) => ({ id: String(t.id), title: t.title || 'Untitled task', canStop: t.canStop === true, waiting: t.waiting === true }))),
@@ -414,7 +510,12 @@ export function useAgent() {
       pin,
       retry,
       clearRetry,
-      running: sending !== null && sending === activeId,
+      running: sending,
+      occupied,
+      queue,
+      willQueue,
+      sendQueued,
+      removeQueued,
       mode,
       setMode,
       confirming: confirming !== null,
@@ -435,6 +536,6 @@ export function useAgent() {
       branchDiff,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, fileDiff, branchChanges, branchDiff, clearNotice],
+    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, fileDiff, branchChanges, branchDiff, clearNotice],
   )
 }

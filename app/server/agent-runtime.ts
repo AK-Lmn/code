@@ -337,14 +337,15 @@ export class TaskAgent implements AgentSession {
   }
 
   // One turn at a time per task: concurrent POSTs queue behind the running loop.
-  run(): Promise<void> {
+  // False: the turn ended without finishing (Stop, the step limit, a cut reply).
+  run(): Promise<boolean> {
     const next = this.queue.then(async () => {
       this.running = true
       // The step in progress belonged to the last turn: none is marked until this turn's own list says so.
       if (this.goal) this.goal = { ...this.goal, checklist: this.goal.checklist.map(({ active: _, ...item }) => item) }
       this.keep()
       try {
-        await this.runOnce()
+        return await this.runOnce()
       } catch (err) {
         const e = err as { code?: unknown; name?: string; hint?: unknown }
         // With no key nothing ran, and the caller takes the message back.
@@ -356,7 +357,7 @@ export class TaskAgent implements AgentSession {
         this.keep()
       }
     })
-    this.queue = next.catch(() => undefined)
+    this.queue = next.then(() => undefined, () => undefined)
     return next
   }
 
@@ -436,7 +437,8 @@ export class TaskAgent implements AgentSession {
     return [`Earlier in this task, not in your session (another model, or a turn that did not finish). What the person asked there still holds:\n\n${text}\n\nThe new message:`]
   }
 
-  private async runExternal(external: ExternalTurn): Promise<void> {
+  private async runExternal(external: ExternalTurn): Promise<boolean> {
+    let finished = true
     const turn = this.pendingUser.splice(0)
     this.stopper = new AbortController()
     // Claude's own session still believes its edits are on disk.
@@ -466,6 +468,7 @@ export class TaskAgent implements AgentSession {
         },
         approve: (call, gone) => this.awaitApproval(call, gone),
         signal: this.stopper.signal,
+        halt: () => { finished = false },
       })
       // Words only: an image was never passed on this path, so it must not linger on a history entry either.
       this.history.push(...turn.map((m) => ({ role: m.role, content: textOf(m.content) })), { role: 'assistant', content: text })
@@ -473,6 +476,7 @@ export class TaskAgent implements AgentSession {
       this.claudeRows = this.session.messages.length
       // A turn that failed throws before this line, so the note goes with the retry.
       for (const p of told) this.undonePaths.delete(p)
+      return finished
     } catch (err) {
       // The next message must carry this one too.
       this.pendingUser.unshift(...turn)
@@ -482,7 +486,7 @@ export class TaskAgent implements AgentSession {
     }
   }
 
-  private async runOnce(): Promise<void> {
+  private async runOnce(): Promise<boolean> {
     const external = this.o.external?.()
     if (external) return this.runExternal(external)
     const snapshot = [...this.history]
@@ -560,10 +564,11 @@ export class TaskAgent implements AgentSession {
       this.stopper = null
     }
     this.history = result.messages
-    if (result.stopReason === 'done') return
+    if (result.stopReason === 'done') return true
     const note = { role: 'assistant' as const, content: STOP_NOTES[result.stopReason] }
     this.history.push(note)
     this.say(note)
+    return false
   }
 
   // Fan-out for every provider (ADR-137): each task is its own loop over the same chat function, with read-only
@@ -735,7 +740,7 @@ export interface AgentRuntime {
   /** Threads from earlier runs. Each comes back in the asking mode (ADR-126). */
   restore(): { id: string; goal: Goal; session: TaskAgent }[]
   fork(from: string, taskId: string, upTo: number, goal: Goal): TaskAgent
-  runTurn(taskId: string): Promise<void>
+  runTurn(taskId: string): Promise<boolean | void>
   undo: { listChanges: typeof listChanges; undoTask: typeof undoTask; taskDiff: typeof taskDiff }
 }
 
@@ -758,9 +763,7 @@ export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
       agents.set(taskId, agent)
       return agent
     },
-    runTurn: async (taskId) => {
-      await agents.get(taskId)?.run()
-    },
+    runTurn: async (taskId) => agents.get(taskId)?.run(),
     undo: { listChanges, undoTask, taskDiff },
   }
 }

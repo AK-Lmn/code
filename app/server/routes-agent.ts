@@ -76,8 +76,9 @@ export interface AgentRouteDeps {
   journalDir: string
   /** Project directory; change paths are shown relative to it. */
   projectRoot?: string
-  /** Runs the agent loop for one user message. Awaited by the POST handler; absent means no loop (tests). */
-  runTurn?: (taskId: string) => Promise<void>
+  /** Runs the agent loop for one user message. Awaited by the POST handler; absent means no loop (tests).
+   *  False: it returned without finishing its work. */
+  runTurn?: (taskId: string) => Promise<boolean | void>
   newId?: () => string
   /** Exact secret values to mask in a diff. */
   knownKeys?: () => readonly string[]
@@ -90,6 +91,10 @@ interface TaskRecord {
   mode: Mode
   /** Turns running or queued for this task. */
   turns: number
+  /** How the last turn ended. The page sends a queued message only after 'ok' (ADR-142). */
+  ended?: 'ok' | 'halted'
+  /** The person pressed Stop on the turn that is running. */
+  stopped?: boolean
   goal: Goal
   readonly session: AgentSession
 }
@@ -165,7 +170,7 @@ function describeError(err: unknown): string {
 function summary(t: TaskRecord) {
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
@@ -243,9 +248,12 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     task.session.append({ role: 'user', content: body.content, ...(images.length ? { images } : {}) })
     if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
     task.turns++
+    task.stopped = false
     try {
-      if (deps.runTurn) await deps.runTurn(task.id)
+      const finished = deps.runTurn ? await deps.runTurn(task.id) : true
+      task.ended = finished === false || task.stopped ? 'halted' : 'ok'
     } catch (err) {
+      task.ended = 'halted'
       // The transcript is kept: it shows what was done. The goal goes back, so it can start again.
       task.goal = goalBefore
       deps.log?.(`turn failed for task ${task.id}: ${describeError(err)}`)
@@ -403,7 +411,9 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         if (req.method !== 'POST') return notAllowed()
         const task = lookup(stopMatch[1])
         if (!task) return json({ error: 'unknown task' }, 404)
-        return json({ stopped: task.session.stop?.() ?? false })
+        const stopped = task.session.stop?.() ?? false
+        if (stopped) task.stopped = true
+        return json({ stopped })
       }
       if (modeMatch) {
         if (req.method !== 'POST') return notAllowed()

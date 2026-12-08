@@ -347,6 +347,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-139](docs/adr/0139-run-command-keeps-home.md) run_command keeps HOME, USER and the ssh agent socket, so git, gh and ssh work (proposed)
 - [ADR-140](docs/adr/0140-a-loaded-skills-folder-is-readable.md) A loaded skill's own folder is readable for the task (proposed)
 - [ADR-141](docs/adr/0141-pasted-screenshots-go-to-vision-models.md) A pasted screenshot reaches a vision model as an image (proposed)
+- [ADR-142](docs/adr/0142-messages-queue-in-the-page.md) A message sent while a task works waits in a queue in the page
 
 </details>
 

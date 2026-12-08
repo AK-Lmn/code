@@ -39,6 +39,7 @@ export function toTask(summary) {
     ...(summary?.working === true ? { working: true } : {}),
     ...(summary?.waiting === true ? { waiting: true } : {}),
     ...(summary?.archived === true ? { archived: true } : {}),
+    ...(summary?.ended ? { ended: String(summary.ended) } : {}),
   }
 }
 
@@ -70,7 +71,8 @@ export async function call(fetchImpl, url, init = {}) {
 function must(result) {
   // The server's guard answers a stale session with a plain-text 403: the app restarted under this page.
   if (result.status === 403 && !result.body?.error) throw Object.assign(new ApiError('This page is signed out.', 403), { signedOut: true })
-  if (!result.ok) throw new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status, result.body?.detail)
+  // `code` tells refusals with the same status apart: 'busy' and 'no-key' are both 409.
+  if (!result.ok) throw Object.assign(new ApiError(result.body?.error ?? `HTTP ${result.status}`, result.status, result.body?.detail), { code: result.body?.code })
   if (result.body === null || typeof result.body !== 'object') {
     throw new ApiError('invalid JSON response', result.status)
   }

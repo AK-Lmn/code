@@ -465,6 +465,8 @@ describe.skipIf(!posix)('work in another folder (ADR-135)', () => {
     await a.decide(await a.nextCard(), '/approve')
     expect((await turn).status).toBe(201)
     expect((await a.transcript(id)).at(-1)!.content).toMatch(/^Claude stopped: .*overloaded.*Anything already changed stays/)
+    // The request succeeded, but the turn did not: a queued message waits for the person (ADR-142).
+    expect(((await (await a.api('/api/tasks')).json()) as any).tasks[0].ended).toBe('halted')
   })
 
   test('Stop while the folder card waits ends the turn and allows nothing', async () => {

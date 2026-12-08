@@ -8,7 +8,7 @@ import { Badge } from '@astryxdesign/core/Badge'
 import { Button } from '@astryxdesign/core/Button'
 import { Card } from '@astryxdesign/core/Card'
 import { Token } from '@astryxdesign/core/Token'
-import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
+import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSendButton, ChatSystemMessage, useChatLayoutContext } from '@astryxdesign/core/Chat'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog'
 import { Divider } from '@astryxdesign/core/Divider'
@@ -98,6 +98,8 @@ import {
   ArrowUturnLeftIcon,
   CodeBracketIcon,
   RocketLaunchIcon,
+  QueueListIcon,
+  XMarkIcon,
 } from '@heroicons/react/24/outline'
 import { useAgent, openApprovals, DEMO } from './agent'
 import { addFiles, imagesOf, withFiles, MESSAGE_LIMIT } from './attach'
@@ -487,6 +489,26 @@ function Thread({ agent, onOpen, onPaste }) {
   )
 }
 
+// Messages waiting for this task (ADR-142), oldest first. Paused ones go only when the person says so.
+function Queue({ agent }) {
+  const { items, held } = agent.queue
+  return (
+    <VStack gap={1} hAlign="stretch" className="fl-queue">
+      <HStack gap={2} vAlign="center" hAlign="between">
+        <Text type="supporting" color="secondary">{!held ? 'Queued. Sends when this turn ends.' : agent.occupied ? 'Queue paused. Press Send next after this turn.' : 'Queue paused. Nothing sends on its own.'}</Text>
+        {held && !agent.occupied && !agent.lost && <Button label="Send next" variant="secondary" size="sm" onClick={() => agent.sendQueued(agent.activeId)} />}
+      </HStack>
+      <VStack gap={0} hAlign="stretch" role="list" aria-label="Queued messages">
+        {items.map((m, i) => (
+          <div role="listitem" key={m.key}>
+            <Item density="compact" label={m.words} labelLines={2} description={m.names.length ? `Attached: ${m.names.join(', ')}` : undefined} endContent={<IconButton label={`Remove queued message ${i + 1}`} variant="ghost" size="sm" icon={<Icon icon={XMarkIcon} size="sm" />} onClick={() => agent.removeQueued(agent.activeId, m.key)} />} />
+          </div>
+        ))}
+      </VStack>
+    </VStack>
+  )
+}
+
 function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkillsOpen }) {
   const toast = useToast()
   const effort = EFFORTS.find((m) => m.value === agent.effort) ?? EFFORTS[1]
@@ -544,13 +566,15 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
     <SkillMenu value={value} forced={skillsOpen} setForced={setSkillsOpen} onCommand={(name) => name === 'model' && switchModel('')}>
     <ChatComposer
       input={<ChatComposerInput onFiles={attach} />}
-      drawer={files.length ? (
+      drawer={files.length || agent.queue ? (
         <ChatComposerDrawer>
+          {agent.queue && <Queue agent={agent} />}
           <HStack gap={1} wrap="wrap">
             {files.map((f) => <Token key={f.name} label={f.name} icon={<Icon icon={PaperClipIcon} size="sm" />} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
           </HStack>
         </ChatComposerDrawer>
       ) : undefined}
+      sendButton={agent.willQueue ? <ChatSendButton label="Queue message" tooltip="Queue message" sendIcon={<Icon icon={QueueListIcon} size="sm" />} /> : undefined}
       value={value}
       onChange={setValue}
       onSubmit={async (text) => {
@@ -560,11 +584,13 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
         const hadTask = agent.activeId != null
         const message = withFiles(text, files)
         if (message.length > MESSAGE_LIMIT) {
+          // After the composer has emptied itself, or the emptying would take the text back out.
+          await null
           setValue((v) => mergeDraft(v, text))
           return toast({ body: `Message and files are over ${MESSAGE_LIMIT} characters. Remove a file or shorten the text.`, uniqueID: 'attach' })
         }
         setFiles([])
-        const ok = await agent.send(message, imagesOf(files))
+        const ok = await agent.send(message, imagesOf(files), { words: text, names: files.map((f) => f.name) })
         // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through
         // agent.retry; a failed create (no task yet, so no retry slot) puts the text back here.
         if (!ok && !hadTask && text.trim() !== '') {
@@ -572,7 +598,7 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
           setFiles(files)
         }
       }}
-      placeholder={agent.activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
+      placeholder={agent.willQueue ? (agent.queue?.held ? 'Add to the paused queue' : 'Queue the next message') : agent.activeId ? 'Ask for follow-up changes' : 'Describe a task to start'}
       status={agent.notice ? { type: 'error', message: agent.notice } : agent.confirming ? { type: 'warning', message: `To turn on Autopilot, confirm it on the approvals page ${openApprovals ? '(opened in your browser; ⇧⌘A opens it again).' : '(the “approvals:” link in your terminal).'}` } : undefined}
       sendActions={
         <>
