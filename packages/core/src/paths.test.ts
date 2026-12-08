@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PathError, isSecretPath, redact, resolveInProject } from './paths'
+import { PathError, isSecretPath, redact, resolveInProject, resolveInRoots } from './paths'
 import { redact as unifiedRedact } from './redact'
 
 let base: string
@@ -236,6 +236,30 @@ test('rejects reads under the repo .git directory (credentials live in .git/conf
   mkdirSync(join(root, 'pkg', '.git'), { recursive: true })
   writeFileSync(join(root, 'pkg', '.git', 'config'), 'x')
   expect(codeOf(() => resolveInProject(root, 'pkg/.git/config'))).toBe('secret')
+})
+
+test('a loaded skill folder is a second read root, and the project stays first', () => {
+  const skill = join(outside, 'skills', 'fast')
+  mkdirSync(skill, { recursive: true })
+  writeFileSync(join(skill, 'REF.md'), 'x')
+  const got = resolveInRoots(root, join(skill, 'REF.md'), [skill])
+  expect(got.real).toBe(join(realpathSync(skill), 'REF.md'))
+  expect(got.root).toBe(skill)
+  expect(resolveInRoots(root, 'src/a.ts', [skill])).toMatchObject({ root })
+})
+
+test('a second read root does not open the rest of the folder it sits in, nor secret files', () => {
+  const skill = join(outside, 'skills', 'fast')
+  mkdirSync(join(skill, 'references'), { recursive: true })
+  writeFileSync(join(skill, 'references', 'ok.md'), 'x')
+  writeFileSync(join(skill, '.env'), 'TOKEN=1\n')
+  expect(codeOf(() => resolveInRoots(root, join(skill, 'references', 'ok.md'), [skill]))).toBeUndefined()
+  expect(codeOf(() => resolveInRoots(root, join(outside, 'secret.txt'), [skill]))).toBe('escape')
+  expect(codeOf(() => resolveInRoots(root, join(skill, '.env'), [skill]))).toBe('secret')
+})
+
+test('a second read root that is gone is skipped, not thrown', () => {
+  expect(codeOf(() => resolveInRoots(root, 'src/a.ts', [join(outside, 'missing-skill')]))).toBeUndefined()
 })
 
 test('.git rule is relative to the root, and near-miss names stay readable', () => {

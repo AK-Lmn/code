@@ -7,9 +7,9 @@ test('reads are auto; writes and shell reach the approval step, even when tainte
   expect(gate('write', true)).toBe('card')
   expect(gate('shell')).toBe('card')
 })
-test('child env drops HOME and secrets', () => {
-  const e = childEnv({ PATH: '/bin', HOME: '/h', FLISK_KEY: 'x' })
-  expect(e).toEqual({ PATH: '/bin' })
+test('child env keeps HOME and the user, and drops secrets', () => {
+  const e = childEnv({ PATH: '/bin', HOME: '/h', USER: 'me', SSH_AUTH_SOCK: '/tmp/s', FLISK_KEY: 'x', GH_TOKEN: 't' })
+  expect(e).toEqual({ PATH: '/bin', HOME: '/h', USER: 'me', SSH_AUTH_SOCK: '/tmp/s' })
 })
 
 // gateCall table: [label, class, taint, denyResult, expected]

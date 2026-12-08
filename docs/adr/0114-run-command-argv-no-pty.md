@@ -54,3 +54,6 @@ Section 6 also records the residual. An approved command can read `~/.ssh`, `~/.
 - **Risk avoided:** shell-string injection (no `sh -c`), interactive PTY surface and native module dependency (`node-pty`), and secret leakage through the provider environment variables.
 - **Why now:** M2 is the first milestone with writes, so execution has to be carded and argv-bound from the start.
 - **Cost accepted:** no interactive programs in MVP, and a same-user residual that ADR-119 tracks until the M3 sandbox decision.
+
+**Update 2026-12-08 (ADR-139):** point 4's allowlist now also carries HOME, USER, LOGNAME and SSH_AUTH_SOCK, so git, gh
+and ssh can find the configuration the person already set up. GH_TOKEN and provider keys are still never passed.

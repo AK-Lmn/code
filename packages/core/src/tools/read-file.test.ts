@@ -81,6 +81,16 @@ test('refuses paths that escape the root', () => {
   expect(r).toMatchObject({ ok: false, code: 'escape' })
 })
 
+test('reads a file beside SKILL.md when the skill folder is an extra root (ADR-140)', () => {
+  const skill = join(outside, 'skills', 'fast')
+  mkdirSync(join(skill, 'references'), { recursive: true })
+  writeFileSync(join(skill, 'references', 'prerequisites.md'), 'steps\n')
+  const r = readFileTool(root, join(skill, 'references', 'prerequisites.md'), { extraRoots: [skill] })
+  expect(r).toMatchObject({ ok: true, path: join(realpathSync(skill), 'references', 'prerequisites.md'), text: 'steps\n' })
+  // The rest of the folder the skill sits in is still outside.
+  expect(readFileTool(root, join(outside, 'secret.txt'), { extraRoots: [skill] })).toMatchObject({ ok: false, code: 'escape' })
+})
+
 test('refuses a symlink that points outside the root', () => {
   expect(readFileTool(root, 'link-file-out')).toMatchObject({ ok: false, code: 'escape' })
   expect(readFileTool(root, 'link-out/secret.txt')).toMatchObject({ ok: false, code: 'escape' })

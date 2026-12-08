@@ -3,7 +3,7 @@
 // Every tool call goes through decideCall (modes.ts). Deny becomes an error tool result;
 // card waits for approve(); only auto or an approved card reaches the executor.
 import { decideCall, afterResult, schemasFor, CLEAN, TOOLS, type TaintState, type ToolDef } from './modes'
-import type { Msg, Reply, ToolCall, ToolSpec } from './provider'
+import { textChars, type Msg, type Reply, type ToolCall, type ToolSpec } from './provider'
 
 export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[] }) => Promise<Reply>
 export type Executor = (call: ToolCall) => Promise<string>
@@ -34,8 +34,13 @@ export interface AgentOpts {
 export const DEFAULT_TOKEN_BUDGET = 12_000
 export const OMITTED_NOTE = '[earlier tool output omitted]'
 
-export const estimateTokens = (m: Msg & { tool_calls?: unknown }): number =>
-  Math.ceil((m.content.length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0)) / 4)
+// An image part counts as 1000 tokens (about one 1024×1024 tile in current vision models): the base64 bytes are
+// not text, so counting their characters would drop the whole message the image came with.
+export const IMAGE_TOKENS = 1000
+export const estimateTokens = (m: Msg & { tool_calls?: unknown }): number => {
+  const images = Array.isArray(m.content) ? m.content.filter((p) => p.type === 'image_url').length : 0
+  return Math.ceil(textChars(m) / 4) + images * IMAGE_TOKENS + Math.ceil((m.tool_calls ? JSON.stringify(m.tool_calls).length : 0) / 4)
+}
 
 // Fits messages into an estimated token budget for one request. Leading system messages and the
 // first user message are always kept, and so is the last unit. A unit is one message, or an
@@ -96,7 +101,7 @@ function shrinkLastToolOutputs(out: Msg[], tail: Set<Msg>, budget: number): Msg[
   const room = Math.max(0, budget - otherTokens)
   // Token estimate of a cut message is ceil(len/4), so each share is kept 4 chars under its exact allowance.
   const perTool = Math.max(0, Math.floor((room * 4) / Math.max(1, tools.length)) - 4)
-  return out.map((m) => (isTailTool(m) && m.content.length > perTool ? { ...m, content: m.content.slice(0, perTool) } : m))
+  return out.map((m) => (isTailTool(m) && typeof m.content === 'string' && m.content.length > perTool ? { ...m, content: m.content.slice(0, perTool) } : m))
 }
 
 export interface AgentResult {

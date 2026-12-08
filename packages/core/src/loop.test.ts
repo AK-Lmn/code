@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { OMITTED_NOTE, fitToBudget, runAgent, type ChatFn } from './loop'
+import { IMAGE_TOKENS, OMITTED_NOTE, estimateTokens, fitToBudget, runAgent, type ChatFn } from './loop'
 import type { Msg, Reply, ToolCall } from './provider'
 
 const reply = (text: string, toolCalls: ToolCall[] = []): Reply => ({ text, toolCalls, model: 'fake' })
@@ -270,6 +270,21 @@ test('runAgent sends the trimmed view to chat but returns the full history', asy
   expect(seen[2].messages[1].content).toBe(OMITTED_NOTE)
   expect(r.messages.filter((m) => m.role === 'tool').length).toBe(2)
 })
+test('an image part counts as one image, not as its base64 characters (ADR-141)', () => {
+  const m: Msg = {
+    role: 'user',
+    content: [
+      { type: 'text', text: 'x'.repeat(400) },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${'A'.repeat(200_000)}` } },
+    ],
+  }
+  expect(estimateTokens(m)).toBe(100 + IMAGE_TOKENS)
+  // A budget that fits the image message keeps it whole: the bytes are never what fills the window.
+  const out = fitToBudget([{ role: 'user', content: 'go' } as Msg, m], 2000)
+  expect(out).toHaveLength(2)
+  expect(Array.isArray(out[1].content)).toBe(true)
+})
+
 test('fitToBudget cuts an oversized last tool result and keeps its tool_call_id', () => {
   const huge = 'x'.repeat(4000)
   const msgs = [
@@ -278,7 +293,7 @@ test('fitToBudget cuts an oversized last tool result and keeps its tool_call_id'
     { role: 'tool', content: huge, tool_call_id: 'c1' },
   ] as Msg[]
   const out = fitToBudget(msgs, 300)
-  expect(out.reduce((n, m) => n + Math.ceil(m.content.length / 4), 0)).toBeLessThanOrEqual(300)
+  expect(out.reduce((n, m) => n + Math.ceil(String(m.content).length / 4), 0)).toBeLessThanOrEqual(300)
   expect(out[2].tool_call_id).toBe('c1')
-  expect(out[2].content.length).toBeLessThan(huge.length)
+  expect(String(out[2].content).length).toBeLessThan(huge.length)
 })

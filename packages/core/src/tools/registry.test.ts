@@ -141,7 +141,7 @@ describe('runners call the adapters', () => {
 
   test('run_command refuses a command line with quoting, pipes or redirects', async () => {
     for (const argv of ['sh -c "id"', 'ls | cat', 'echo x > y', 'a && b']) {
-      await expect(lookup('run_command')!.run({ argv }, env, 'k')).rejects.toThrow('argv must be a JSON array of strings')
+      await expect(lookup('run_command')!.run({ argv }, env, 'k')).rejects.toThrow('no shell runs here')
     }
   })
 

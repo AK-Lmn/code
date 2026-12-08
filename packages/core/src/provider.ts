@@ -2,7 +2,18 @@
 // Retries 429, 503, 5xx and network errors with jittered exponential backoff, honoring Retry-After (capped).
 // Auth and other 4xx fail at once. chat() bounds the whole request; chatStream() bounds the headers and each
 // read gap, so a long streamed reply is not cut off at the total timeout.
-export interface Msg { role: 'system' | 'user' | 'assistant' | 'tool'; content: string; tool_call_id?: string }
+// OpenAI vision content: text and image parts in one user message (ADR-141). A string is the same as one text part.
+export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
+// One pasted image on its way to the provider: base64 without the data: prefix, plus its media type.
+export interface ImagePart { name: string; mediaType: string; base64: string }
+
+export interface Msg { role: 'system' | 'user' | 'assistant' | 'tool'; content: string | ContentPart[]; tool_call_id?: string }
+
+/** The words of a message, whichever shape its content has. Image parts carry no text. */
+export const textOf = (c: Msg['content']): string => (typeof c === 'string' ? c : c.filter((p) => p.type === 'text').map((p) => p.text).join('\n'))
+
+/** The character cost of a message for the token estimate: image parts are pixels, not text, so each counts as one. */
+export const textChars = (m: Msg): number => textOf(m.content).length
 export interface ToolSpec { name: string; description: string; parameters: object }
 export interface ToolCall { id: string; name: string; args: unknown }
 export interface Reply { text: string; toolCalls: ToolCall[]; model: string; cut?: boolean }

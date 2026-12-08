@@ -244,7 +244,7 @@ export function useAgent() {
   )
 
   const startTask = useCallback(
-    (text) => {
+    (text, images) => {
       if (DEMO) return Promise.resolve(false)
       let made = null
       return startNewTask(text, {
@@ -257,7 +257,7 @@ export function useAgent() {
         }),
         select,
         // The poll that follows shows the task as working without waiting for the next tick.
-        deliver: (id, goal) => (setTimeout(refresh, 300), sendMessage(fetchImpl, id, goal, effort)),
+        deliver: (id, goal) => (setTimeout(refresh, 300), sendMessage(fetchImpl, id, goal, effort, images)),
         // With no task made, the error is about the one that was asked for here.
         onNotice: (text) => setNotice(text, made ?? activeRef.current),
         onRunning: (on) => (on ? setSending(made) : sent(made)),
@@ -269,11 +269,11 @@ export function useAgent() {
   )
 
   const send = useCallback(
-    async (content) => {
+    async (content, images) => {
       const text = content.trim()
       if (text === '' || DEMO) return false
       if (!activeRef.current) {
-        return startTask(text)
+        return startTask(text, images)
       }
       const id = activeRef.current
       setSending(id)
@@ -282,7 +282,7 @@ export function useAgent() {
         // "Changes undone" is about the turns before this one.
         setUndo(null)
         setTimeout(refresh, 300)
-        await sendMessage(fetchImpl, id, text, effort)
+        await sendMessage(fetchImpl, id, text, effort, images)
         await refresh()
         return true
       } catch (err) {

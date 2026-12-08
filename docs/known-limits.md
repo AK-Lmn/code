@@ -55,6 +55,10 @@ Replies are not streamed. The provider call returns the whole reply (`packages/c
 
 There is no compaction or summarising. The loop drops the oldest message units to fit a fixed budget (`packages/core/src/loop.ts`). Earlier context can silently leave the model's view. Start a new task for unrelated work.
 
+### Attachments
+
+Text files are pasted into the message as text, under the 20,000-character message limit. A screenshot can be attached only for a vision model: up to 4 images per message, each up to 4 MB, png/jpeg/webp/gif (ADR-141). The image goes to a direct provider request as a data URL; flisk-inference refuses bodies over 64 KB, so its models cannot take an image. Image bytes are not saved in the thread, so a restored task keeps the words and the image name, not the pixels. Claude (this computer) is told an image was attached but never receives it.
+
 ### Turn length
 
 A turn stops after 6 model steps by default (`app/server/agent-runtime.ts`, `maxSteps`), where each step is one model call that may request tools, and reports `max_steps`. Long, multi-step refactors need several turns.
@@ -65,7 +69,7 @@ Tool output is truncated to a byte cap. `run_command` keeps up to 1 MB per strea
 
 ### Skills, MCP, subagents, hooks
 
-Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, or with a `workflow` script (ADR-137, ADR-138). Both run read-only agents: up to 16 tasks per `subagents` call, up to 100 agents per workflow, 5 at a time. A workflow script runs in the app, so its call is an approval card. Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
+Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). A local skill's own folder is readable for the rest of the task, so its `references/` and `scripts/` can be used; the rest of the home folder is not (ADR-140). A remote skill has no folder. Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, or with a `workflow` script (ADR-137, ADR-138). Both run read-only agents: up to 16 tasks per `subagents` call, up to 100 agents per workflow, 5 at a time. A workflow script runs in the app, so its call is an approval card. Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
 
 ### Modes
 
@@ -107,7 +111,7 @@ What is recorded is which subagents one reply started (Claude's own, or a provid
 
 ## Sandboxing and security notes
 
-- **`run_command` is not a sandbox.** It takes an argv array, runs with `shell: false`, a fixed working directory under the project root, an environment allowlist, and a process-group kill on cancel (ADR-114). A validator denies shells, wrapper programs and interpreters by name. The approval card is the control on what runs.
+- **`run_command` is not a sandbox.** It takes an argv array, runs with `shell: false`, a fixed working directory under the project root, an environment allowlist (PATH, HOME, USER, LOGNAME, LANG, TERM, TMPDIR, SSH_AUTH_SOCK; never GH_TOKEN or provider keys), and a process-group kill on cancel (ADR-114, ADR-139). A validator denies shells, wrapper programs and interpreters by name. The approval card is the control on what runs.
 - **Approved commands can read same-user secrets.** Until an OS sandbox exists, an approved command runs as you and can reach files your account can read (ADR-119).
 - **Secret-path deny list is best effort.** File access checks the resolved path against the deny list, and output redaction is best effort (ADR-117).
 - **Approval residuals.** The second-origin approval and the 0600 key file carry accepted residuals (ADR-105, ADR-106).

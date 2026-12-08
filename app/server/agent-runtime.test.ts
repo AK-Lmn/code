@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChatFn } from '../../packages/core/src/loop'
-import type { Reply } from '../../packages/core/src/provider'
+import type { Msg, Reply } from '../../packages/core/src/provider'
 import type { TaintState } from '../../packages/core/src/modes'
 import { TaskAgent, type RuntimeOpts } from './agent-runtime'
 
@@ -383,6 +383,11 @@ describe('loadSkills', () => {
   test('anything else is left as typed', () => {
     for (const message of ['hello/fast', '/missing', '/../real', '/fast/../x', '/Users/me/file', '/']) expect(loadSkills(message, dir)).toBeNull()
   })
+
+  test('names the folder a local skill came from, so its own files are readable (ADR-140)', () => {
+    // Through the symlink the model is told the folder it typed into, which is the one file tools check.
+    expect(loadSkills('/fast', dir)!.folders).toEqual([join(dir, 'fast')])
+  })
 })
 
 test('a typed skill reaches the model, and the transcript keeps what was typed', async () => {
@@ -589,4 +594,34 @@ test('a pin is on disk across a restart, and a fork takes the thread up to one m
   expect(sent.at(-1)!.prompt).toContain('Person: one')
   expect(sent.at(-1)!.prompt).not.toContain('Person: two')
   rmSync(dataDir, { recursive: true, force: true })
+})
+
+describe('pasted images (ADR-141)', () => {
+  test('reach the model as an image part, and stay out of the transcript row', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-img-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-img-data-'))
+    let seen: Msg[] = []
+    const chat: ChatFn = async ({ messages }) => {
+      seen = messages
+      return says('looked')
+    }
+    const agent = new TaskAgent(
+      { chat, root, dataDir: data, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1 },
+      'task-img',
+      'ask',
+    )
+    agent.append({ role: 'user', content: 'what is wrong here?', images: [{ name: 'shot.png', mediaType: 'image/png', base64: 'aGVsbG8=' }] })
+    await agent.run()
+    const user = seen.find((m) => m.role === 'user')!
+    expect(user.content).toEqual([
+      { type: 'text', text: 'what is wrong here?' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } },
+    ])
+    // The transcript row is words only: the thread on disk never holds image bytes.
+    const row = agent.messages.find((m) => m.role === 'user')!
+    expect(row.content).toBe('what is wrong here?')
+    expect(row).not.toHaveProperty('images')
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
+  })
 })

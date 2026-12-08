@@ -143,7 +143,7 @@ test('child cwd is the project root', async () => {
   expect(realpathSync(r.stdout.trim())).toBe(realpathSync(dir))
 })
 
-test('child env is the allowlist: HOME and secrets are not passed', async () => {
+test('child env is the allowlist: HOME reaches the child, secrets do not (ADR-139)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cmd-env-'))
   writeFileSync(join(dir, 'env.js'), 'console.log(JSON.stringify(Object.keys(process.env)))')
   const r = await runCommand([process.execPath, join(dir, 'env.js')], {
@@ -151,8 +151,8 @@ test('child env is the allowlist: HOME and secrets are not passed', async () => 
     source: { PATH: process.env.PATH, LANG: 'en_US.UTF-8', HOME: '/Users/x', GH_TOKEN: 'g', ANTHROPIC_API_KEY: 'k' },
   })
   const keys: string[] = JSON.parse(r.stdout)
-  expect(keys).toContain('PATH')
-  for (const secret of ['HOME', 'GH_TOKEN', 'ANTHROPIC_API_KEY']) expect(keys).not.toContain(secret)
+  for (const kept of ['PATH', 'HOME', 'LANG']) expect(keys).toContain(kept)
+  for (const secret of ['GH_TOKEN', 'ANTHROPIC_API_KEY']) expect(keys).not.toContain(secret)
 })
 
 test('cancel kills the whole process group, including grandchildren', async () => {

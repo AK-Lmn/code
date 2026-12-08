@@ -3,7 +3,7 @@
 // in after resolution is refused. Results are capped in bytes and passed through best-effort redaction.
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
-import { PathError, redact, resolveInProject } from '../paths'
+import { PathError, redact, resolveInRoots } from '../paths'
 
 export const DEFAULT_MAX_BYTES = 256 * 1024
 
@@ -28,6 +28,8 @@ export class ToolError extends Error {
 export interface ReadFileOptions {
   maxBytes?: number
   appDataDir?: string
+  /** Folders a local skill the person loaded brought with it (ADR-140). Reads only; every rule still applies. */
+  extraRoots?: readonly string[]
 }
 
 export interface ReadFileOk {
@@ -89,11 +91,12 @@ export function readFileTool(root: string, target: string, opts: ReadFileOptions
     if (typeof target !== 'string' || target === '') throw new ToolError('invalid', 'path is required')
     const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES
     if (!Number.isFinite(maxBytes) || maxBytes < 0) throw new ToolError('invalid', 'maxBytes must be a non-negative number')
-    const real = resolveInProject(root, target, opts.appDataDir)
-    const r = readCapped(real, Math.floor(maxBytes))
+    const found = resolveInRoots(root, target, opts.extraRoots, opts.appDataDir)
+    const r = readCapped(found.real, Math.floor(maxBytes))
     return {
       ok: true,
-      path: relPath(root, real),
+      // A file in an opened folder is named by its own path: the project-relative one would point outside it.
+      path: found.root === root ? relPath(root, found.real) : found.real,
       text: redact(r.text),
       bytes: r.bytes,
       truncated: r.truncated,

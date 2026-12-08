@@ -24,6 +24,7 @@ Ranker ranks repositories and `flisk-sh/flisk-tools` is a catalog of links to ot
 
 - Every tool call a skill leads to is asked about as before.
 - A skill that needs tools Flisk Code does not give (subagents, workflows) can only be followed in part.
-- Files beside `SKILL.md` are outside the project, so the model may not be able to read them.
+- Files beside `SKILL.md` are outside the project. A local skill's own folder is readable for the rest of the task
+  (ADR-140); a remote one brings no folder.
 - Typing `/` in the message box lists the skills and completes the word at the caret.
 - A pasted text with `/name` in it loads that skill too; the thread shows each one loaded.

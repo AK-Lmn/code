@@ -9,6 +9,7 @@ import type { Effort } from '../../packages/core/src/policy'
 import type { ChecklistItem, Goal, GoalInput } from '../../packages/core/src/goal'
 import type { ChangeSummary, UndoResult } from '../../packages/core/src/undo'
 import type { Message, PendingApproval } from '../../packages/core/src/session'
+import type { ImagePart } from '../../packages/core/src/provider'
 import { payloadHash } from './approval'
 
 function realpathOrSelf(p: string): string {
@@ -107,6 +108,24 @@ class InputError extends Error {
 // Domain errors that are safe to show to the client. Matches GoalError by name and code, without importing it.
 // Largest user message the server accepts, in characters. Longer input is refused before any turn runs.
 export const MAX_MESSAGE_CHARS = 20_000
+// Pasted screenshots (ADR-141): at most this many per message, each up to ~4 MB of pixels once base64 is undone.
+export const MAX_IMAGES = 4
+export const MAX_IMAGE_CHARS = 5_600_000
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+// Each image is a data URL in the provider request: name, media type and base64 without the prefix.
+function parseImages(v: unknown): ImagePart[] {
+  if (v === undefined) return []
+  if (!Array.isArray(v) || v.length > MAX_IMAGES) throw new InputError(`images must be an array of at most ${MAX_IMAGES}`)
+  return v.map((x) => {
+    const o = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>
+    if (typeof o.name !== 'string' || o.name.trim() === '') throw new InputError('each image needs a name')
+    if (typeof o.mediaType !== 'string' || !IMAGE_TYPES.has(o.mediaType)) throw new InputError('each image must be png, jpeg, webp or gif')
+    if (typeof o.base64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(o.base64)) throw new InputError('each image must be base64')
+    if (o.base64.length > MAX_IMAGE_CHARS) throw new InputError(`each image must be under ${MAX_IMAGE_CHARS} base64 characters`)
+    return { name: o.name.slice(0, 120), mediaType: o.mediaType, base64: o.base64 }
+  })
+}
 
 function clientCode(err: unknown): string | null {
   if (err instanceof InputError) return 'invalid-input'
@@ -206,6 +225,8 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (body.content.length > MAX_MESSAGE_CHARS) {
       return json({ error: `message is too long (${body.content.length} characters; the limit is ${MAX_MESSAGE_CHARS}). Shorten it or paste it as a file in the project.`, code: 'message-too-long' }, 413)
     }
+    // Image bytes do not count against the text limit; they have their own cap.
+    const images = parseImages(body.images)
     // A second turn would queue behind a long run, and a no-key rollback could cut that run's transcript.
     if (task.session.busy?.()) return json({ error: 'This task is still working. Wait for it, or press Stop.', code: 'busy' }, 409)
     const effort = parseEffort(body.effort)
@@ -219,7 +240,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (effort) task.session.setEffort?.(effort)
     const transcriptBefore = task.session.messages.length
     const goalBefore = task.goal
-    task.session.append({ role: 'user', content: body.content })
+    task.session.append({ role: 'user', content: body.content, ...(images.length ? { images } : {}) })
     if (task.goal.state === 'idle') task.goal = deps.goal.start(task.goal)
     task.turns++
     try {

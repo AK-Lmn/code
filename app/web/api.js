@@ -92,9 +92,10 @@ export function listMessages(fetchImpl, taskId) {
 }
 
 // effort is optional ('low' | 'medium' | 'high'). The server passes it to Claude.
-export function sendMessage(fetchImpl, taskId, content, effort) {
+// images (ADR-141) are pasted screenshots: { name, mediaType, base64 }, at most 4, each under the server's cap.
+export function sendMessage(fetchImpl, taskId, content, effort, images) {
   const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
-  const body = { content, ...(effort === undefined ? {} : { effort }) }
+  const body = { content, ...(effort === undefined ? {} : { effort }), ...(images?.length ? { images } : {}) }
   return call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then(must)
 }
 

@@ -2,7 +2,7 @@
 // lie in the app data dir, are omitted (ADR-117). Symlinks are reported by name and never followed.
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { isInside, isSecretPath, realpathOfExisting, resolveInProject } from '../paths'
+import { isInside, isSecretPath, realpathOfExisting, resolveInRoots } from '../paths'
 import { ToolFailure, relPath, toFailure } from './read-file'
 
 export const MAX_ENTRIES = 500
@@ -16,6 +16,8 @@ export interface DirEntry {
 
 export interface ListDirOptions {
   appDataDir?: string
+  /** Folders a local skill the person loaded brought with it (ADR-140). */
+  extraRoots?: readonly string[]
 }
 
 export interface ListDirOk {
@@ -40,7 +42,8 @@ function byName(a: { name: string }, b: { name: string }): number {
 
 export function listDirTool(root: string, target = '.', opts: ListDirOptions = {}): ListDirResult {
   try {
-    const real = resolveInProject(root, target, opts.appDataDir)
+    const found = resolveInRoots(root, target, opts.extraRoots, opts.appDataDir)
+    const real = found.real
     const appData = opts.appDataDir ? realpathOfExisting(opts.appDataDir) : null
     const visible = readdirSync(real, { withFileTypes: true })
       .filter((d) => {
@@ -49,7 +52,7 @@ export function listDirTool(root: string, target = '.', opts: ListDirOptions = {
       })
       .sort(byName)
     const entries = visible.slice(0, MAX_ENTRIES).map((d) => ({ name: d.name, type: typeOf(d) }))
-    return { ok: true, path: relPath(root, real), entries, truncated: visible.length > MAX_ENTRIES }
+    return { ok: true, path: found.root === root ? relPath(root, real) : real, entries, truncated: visible.length > MAX_ENTRIES }
   } catch (e) {
     return toFailure(e)
   }

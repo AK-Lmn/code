@@ -20,7 +20,7 @@ import {
 } from './goal'
 import { runAgent, type Approve, type ChatFn, type Executor } from './loop'
 import { TOOLS } from './modes'
-import type { Msg } from './provider'
+import { textOf, type Msg } from './provider'
 import { remaining } from './policy'
 import { estimateTokens } from './tools/truncate'
 
@@ -125,7 +125,7 @@ export async function runGoal(d: RunGoalDeps): Promise<RunGoalResult> {
       maxSteps: stepMaxSteps,
     })
     messages = [...res.messages]
-    const tokens = res.messages.slice(from).reduce((n, m) => n + estimateTokens(m.content), 0)
+    const tokens = res.messages.slice(from).reduce((n, m) => n + estimateTokens(textOf(m.content)), 0)
     const at = clock()
 
     try {

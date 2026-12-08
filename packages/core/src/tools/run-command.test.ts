@@ -83,3 +83,16 @@ test('capText keeps whole characters at the cut', () => {
   expect(capText('héllo', 2)).toEqual({ text: 'h', truncated: true })
   expect(capText('abc', 10)).toEqual({ text: 'abc', truncated: false })
 })
+
+test('a script in a loaded skill folder can be named; outside folders still cannot (ADR-140)', async () => {
+  const skill = mkdtempSync(join(tmpdir(), 'run-command-skill-'))
+  const scriptPath = join(skill, 'classify.sh')
+  writeFileSync(scriptPath, '#!/bin/sh\n')
+  const run = async (): Promise<RunResult> => ({ code: 0, signal: null, stdout: '', stderr: '', cancelled: false })
+  expect(await runCommandTool({ argv: ['cat', scriptPath] }, { root, run })).toMatchObject({ ok: false })
+  expect(await runCommandTool({ argv: ['cat', scriptPath] }, { root, run, readRoots: [skill] })).toMatchObject({ ok: true })
+  const sibling = join(skill, '..', 'not-the-skill.txt')
+  writeFileSync(sibling, 'x')
+  expect(await runCommandTool({ argv: ['cat', sibling] }, { root, run, readRoots: [skill] })).toMatchObject({ ok: false })
+  rmSync(skill, { recursive: true, force: true })
+})

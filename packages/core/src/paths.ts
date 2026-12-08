@@ -1,5 +1,5 @@
 // Path containment, secret-path deny list and best-effort redaction (ADR-117). Pure + fs only.
-import { lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { redact as unifiedRedact } from './redact'
 
@@ -87,6 +87,30 @@ export function resolveInProject(root: string, target: string, appDataDir?: stri
     throw new PathError('secret', `protected: path is inside the .git directory: ${target}`)
   }
   return real
+}
+
+// Resolve a read target that may also live in one of the folders opened for this task besides the project:
+// the folder of a local skill the person loaded (ADR-140). Every root keeps the secret, app-data and .git
+// refusals. A refusal other than an escape (a secret path) is final; it never falls through to the next root.
+export function resolveInRoots(
+  root: string,
+  target: string,
+  extraRoots: readonly string[] = [],
+  appDataDir?: string,
+): { real: string; root: string } {
+  const asUnder = resolve(root, target)
+  let escaped: PathError | null = null
+  for (const candidate of [root, ...extraRoots]) {
+    if (candidate !== root && !existsSync(candidate)) continue
+    try {
+      return { real: resolveInProject(candidate, asUnder, appDataDir), root: candidate }
+    } catch (e) {
+      if (!(e instanceof PathError)) throw e
+      if (e.code !== 'escape') throw e
+      escaped ??= e
+    }
+  }
+  throw escaped ?? new PathError('escape', `path escapes project root: ${target}`)
 }
 
 // Best-effort redaction (ADR-117). Delegates to the unified redact in redact.ts; the single key argument is kept for callers.

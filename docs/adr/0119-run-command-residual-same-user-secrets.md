@@ -44,3 +44,7 @@ Plan section 6 and section 14 record this as residual risk R1.5, R4.2 and R1.8. 
 - **Risk avoided:** an approved command reading `~/.ssh`, `~/.config/gh`, `~/.npmrc` or the app data dir, and rewriting the decision log or journal.
 - **Why now:** M2 needs `run_command` to be useful, and a sandbox cannot land in time for M2. This ADR makes the gap explicit rather than hidden.
 - **Decision the owner must make:** at M3 exit, either fund an OS sandbox (sandbox-exec or bubblewrap) or record a written acceptance of the exposure. Silence is not an option, and no run_command use is marketed as safe for untrusted repositories until then.
+
+**Update 2026-12-08 (ADR-139):** HOME, USER, LOGNAME and SSH_AUTH_SOCK now reach the child, because without them git,
+gh and ssh cannot find their own configuration. This removes no control: as this ADR already records, removing HOME
+never stopped a child from finding the home folder. The residual above is unchanged.

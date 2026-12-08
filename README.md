@@ -344,6 +344,9 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-133](docs/adr/0133-keyless-read-connectors-in-the-app.md) Keyless read connectors (maps, weather) run in the app, behind approval cards (proposed)
 - [ADR-134](docs/adr/0134-changes-view-sends-one-files-diff.md) The Changes view gets the diff text of one listed file (proposed)
 - [ADR-135](docs/adr/0135-another-folder-for-one-task.md) The person can allow another folder for one task
+- [ADR-139](docs/adr/0139-run-command-keeps-home.md) run_command keeps HOME, USER and the ssh agent socket, so git, gh and ssh work (proposed)
+- [ADR-140](docs/adr/0140-a-loaded-skills-folder-is-readable.md) A loaded skill's own folder is readable for the task (proposed)
+- [ADR-141](docs/adr/0141-pasted-screenshots-go-to-vision-models.md) A pasted screenshot reaches a vision model as an image (proposed)
 
 </details>
 

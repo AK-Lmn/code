@@ -24,6 +24,8 @@ export interface ToolEnv {
   readonly connectorFetch?: typeof fetch
   readonly runCommand?: typeof runCommand
   readonly gitRead?: typeof gitRead
+  /** Read-only folders beside the project: a local skill's own folder, once the person loaded that skill (ADR-140). */
+  readonly readRoots?: readonly string[]
 }
 
 export interface ToolRun {
@@ -66,7 +68,9 @@ function parseArgv(v: unknown): string[] {
     try {
       arr = JSON.parse(v)
     } catch {
-      if (!/^[\w@%+=:,./~-]+(?:\s+[\w@%+=:,./~-]+)*$/.test(v.trim())) throw new ToolError('invalid', 'argv must be a JSON array of strings')
+      if (!/^[\w@%+=:,./~-]+(?:\s+[\w@%+=:,./~-]+)*$/.test(v.trim())) {
+        throw new ToolError('invalid', 'no shell runs here: quotes, pipes and redirects cannot be passed. Send argv as an array of strings, one entry per word')
+      }
       arr = v.trim().split(/\s+/)
     }
   }
@@ -101,8 +105,8 @@ function parseReadCall(v: unknown): ReadCall {
 const RUNNERS = new Map<string, ToolRunner>([
   // Connector answers are outside content, so they taint like web_fetch.
   ...CONNECTOR_TOOLS.map((t): [string, ToolRunner] => [t.name, async (a, env) => ({ output: JSON.stringify(await runConnector(t.name, a, env.connectorFetch)), outsideRoot: true })]),
-  ['read_file', async (a, env) => json(readFileTool(env.root, str(a, 'path'), { appDataDir: env.dataDir }))],
-  ['list_dir', async (a, env) => json(listDirTool(env.root, optStr(a, 'path', '.'), { appDataDir: env.dataDir }))],
+  ['read_file', async (a, env) => json(readFileTool(env.root, str(a, 'path'), { appDataDir: env.dataDir, extraRoots: env.readRoots }))],
+  ['list_dir', async (a, env) => json(listDirTool(env.root, optStr(a, 'path', '.'), { appDataDir: env.dataDir, extraRoots: env.readRoots }))],
   ['search', async (a, env) => json(searchTool(env.root, str(a, 'pattern'), { appDataDir: env.dataDir }))],
   [
     'write_file',
@@ -122,7 +126,7 @@ const RUNNERS = new Map<string, ToolRunner>([
   [
     'run_command',
     async (a, env) =>
-      json(await runCommandTool({ argv: parseArgv(a.argv) }, { root: env.root, signal: env.signal, run: env.runCommand })),
+      json(await runCommandTool({ argv: parseArgv(a.argv) }, { root: env.root, signal: env.signal, run: env.runCommand, readRoots: env.readRoots })),
   ],
   [
     'git_read',

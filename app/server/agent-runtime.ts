@@ -15,7 +15,7 @@ import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
 import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
 import { redact } from '../../packages/core/src/redact'
-import type { Msg, ToolCall as ProviderCall } from '../../packages/core/src/provider'
+import { textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
@@ -151,13 +151,30 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 interface Card { call: ProviderCall; expiresAt: number }
 
+// A user turn on its way in: the text, plus any pasted images until the provider call is built (ADR-141).
+type Turn = Msg & { images?: readonly ImagePart[] }
+
+// OpenAI vision shape: one text part, then one image_url part per image, as a data URL. Called once, on the way out:
+// history then holds the wire form, so a later turn sends the images again without keeping them anywhere else.
+const wire = (m: Turn): Msg => {
+  if (!m.images?.length) return { role: m.role, content: m.content }
+  const text = textOf(m.content)
+  return {
+    role: m.role,
+    content: [
+      ...(text ? [{ type: 'text' as const, text }] : []),
+      ...m.images.map((i) => ({ type: 'image_url' as const, image_url: { url: `data:${i.mediaType};base64,${i.base64}` } })),
+    ],
+  }
+}
+
 export class TaskAgent implements AgentSession {
   readonly id: string
   readonly session: Session
   private history: Msg[] = []
   // User messages accepted but not yet in history. Drained at the start of the next queued run, so a run in
   // flight never overwrites history with a snapshot that predates them.
-  private pendingUser: Msg[] = []
+  private pendingUser: Turn[] = []
   // Files the person put back with Undo that the outside agent has not been told about.
   private readonly undonePaths = new Set<string>()
   private readonly cards = new Map<string, Card>()
@@ -191,6 +208,8 @@ export class TaskAgent implements AgentSession {
   private outside = false
   // Other folders the person allowed for this task (ADR-135). Never saved: a command could write the thread file.
   private readonly folders: string[] = []
+  // Folders of local skills the person loaded in this task (ADR-140): read-only, and only their own files.
+  private readonly skillFolders = new Set<string>()
 
   constructor(o: RuntimeOpts, id: string, mode: Mode, goal?: Goal, saved?: Thread & { stamp?: string | null }) {
     this.goal = goal
@@ -211,9 +230,17 @@ export class TaskAgent implements AgentSession {
       return keys.filter((k): k is string => !!k)
     }
     const stopSignal = () => this.stopper?.signal
+    const skillRoots = () => [...this.skillFolders]
     this.exec = createExecutor({
       // Read when a command starts, so Stop ends it.
-      env: { root: o.root, dataDir: o.dataDir, webFetch: { fetch: pinnedFetch }, get signal() { return stopSignal() } },
+      env: {
+        root: o.root,
+        dataDir: o.dataDir,
+        webFetch: { fetch: pinnedFetch },
+        get signal() { return stopSignal() },
+        // Read on every call: a skill loaded by the latest message is readable at once.
+        get readRoots() { return skillRoots() },
+      },
       state: () => ({ taint: this.taint }),
       taskId: id,
       knownKeys: this.knownKeys,
@@ -283,14 +310,18 @@ export class TaskAgent implements AgentSession {
 
   // Called by routes-agent for user messages. Keeps the loop history and the transcript in step.
   append(msg: Message): void {
-    this.session.append(msg.role === 'user' ? { ...msg, at: Date.now() } : msg)
+    // The transcript row keeps the text; image bytes stay in memory and never reach the thread on disk (ADR-141).
+    const { images, ...plain } = msg
+    this.session.append(msg.role === 'user' ? { ...plain, at: Date.now() } : plain)
     // The transcript keeps what was typed; the model gets the skill's text (ADR-129).
     const skipped: string[] = []
     const skill = msg.role === 'user' && this.o.skillsDir ? loadSkills(msg.content, this.o.skillsDir, (name, why) => skipped.push(`Skill ${name} not loaded: ${why}`)) : null
     for (const name of skill?.names ?? []) this.session.append({ role: 'tool', content: `Skill ${name} loaded` })
     for (const content of skipped) this.session.append({ role: 'tool', content })
     if (skill?.outside) this.outside = true
-    this.pendingUser.push({ role: msg.role, content: skill?.prompt ?? msg.content })
+    // The skill's own references and scripts stay reachable for the rest of the task (ADR-140).
+    for (const folder of skill?.folders ?? []) this.skillFolders.add(folder)
+    this.pendingUser.push({ role: msg.role, content: skill?.prompt ?? msg.content, ...(images?.length ? { images } : {}) })
     this.keep()
   }
 
@@ -398,8 +429,8 @@ export class TaskAgent implements AgentSession {
   // What was said before Claude took over, or while another model had the task. Words only, newest kept.
   private earlier(): string[] {
     const said = this.history.slice(this.claudeSession.started ? this.claudeSeen : 0)
-      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
-      .map((m) => `${m.role === 'user' ? 'Person' : 'Assistant'}: ${redact(m.content, this.knownKeys(), { guess: m.role !== 'user' })}`)
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && textOf(m.content))
+      .map((m) => `${m.role === 'user' ? 'Person' : 'Assistant'}: ${redact(textOf(m.content), this.knownKeys(), { guess: m.role !== 'user' })}`)
     if (!said.length) return []
     const text = said.join('\n\n').slice(-MAX_EARLIER_CHARS)
     return [`Earlier in this task, not in your session (another model, or a turn that did not finish). What the person asked there still holds:\n\n${text}\n\nThe new message:`]
@@ -415,7 +446,15 @@ export class TaskAgent implements AgentSession {
       const text = await external({
         taskId: this.id,
         session: this.claudeSession,
-        prompt: [...this.earlier(), ...note, ...turn.map((m) => m.content)].join('\n\n'),
+        // Claude Code gets no images from here; say so rather than let the text promise one (ADR-141).
+        prompt: [
+          ...this.earlier(),
+          ...note,
+          ...turn.map((m) => {
+            const images = m.images?.length ?? 0
+            return images ? `${textOf(m.content)}\n\n[${images} attached image${images === 1 ? '' : 's'} not passed to this model]` : textOf(m.content)
+          }),
+        ].join('\n\n'),
         mode: this.session.mode,
         effort: this.effort,
         folders: this.folders,
@@ -428,7 +467,8 @@ export class TaskAgent implements AgentSession {
         approve: (call, gone) => this.awaitApproval(call, gone),
         signal: this.stopper.signal,
       })
-      this.history.push(...turn, { role: 'assistant', content: text })
+      // Words only: an image was never passed on this path, so it must not linger on a history entry either.
+      this.history.push(...turn.map((m) => ({ role: m.role, content: textOf(m.content) })), { role: 'assistant', content: text })
       this.claudeSeen = this.history.length
       this.claudeRows = this.session.messages.length
       // A turn that failed throws before this line, so the note goes with the retry.
@@ -446,7 +486,7 @@ export class TaskAgent implements AgentSession {
     const external = this.o.external?.()
     if (external) return this.runExternal(external)
     const snapshot = [...this.history]
-    this.history.push(...this.pendingUser.splice(0))
+    this.history.push(...this.pendingUser.splice(0).map(wire))
     let turnTaint: TaintState = CLEAN
     let replied = false
     const calls = new Map<string, WireCall['function']>()

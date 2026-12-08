@@ -6,6 +6,7 @@ import type { Decision, Mode } from './gate'
 import { CLEAN, afterResult, clearTaint, decideCall, TOOLS, type TaintState, type ToolDef } from './modes'
 import { charge, newBudget, remaining, type Budget } from './policy'
 import { isSecretPath } from './paths'
+import type { ImagePart } from './provider'
 
 export interface ToolCall {
   readonly id: string
@@ -25,6 +26,8 @@ export type Executor = (call: ToolCall) => Promise<ToolOutcome>
 export interface Message {
   readonly role: 'user' | 'assistant' | 'tool'
   readonly content: string
+  // Pasted images (ADR-141). In memory only: the transcript row keeps the text, and a thread on disk keeps no bytes.
+  readonly images?: readonly ImagePart[]
   // What a tool call printed, for the person to open in the thread. Never sent to a model.
   readonly detail?: string
   // A shell command's row appears when it starts; `detail` is added to the same row when it ends.

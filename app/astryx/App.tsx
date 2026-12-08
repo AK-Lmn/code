@@ -100,7 +100,7 @@ import {
   RocketLaunchIcon,
 } from '@heroicons/react/24/outline'
 import { useAgent, openApprovals, DEMO } from './agent'
-import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
+import { addFiles, imagesOf, withFiles, MESSAGE_LIMIT } from './attach'
 import { ModelPicker } from './ModelPicker'
 import { modelCommand, providerFor } from './models'
 import { SkillMenu } from './SkillPicker'
@@ -564,7 +564,7 @@ function Composer({ agent, value, setValue, onOpenSettings, skillsOpen, setSkill
           return toast({ body: `Message and files are over ${MESSAGE_LIMIT} characters. Remove a file or shorten the text.`, uniqueID: 'attach' })
         }
         setFiles([])
-        const ok = await agent.send(message)
+        const ok = await agent.send(message, imagesOf(files))
         // The composer empties itself on submit, so nothing to clear on success. A failed follow-up comes back through
         // agent.retry; a failed create (no task yet, so no retry slot) puts the text back here.
         if (!ok && !hadTask && text.trim() !== '') {

@@ -1,7 +1,7 @@
 // run_command adapter (ADR-114, ADR-119). Wraps command.ts: argv only, shell:false, cwd fixed to the
 // project root, a timeout and an output cap. The approval card is the control; this adapter adds no authority.
 import { runCommand, validateCommand, type RunResult } from '../command'
-import { PathError, resolveInProject } from '../paths'
+import { PathError, resolveInRoots } from '../paths'
 
 export const DEFAULT_TIMEOUT_MS = 120_000
 export const DEFAULT_OUTPUT_BYTES = 64 * 1024
@@ -18,6 +18,8 @@ export interface RunCommandOptions {
   maxOutputBytes?: number
   source?: Record<string, string | undefined>
   run?: typeof runCommand // injected in tests; defaults to the real spawn
+  /** Folders a local skill the person loaded brought with it (ADR-140): a script there can be named by path. */
+  readRoots?: readonly string[]
 }
 
 export type RunCommandResult =
@@ -40,14 +42,15 @@ export function capText(text: string, max: number): { text: string; truncated: b
   return { text: buf.subarray(0, max).toString('utf8').replace(/�$/, ''), truncated: true }
 }
 
-// Arguments that name a path must resolve inside the project and off the secret deny list, as read_file requires.
-// Flags are checked by their value (--opt=VALUE). Words that are not paths resolve inside the root and pass.
-function pathArgRefusal(args: string[], root: string): string | null {
+// Arguments that name a path must resolve inside the project (or a loaded skill's own folder, ADR-140) and off
+// the secret deny list, as read_file requires. Flags are checked by their value (--opt=VALUE). Words that are not
+// paths resolve inside the root and pass.
+function pathArgRefusal(args: string[], root: string, readRoots: readonly string[] = []): string | null {
   for (const a of args) {
     const v = a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a
     if (v === '' || v.startsWith('-')) continue
     try {
-      resolveInProject(root, v)
+      resolveInRoots(root, v, readRoots)
     } catch (e) {
       if (e instanceof PathError) return 'argument names a path outside the project root or on the secret deny list'
       throw e
@@ -59,7 +62,7 @@ function pathArgRefusal(args: string[], root: string): string | null {
 export async function runCommandTool(input: RunCommandInput, opts: RunCommandOptions): Promise<RunCommandResult> {
   const verdict = validateCommand(input.argv, opts.root, input.cwd)
   if (!verdict.ok) return { ok: false, reason: verdict.reason }
-  const pathRefusal = pathArgRefusal(input.argv.slice(1), opts.root)
+  const pathRefusal = pathArgRefusal(input.argv.slice(1), opts.root, opts.readRoots)
   if (pathRefusal) return { ok: false, reason: pathRefusal }
 
   const ctl = new AbortController()
