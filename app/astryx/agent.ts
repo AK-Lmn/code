@@ -9,7 +9,7 @@ import { buildGitPanelView } from '../web/git-panel-view.js'
 import { DEMO_ACTIVE_ID, DEMO_BRANCH_CHIP, DEMO_CHANGES, DEMO_COMPOSER, DEMO_DOC, DEMO_GIT, DEMO_MESSAGES, demoTasks } from '../web/demo.js'
 import { describeError } from '../web/dom.js'
 import { startNewTask } from '../web/task-start.js'
-import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, wouldQueue } from './queue'
+import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue } from './queue'
 
 const REFRESH_MS = 3000
 const NONE = []
@@ -380,6 +380,32 @@ export function useAgent() {
     },
     [post, workingNow],
   )
+  // "Send now": stops the run that is going and sends this queued message at once, ahead of the rest of the queue.
+  const sendNow = useCallback(
+    async (id, key) => {
+      if (DEMO) return
+      const [next, item] = takeNow(queuesRef.current, id, key)
+      if (!item) return
+      setQueue(next)
+      try {
+        await stopTask(fetchImpl, id)
+        // The stopped run ends on the server and in this page's own request; send only when both are over.
+        for (let i = 0; i < 50; i++) {
+          // A failed read says nothing about the run: look again instead of sending into it.
+          const list = await listTasks(fetchImpl).catch(() => null)
+          const t = list?.find((x) => x.id === id)
+          if (list && !flights.current.has(id) && !(t?.working || t?.canStop)) break
+          await new Promise((r) => setTimeout(r, 300))
+        }
+      } catch (err) {
+        setQueue(putBack(queuesRef.current, id, item, true))
+        setNotice(describeError(err), id)
+        return
+      }
+      post(id, item, true)
+    },
+    [post],
+  )
   const removeQueued = useCallback((id, key) => setQueue(dequeue(queuesRef.current, id, key)), [])
 
   // The queue lives in this page only, so leaving it asks first.
@@ -534,6 +560,7 @@ export function useAgent() {
       queue,
       willQueue,
       sendQueued,
+      sendNow,
       removeQueued,
       mode,
       setMode,

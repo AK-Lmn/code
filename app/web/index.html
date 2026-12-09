@@ -23,8 +23,10 @@
       <symbol id="i-archive" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="5" rx="1.5" /><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" /></g></symbol>
       <symbol id="i-folder-open" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18V6a2 2 0 0 1 2-2h3.5l2 2H18a2 2 0 0 1 2 2v2" /><path d="M3 18l2.2-7.2A2 2 0 0 1 7.1 9.4H21a1 1 0 0 1 1 1.3L19.800 17.500a2 2 0 0 1-1.900 1.500H3z" /></g></symbol>
       <symbol id="i-folder" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol>
+      <symbol id="i-pull-request" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.2" /><circle cx="6" cy="18" r="2.2" /><circle cx="18" cy="18" r="2.2" /><path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-3m2.500-2.500L12 7l2.500 2.500" /></g></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M9 3h6l-1 6 4 4H6l4-4zM12 17v4" /></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.220 2h-.440a2 2 0 0 0-2 2v.180a2 2 0 0 1-1 1.730l-.430.250a2 2 0 0 1-2 0l-.150-.080a2 2 0 0 0-2.730.730l-.220.380a2 2 0 0 0 .730 2.730l.150.100a2 2 0 0 1 1 1.720v.510a2 2 0 0 1-1 1.740l-.150.090a2 2 0 0 0-.730 2.730l.220.380a2 2 0 0 0 2.730.730l.150-.080a2 2 0 0 1 2 0l.430.250a2 2 0 0 1 1 1.730V20a2 2 0 0 0 2 2h.440a2 2 0 0 0 2-2v-.180a2 2 0 0 1 1-1.730l.430-.250a2 2 0 0 1 2 0l.150.080a2 2 0 0 0 2.730-.730l.220-.390a2 2 0 0 0-.730-2.730l-.150-.080a2 2 0 0 1-1-1.740v-.500a2 2 0 0 1 1-1.740l.150-.090a2 2 0 0 0 .730-2.730l-.220-.380a2 2 0 0 0-2.730-.730l-.150.080a2 2 0 0 1-2 0l-.430-.250a2 2 0 0 1-1-1.730V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></g></symbol>
+      <symbol id="i-git-pull-request" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="18" r="3" /><path d="M6 9v6" /><path d="M18 15V9a3 3 0 0 0-3-3h-3" /></g></symbol>
       <symbol id="i-git-branch" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3v12" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></g></symbol>
       <symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></g></symbol>
       <symbol id="i-changes" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M8.5 9h7M8.5 12.5h5M11.5 16h4" /></g></symbol>
@@ -117,6 +119,7 @@
             <div class="topbar-title">
               <h1 id="transcript-title" class="visually-hidden">Transcript</h1>
               <p id="active-title" class="task-heading">No task selected</p>
+              <span id="active-prs" class="pr-badges"></span>
             </div>
             <div id="topbar-chips" class="topbar-chips"></div>
           </header>
@@ -174,6 +177,12 @@
               </label>
               <span class="composer-spacer" aria-hidden="true"></span>
               <span class="composer-spinner" aria-hidden="true"></span>
+              <button id="prettify-undo" type="button" class="round-btn composer-prettify-undo" aria-label="Undo prettify" title="Put back the prompt you typed" hidden>
+                <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo" /></svg>
+              </button>
+              <button id="prettify" type="button" class="round-btn composer-prettify" aria-label="Prettify prompt" title="Prettify prompt: rewrite it to be clearer (Ctrl+P)">
+                <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sparkles" /></svg>
+              </button>
               <button type="button" class="round-btn composer-mic" aria-label="Voice input" disabled>
                 <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-mic" /></svg>
               </button>

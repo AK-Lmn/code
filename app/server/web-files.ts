@@ -28,6 +28,7 @@ import f16 from '../web/keyboard-wire.js' with { type: 'file' }
 import f17 from '../web/mode-control.js' with { type: 'file' }
 import f18 from '../web/mode-state.js' with { type: 'file' }
 import f19 from '../web/model.js' with { type: 'file' }
+import fPrettify from '../web/prettify.js' with { type: 'file' }
 import f20 from '../web/panels.js' with { type: 'file' }
 import f21 from '../web/shortcuts.js' with { type: 'file' }
 import f22 from '../web/step-groups.js' with { type: 'file' }
@@ -63,6 +64,7 @@ export const WEB_FILES: Readonly<Record<string, string>> = {
   'mode-state.js': f18,
   'model.js': f19,
   'panels.js': f20,
+  'prettify.js': fPrettify,
   'shortcuts.js': f21,
   'step-groups.js': f22,
   'styles.css': f23,

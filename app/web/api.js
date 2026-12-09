@@ -41,6 +41,7 @@ export function toTask(summary) {
     ...(summary?.archived === true ? { archived: true } : {}),
     ...(summary?.pinned === true ? { pinned: true } : {}),
     ...(summary?.ended ? { ended: String(summary.ended) } : {}),
+    ...(summary?.cancelled === true ? { cancelled: true } : {}),
   }
 }
 
@@ -100,6 +101,11 @@ export function sendMessage(fetchImpl, taskId, content, effort, images) {
   const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
   const body = { content, ...(effort === undefined ? {} : { effort }), ...(images?.length ? { images } : {}) }
   return call(fetchImpl, url, { method: 'POST', body: JSON.stringify(body) }).then(must)
+}
+
+// Prettify prompt: the server rewrites the typed text into a clearer one. Resolves to the new text.
+export function enhancePrompt(fetchImpl, text) {
+  return call(fetchImpl, '/api/enhance', { method: 'POST', body: JSON.stringify({ text }) }).then(must).then((b) => String(b.text ?? ''))
 }
 
 // Renames ({ title }) or archives ({ archived }) a task.
@@ -187,6 +193,22 @@ export async function resetModes(fetchImpl) {
   const on = (await listTasks(fetchImpl)).filter((t) => t.mode === 'autopilot')
   await Promise.all(on.map((t) => setTaskMode(fetchImpl, t.id, 'ask')))
 }
+
+// Scheduled routines (ADR-144). A server from before this does not know the routes, so say what to do.
+const routes = (fetchImpl, url, init) => call(fetchImpl, url, init).then((r) => {
+  if (outdated(r)) throw new ApiError('Restart Flisk Code to use Scheduled.', 404)
+  return must(r)
+})
+const json = (method, body) => ({ method, body: JSON.stringify(body ?? {}) })
+
+// { routines, dismissed }: each routine carries nextRun (ms, or null when paused) and running.
+export const listRoutines = (fetchImpl) => routes(fetchImpl, '/api/routines')
+export const createRoutine = (fetchImpl, routine) => routes(fetchImpl, '/api/routines', json('POST', routine))
+export const updateRoutine = (fetchImpl, id, patch) => routes(fetchImpl, `/api/routines/${encodeURIComponent(id)}`, json('POST', patch))
+export const deleteRoutine = (fetchImpl, id) => routes(fetchImpl, `/api/routines/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export const runRoutine = (fetchImpl, id) => routes(fetchImpl, `/api/routines/${encodeURIComponent(id)}/run`, json('POST'))
+// "Do not offer this again." The key is the normalized prompt from findRepeat.
+export const dismissRepeat = (fetchImpl, key) => routes(fetchImpl, '/api/routines/dismiss', json('POST', { key }))
 
 // Lists pending approvals for a task. Decisions are made on the approval origin, never here.
 export function listApprovals(fetchImpl, taskId) {

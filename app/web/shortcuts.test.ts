@@ -430,3 +430,38 @@ describe('wireKeyboard', () => {
   })
 })
 })
+
+describe('zoom shortcuts', () => {
+  test('resolve maps Cmd+=, Cmd++, Cmd+- and Cmd+0', () => {
+    expect(resolve(ev('=', { metaKey: true }))).toBe('zoomIn')
+    expect(resolve(ev('+', { metaKey: true, shiftKey: true }))).toBe('zoomIn')
+    expect(resolve(ev('+', { ctrlKey: true }))).toBe('zoomIn')
+    expect(resolve(ev('-', { metaKey: true }))).toBe('zoomOut')
+    expect(resolve(ev('0', { metaKey: true }))).toBe('zoomReset')
+  })
+
+  test('parseCombo reads a trailing plus as the plus key', () => {
+    expect(parseCombo('mod++')).toEqual({ mod: true, shift: false, key: '+' })
+    expect(parseCombo('mod+shift++')).toEqual({ mod: true, shift: true, key: '+' })
+  })
+
+  test('handleKey zooms, clamps and persists', () => {
+    const store: Record<string, string> = {}
+    const doc: any = {
+      documentElement: { style: { zoom: '' } },
+      defaultView: { localStorage: { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v } } },
+    }
+    const press = (e: any) => handleKey({ ...e, preventDefault() {} }, doc)
+    expect(press(ev('=', { metaKey: true }))).toBe('zoomIn')
+    expect(doc.documentElement.style.zoom).toBe('1.1')
+    expect(store['flisk.zoom']).toBe('1.1')
+    press(ev('-', { metaKey: true }))
+    press(ev('-', { metaKey: true }))
+    expect(doc.documentElement.style.zoom).toBe('0.9')
+    for (let i = 0; i < 30; i++) press(ev('=', { metaKey: true }))
+    expect(doc.documentElement.style.zoom).toBe('2')
+    press(ev('0', { metaKey: true }))
+    expect(doc.documentElement.style.zoom).toBe('1')
+    expect(store['flisk.zoom']).toBe('1')
+  })
+})

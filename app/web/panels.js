@@ -15,7 +15,7 @@ import {
 } from './model.js'
 import { $, el, icon, setStatus } from './dom.js'
 import { groupSteps } from './step-groups.js'
-import { buildTaskList } from './tasks-list.js'
+import { buildTaskList, pullRequestLinks } from './tasks-list.js'
 
 // updatedAt arrives as epoch milliseconds (0 when unknown). Returns ISO 8601 for tasks-list.js, or '' when unknown.
 export function isoOrEmpty(ms) {
@@ -126,6 +126,11 @@ function projectName(task) {
   return typeof task?.project === 'string' && task.project.trim() !== '' ? task.project.trim() : serverProject || 'Tasks'
 }
 
+function prBadge(pr) {
+  const label = `${pr.count} linked pull request${pr.count === 1 ? '' : 's'}${pr.state === 'linked' ? '' : `, ${pr.state}`}`
+  return el('span', { class: `task-pr pr-${pr.state}`, title: label, role: 'img', 'aria-label': label }, icon('git-pull-request', 'icon task-pr-icon'))
+}
+
 function taskRow(t) {
   const classes = ['task-item', `state-${t.state}`]
   if (t.active) classes.push('active')
@@ -145,6 +150,7 @@ function taskRow(t) {
       el('span', { class: 'task-lead', 'aria-hidden': 'true' }, t.active ? el('span', { class: 'task-dot' }) : null, icon('pin', 'icon task-pin')),
       el('span', { class: 'task-title' }, t.title),
       t.pinned ? el('span', { class: 'task-pinned-label sr-only' }, 'Pinned') : null,
+      t.pr ? prBadge(t.pr) : null,
       el(
         'span',
         { class: 'task-trail' },
@@ -260,7 +266,7 @@ export function renderTasks(tasks, activeId, flags = {}) {
   const shown = JSON.stringify(
     [...groups].map(([name, groupRows]) => [
       name,
-      groupRows.map((r) => [r.id, r.title, r.state, r.stateLabel, r.active, r.pinned, relativeTime(r.time)]),
+      groupRows.map((r) => [r.id, r.title, r.state, r.stateLabel, r.active, r.pinned, r.pr, relativeTime(r.time)]),
     ]),
   )
   if (!unchanged('tasks', box, shown)) {
@@ -512,6 +518,7 @@ export function renderGoal(goal, taskState = null) {
 // stores the totals and repaints the git card, so the Changes row always matches the files-changed card.
 let lastGit = null
 let changeTotals = { added: 0, removed: 0 }
+let changesFilesOpen = false
 
 // Git data has no endpoint yet, so callers pass null and the panel shows a placeholder.
 // Takes raw git data (branch, changes, commits) or the buildGitPanelView output from git-panel-mount.js.
@@ -667,11 +674,17 @@ export function renderChanges(summary) {
         el('span', { class: 'stat-del' }, `-${count(card.removed)}`),
         undo,
       ),
+      // Collapsed by default; the choice is kept across repaints of the same page.
       el(
-        'ul',
-        { class: 'file-list changes-list' },
-        card.files.map((f) =>
-          el('li', { class: 'change-row' }, fileChip(f.path), el('span', { class: 'stat-add' }, `+${count(f.added)}`), el('span', { class: 'stat-del' }, `-${count(f.removed)}`)),
+        'details',
+        { class: 'changes-files', open: changesFilesOpen, ontoggle: (e) => { changesFilesOpen = e.target.open === true } },
+        el('summary', { class: 'changes-files-summary muted small' }, el('span', { class: 'when-closed' }, 'Show files'), el('span', { class: 'when-open' }, 'Hide files'), icon('chevron', 'icon chevron')),
+        el(
+          'ul',
+          { class: 'file-list changes-list' },
+          card.files.map((f) =>
+            el('li', { class: 'change-row' }, fileChip(f.path), el('span', { class: 'stat-add' }, `+${count(f.added)}`), el('span', { class: 'stat-del' }, `-${count(f.removed)}`)),
+          ),
         ),
       ),
     ),
@@ -693,4 +706,14 @@ export function renderUndoResult(result) {
         ]
       : []),
   )
+}
+
+// PR badges in the task details: one icon link per linked pull request. Empty when the task has none.
+export function renderPrBadges(task) {
+  const box = $('active-prs')
+  if (!box) return
+  const links = pullRequestLinks(task).map((pr) =>
+    el('a', { class: 'pr-badge', href: pr.url, target: '_blank', rel: 'noopener noreferrer', title: pr.title, 'aria-label': pr.title }, icon('pull-request', 'icon pr-icon'), el('span', {}, pr.label)),
+  )
+  box.replaceChildren(...links)
 }

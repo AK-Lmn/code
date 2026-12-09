@@ -34,6 +34,8 @@ const RAW = `https://raw.githubusercontent.com/${REPO}/${COMMIT}`
 const REMOTE_MAX_BYTES = 20_000
 const LISTED = /^- \[([a-z0-9][a-z0-9-]{0,63})\]\(\S+\): (.+)$/gm
 const RETRY_MS = 60_000
+// Loadable by name (the dynamic-workflow mode needs it, ADR-138) but never listed or suggested to the person.
+export const HIDDEN_REMOTE = new Set(['workflow-authoring'])
 
 const remote = new Map<string, { description: string; body: string }>()
 let loading: Promise<void> | null = null

@@ -84,6 +84,8 @@ export interface AgentRouteDeps {
   newId?: () => string
   /** Exact secret values to mask in a diff. */
   knownKeys?: () => readonly string[]
+  /** Rewrites a typed prompt into a clearer one (Prettify prompt). Absent: the button says it is not available. */
+  enhance?: (text: string) => Promise<string>
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -172,7 +174,7 @@ function describeError(err: unknown): string {
 function summary(t: TaskRecord) {
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
@@ -232,6 +234,22 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const task: TaskRecord = { id, mode, turns: 0, goal, session }
     tasks.set(id, task)
     return json(summary(task), 201)
+  }
+
+  async function enhanceRoute(req: Request): Promise<Response> {
+    if (req.method !== 'POST') return notAllowed()
+    const body = await readJson(req)
+    if (typeof body.text !== 'string' || body.text.trim() === '') throw new InputError('text must be a non-empty string')
+    if (body.text.length > MAX_MESSAGE_CHARS) throw new InputError('text is too long')
+    if (!deps.enhance) return json({ error: 'Prettify is not available with this model. Choose a model with a key.', code: 'enhance-unavailable' }, 409)
+    try {
+      return json({ text: await deps.enhance(body.text) })
+    } catch (err) {
+      const code = (err as { code?: unknown }).code
+      if (code === 'enhance-unavailable') return json({ error: (err as Error).message, code }, 409)
+      if (code === 'no-key') return json({ error: 'Add a key for the chosen model first.', code }, 409)
+      throw err
+    }
   }
 
   async function appendMessage(task: TaskRecord, req: Request): Promise<Response> {
@@ -397,7 +415,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     const modeMatch = /^\/api\/tasks\/([^/]+)\/mode$/.exec(pathname)
     const markMatch = /^\/api\/tasks\/([^/]+)\/(fork|pin)$/.exec(pathname)
     const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname)
-    const owned = pathname === '/api/tasks' || taskMatch !== null || pathname === '/api/diff' || msgMatch !== null || stopMatch !== null || modeMatch !== null || markMatch !== null || pathname === '/api/autopilot' || pathname === '/api/approvals' || pathname === '/api/undo'
+    const owned = pathname === '/api/tasks' || taskMatch !== null || pathname === '/api/diff' || msgMatch !== null || stopMatch !== null || modeMatch !== null || markMatch !== null || pathname === '/api/autopilot' || pathname === '/api/approvals' || pathname === '/api/undo' || pathname === '/api/enhance'
     if (!owned) return null
     try {
       if (pathname === '/api/tasks') {
@@ -444,6 +462,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return notAllowed()
       }
       if (pathname === '/api/approvals') return approvalsRoute(req, searchParams)
+      if (pathname === '/api/enhance') return await enhanceRoute(req)
       return await undoRoute(req, searchParams)
     } catch (err) {
       const code = clientCode(err)

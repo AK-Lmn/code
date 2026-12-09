@@ -417,6 +417,8 @@ describe('a page that lost its server, and a freshly loaded page', () => {
     expect(busy).toMatchObject({ name: 'ApiError', status: 409, code: 'busy' })
     expect(toTask({ id: 't', ended: 'halted' })).toMatchObject({ ended: 'halted' })
     expect(toTask({ id: 't' })).not.toHaveProperty('ended')
+    expect(toTask({ id: 't', cancelled: true })).toMatchObject({ cancelled: true })
+    expect(toTask({ id: 't' })).not.toHaveProperty('cancelled')
   })
 
   test('a stale session reads as a restart, in words; a refusal with its own sentence does not', async () => {

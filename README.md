@@ -349,6 +349,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-141](docs/adr/0141-pasted-screenshots-go-to-vision-models.md) A pasted screenshot reaches a vision model as an image (proposed)
 - [ADR-142](docs/adr/0142-messages-queue-in-the-page.md) A message sent while a task works waits in a queue in the page
 - [ADR-143](docs/adr/0143-files-tab-reads-one-listed-file.md) The Files tab shows the text of one listed file (proposed)
+- [ADR-144](docs/adr/0144-scheduled-routines.md) Scheduled routines start a normal task on a timer (proposed)
 
 </details>
 

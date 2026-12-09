@@ -2,8 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import { createGoal, start } from '../../packages/core/src/goal'
 import type { PendingApproval } from '../../packages/core/src/session'
 import { approvalPayload } from './agent-runtime'
+import { cleanEnhanced, enhancePrompt, ENHANCER_SYSTEM } from './enhance'
 import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createRoutines, nextRun, parseSchedule, type Routine } from './routines'
 
 // In-process fakes only: no network, no filesystem, no executor.
 function fakeSession(id: string): AgentSession & { pendingList: PendingApproval[] } {
@@ -396,7 +401,164 @@ describe('how the last turn ended, for the queue in the page (ADR-142)', () => {
     expect(await turn(() => end(false))).toBe('halted')
     expect(await turn(() => fail())).toBe('halted')
     expect(await turn(async () => { await call('/api/tasks/task-1/stop', 'POST', {}); end() })).toBe('halted')
+    expect(await listed()).toMatchObject({ cancelled: true })
     // A Stop belongs to the turn it stopped, not to the next one.
     expect(await turn(() => end(true))).toBe('ok')
+    expect(await listed()).not.toHaveProperty('cancelled')
+  })
+})
+
+
+const reply = (text: string) => async () => ({ text, toolCalls: [], model: 'm' })
+
+describe('enhancePrompt', () => {
+  test('sends the enhancer instruction with the typed text and no tools', async () => {
+    let seen: any
+    const out = await enhancePrompt(async (req) => ((seen = req), { text: 'Fix the login bug in auth.ts.', toolCalls: [], model: 'm' }), '  fix login  ')
+    expect(out).toBe('Fix the login bug in auth.ts.')
+    expect(seen.tools).toEqual([])
+    expect(seen.messages[0]).toEqual({ role: 'system', content: ENHANCER_SYSTEM })
+    expect(seen.messages[1]).toEqual({ role: 'user', content: 'fix login' })
+  })
+  test('strips a code fence or quotes around the answer', () => {
+    expect(cleanEnhanced('```\nDo it well.\n```')).toBe('Do it well.')
+    expect(cleanEnhanced('"Do it well."')).toBe('Do it well.')
+  })
+  test('keeps the original when the model answers with nothing', async () => {
+    expect(await enhancePrompt(reply('  '), 'fix it')).toBe('fix it')
+  })
+  test('refuses an empty prompt', async () => {
+    await expect(enhancePrompt(reply('x'), '   ')).rejects.toThrow()
+  })
+})
+
+// Scheduled routines (ADR-144). Local time: the dates below are built with the same local setters the code uses.
+describe('routine schedules', () => {
+  const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime()
+  test('hourly, daily and weekly slots come after the given time, never at it', () => {
+    expect(nextRun({ every: 'hour', minute: 30 }, at(2026, 12, 9, 10, 10))).toBe(at(2026, 12, 9, 10, 30))
+    expect(nextRun({ every: 'hour', minute: 30 }, at(2026, 12, 9, 10, 30))).toBe(at(2026, 12, 9, 11, 30))
+    expect(nextRun({ every: 'day', hour: 9, minute: 0 }, at(2026, 12, 9, 8, 0))).toBe(at(2026, 12, 9, 9, 0))
+    expect(nextRun({ every: 'day', hour: 9, minute: 0 }, at(2026, 12, 9, 9, 0))).toBe(at(2026, 12, 10, 9, 0))
+    // 2026-12-09 is a Wednesday (3). Monday is the 14th; Wednesday 09:00 again is the 16th.
+    expect(nextRun({ every: 'week', weekday: 1, hour: 9, minute: 0 }, at(2026, 12, 9, 12))).toBe(at(2026, 12, 14, 9))
+    expect(nextRun({ every: 'week', weekday: 3, hour: 9, minute: 0 }, at(2026, 12, 9, 12))).toBe(at(2026, 12, 16, 9))
+    expect(nextRun({ every: 'week', weekday: 3, hour: 9, minute: 0 }, at(2026, 12, 9, 8))).toBe(at(2026, 12, 9, 9))
+  })
+  test('only a valid schedule is accepted, and only its own fields are kept', () => {
+    expect(parseSchedule({ every: 'day', hour: 9, minute: 5, extra: 1 })).toEqual({ every: 'day', hour: 9, minute: 5 })
+    expect(parseSchedule({ every: 'hour', minute: 5, hour: 3 })).toEqual({ every: 'hour', minute: 5 })
+    for (const bad of [null, {}, { every: 'day', hour: 24, minute: 0 }, { every: 'hour', minute: 60 }, { every: 'week', hour: 1, minute: 1 }, { every: 'week', weekday: 7, hour: 1, minute: 1 }, { every: 'month', hour: 1, minute: 1 }, { every: 'day', hour: 1.5, minute: 0 }]) {
+      expect(parseSchedule(bad)).toBeNull()
+    }
+  })
+})
+
+describe('routine routes and timer', () => {
+  function routines() {
+    const dir = mkdtempSync(join(tmpdir(), 'routines-'))
+    const clock = { t: new Date(2026, 11, 9, 8, 0).getTime() }
+    const fired: string[] = []
+    let outcome: { task?: string; error?: string } = { task: 'task-9' }
+    const gate: { wait: Promise<void> | undefined; open: () => void } = { wait: undefined, open: () => {} }
+    const make = () => createRoutines({ dataDir: dir, now: () => clock.t, fire: async (r) => { fired.push(r.prompt); await gate.wait; return outcome } })
+    let r = make()
+    const call = async (path: string, method = 'GET', body?: unknown) => {
+      const res = await r.handle(new Request(`http://127.0.0.1:7777${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }))
+      return { status: res?.status, body: (await res?.json()) as any }
+    }
+    return { dir, clock, fired, gate, call, reopen: () => { r = make() }, tick: () => r.tick(), setOutcome: (o: typeof outcome) => { outcome = o }, done: () => rmSync(dir, { recursive: true, force: true }) }
+  }
+  const daily = { every: 'day', hour: 9, minute: 0 }
+
+  test('paths it does not own return null', async () => {
+    const t = routines()
+    expect(await createRoutines({ dataDir: t.dir, fire: async () => ({}) }).handle(new Request('http://127.0.0.1/api/tasks'))).toBeNull()
+    t.done()
+  })
+
+  test('creates, lists with the next run, edits, pauses and deletes a routine', async () => {
+    const t = routines()
+    const made = await t.call('/api/routines', 'POST', { prompt: '  Summarize the open issues  ', schedule: daily })
+    expect(made.status).toBe(201)
+    expect(made.body).toMatchObject({ name: 'Summarize the open issues', prompt: 'Summarize the open issues', enabled: true, nextRun: new Date(2026, 11, 9, 9).getTime() })
+    const id = made.body.id
+    expect((await t.call('/api/routines')).body.routines).toHaveLength(1)
+    const edited = await t.call(`/api/routines/${id}`, 'POST', { name: 'Issues', schedule: { every: 'hour', minute: 15 } })
+    expect(edited.body).toMatchObject({ name: 'Issues', schedule: { every: 'hour', minute: 15 }, nextRun: new Date(2026, 11, 9, 8, 15).getTime() })
+    const paused = await t.call(`/api/routines/${id}`, 'POST', { enabled: false })
+    expect(paused.body).toMatchObject({ enabled: false, nextRun: null })
+    expect((await t.call(`/api/routines/${id}`, 'DELETE')).status).toBe(200)
+    expect((await t.call(`/api/routines/${id}`, 'DELETE')).status).toBe(404)
+    expect((await t.call('/api/routines')).body.routines).toEqual([])
+    t.done()
+  })
+
+  test('refuses a missing prompt, a bad schedule, a long name and a wrong method', async () => {
+    const t = routines()
+    expect((await t.call('/api/routines', 'POST', { prompt: ' ', schedule: daily })).status).toBe(400)
+    expect((await t.call('/api/routines', 'POST', { prompt: 'x', schedule: { every: 'day', hour: 30, minute: 0 } })).status).toBe(400)
+    expect((await t.call('/api/routines', 'POST', { prompt: 'x', name: 'n'.repeat(101), schedule: daily })).status).toBe(400)
+    expect((await t.call('/api/routines', 'POST', { prompt: 'x'.repeat(MAX_MESSAGE_CHARS + 1), schedule: daily })).status).toBe(400)
+    expect((await t.call('/api/routines', 'PUT', {})).status).toBe(405)
+    expect((await t.call('/api/routines/nope/run', 'POST', {})).status).toBe(404)
+    t.done()
+  })
+
+  test('the timer fires a due routine once, moves the next run on, and skips a paused one', async () => {
+    const t = routines()
+    await t.call('/api/routines', 'POST', { prompt: 'daily one', schedule: daily })
+    const paused = await t.call('/api/routines', 'POST', { prompt: 'paused one', schedule: daily, enabled: false })
+    t.tick()
+    expect(t.fired).toEqual([])
+    // Three days later: it runs once, not once for each missed day.
+    t.clock.t = new Date(2026, 11, 12, 10, 0).getTime()
+    t.tick()
+    await Bun.sleep(0)
+    t.tick()
+    expect(t.fired).toEqual(['daily one'])
+    const list = (await t.call('/api/routines')).body.routines
+    const one = list.find((r: Routine) => r.prompt === 'daily one')
+    expect(one).toMatchObject({ lastRun: t.clock.t, lastTask: 'task-9', nextRun: new Date(2026, 11, 13, 9).getTime(), running: false })
+    expect(list.find((r: Routine) => r.id === paused.body.id).lastRun).toBeUndefined()
+    t.done()
+  })
+
+  test('turning a routine back on counts the next run from then, so it does not fire for the time it was off', async () => {
+    const t = routines()
+    const made = await t.call('/api/routines', 'POST', { prompt: 'p', schedule: daily, enabled: false })
+    t.clock.t = new Date(2026, 11, 20, 10, 0).getTime()
+    await t.call(`/api/routines/${made.body.id}`, 'POST', { enabled: true })
+    t.tick()
+    expect(t.fired).toEqual([])
+    t.done()
+  })
+
+  test('Run now starts a task at once, a failure is kept in plain words, and a second press is refused while it starts', async () => {
+    const t = routines()
+    const made = await t.call('/api/routines', 'POST', { prompt: 'now', schedule: daily })
+    t.setOutcome({ error: 'No API key is saved.' })
+    t.gate.wait = new Promise<void>((open) => { t.gate.open = open })
+    const run = await t.call(`/api/routines/${made.body.id}/run`, 'POST', {})
+    expect(run.status).toBe(202)
+    expect((await t.call(`/api/routines/${made.body.id}/run`, 'POST', {})).status).toBe(409)
+    expect(t.fired).toEqual(['now'])
+    t.gate.open()
+    await Bun.sleep(0)
+    expect((await t.call('/api/routines')).body.routines[0]).toMatchObject({ lastError: 'No API key is saved.', running: false })
+    t.done()
+  })
+
+  test('routines and dismissed prompts survive a restart, and the file is private', async () => {
+    const t = routines()
+    await t.call('/api/routines', 'POST', { prompt: 'keep me', schedule: daily })
+    expect((await t.call('/api/routines/dismiss', 'POST', { key: 'fix the build' })).body.dismissed).toEqual(['fix the build'])
+    expect((await t.call('/api/routines/dismiss', 'POST', { key: '' })).status).toBe(400)
+    t.reopen()
+    const back = (await t.call('/api/routines')).body
+    expect(back.routines.map((r: Routine) => r.prompt)).toEqual(['keep me'])
+    expect(back.dismissed).toEqual(['fix the build'])
+    expect(JSON.parse(readFileSync(join(t.dir, 'routines.json'), 'utf8')).routines).toHaveLength(1)
+    t.done()
   })
 })

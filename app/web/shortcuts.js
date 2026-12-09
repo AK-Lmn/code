@@ -11,6 +11,9 @@ export const ACTIONS = Object.freeze([
   'focusComposer',
   'focusSidebar',
   'focusGitPanel',
+  'zoomIn',
+  'zoomOut',
+  'zoomReset',
 ])
 
 // The MVP keymap (plan section 3 and 14: send, cancel, mode toggle, panel focus).
@@ -22,6 +25,12 @@ export const DEFAULT_BINDINGS = Object.freeze([
   { combo: 'mod+shift+i', action: 'focusComposer' },
   { combo: 'mod+shift+s', action: 'focusSidebar' },
   { combo: 'mod+shift+g', action: 'focusGitPanel' },
+  // Zoom: Cmd+= and Cmd++ (which is Shift+=) zoom in, Cmd+- zooms out, Cmd+0 resets.
+  { combo: 'mod+=', action: 'zoomIn' },
+  { combo: 'mod+shift++', action: 'zoomIn' },
+  { combo: 'mod++', action: 'zoomIn' },
+  { combo: 'mod+-', action: 'zoomOut' },
+  { combo: 'mod+0', action: 'zoomReset' },
 ])
 
 export class ShortcutError extends Error {
@@ -37,8 +46,13 @@ export function parseCombo(combo) {
   if (typeof combo !== 'string' || combo.trim() === '') {
     throw new ShortcutError(`empty combo: ${String(combo)}`, 'BAD_COMBO')
   }
-  const parts = combo.trim().toLowerCase().split('+')
-  const key = parts.pop()
+  let text = combo.trim().toLowerCase()
+  // A trailing '+' is the plus key itself ('mod++'), not a separator.
+  const plus = text === '+' || text.endsWith('++')
+  if (plus) text = text.slice(0, -1)
+  const parts = text.split('+')
+  const key = plus ? '+' : parts.pop()
+  if (plus && parts[parts.length - 1] === '') parts.pop()
   if (!key) throw new ShortcutError(`combo has no key: ${combo}`, 'BAD_COMBO')
   const seen = new Set()
   let mod = false

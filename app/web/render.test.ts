@@ -248,6 +248,7 @@ describe('files-changed card', () => {
     expect(undo.parentNode?.classes).toContain('changes-head')
     expect(undo.hidden).toBe(false)
 
+    expect(q(card, 'details.changes-files').getAttribute('open')).toBeNull()
     const rows = qa(card, 'li.change-row')
     expect(rows).toHaveLength(2)
     expect(q(rows[0], '.file-name').textContent).toBe('app/web/panels.js')

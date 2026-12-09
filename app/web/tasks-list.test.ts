@@ -1,7 +1,11 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { isoOrEmpty, renderTasks } from './panels.js'
+import { ageLabel, buildTaskList, pullRequestLinks } from './tasks-list.js'
+
 import { ageLabel, buildTaskList } from './tasks-list.js'
+import { buildSchedule, describeSchedule, findRepeat, lastRunLabel, nextRunLabel, normalizePrompt, scheduleFields, similar } from './routines.js'
+import { createRoutine, dismissRepeat, listRoutines, runRoutine } from './api.js'
 
 // Fake DOM for renderTasks: panels.js reads the global document through dom.js and builds nodes with instanceof Node.
 class FakeNode {
@@ -189,4 +193,115 @@ test('renderTasks writes titles as text and omits the age when the time is unkno
 test('panels.js renderTasks source never builds HTML strings', () => {
   const src = readFileSync(new URL('./panels.js', import.meta.url), 'utf8')
   expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/)
+})
+
+test('pullRequestLinks keeps https pull request links, labels them, and drops duplicates and junk', () => {
+  const links = pullRequestLinks({
+    pullRequests: [
+      'https://github.com/flisk-sh/code/pull/99',
+      { url: 'https://github.com/flisk-sh/code/pull/99' },
+      { url: 'https://github.com/flisk-sh/code/pull/7/', title: 'Fix it' },
+      'http://insecure.example/pull/1',
+      'javascript:alert(1)',
+      'not a url',
+      { url: 'https://example.com/review/abc' },
+    ],
+  })
+  expect(links.map((l) => l.label)).toEqual(['#99', '#7', 'PR'])
+  expect(links[1].title).toBe('Fix it')
+  expect(pullRequestLinks({})).toEqual([])
+  expect(pullRequestLinks(undefined)).toEqual([])
+})
+
+test('renderTasks shows a PR icon with its state only on rows with linked PRs', () => {
+  const box = mount()
+  renderTasks(
+    [
+      { ...row('aaaaaaaaaaaaaaaa', 'none', MIN) },
+      { ...row('bbbbbbbbbbbbbbbb', 'merged one', 2 * MIN), prs: [{ url: 'u', state: 'closed' }, { url: 'v', state: 'merged' }] },
+      { ...row('cccccccccccccccc', 'open one', 3 * MIN), prs: [{ url: 'u', state: 'open' }] },
+    ],
+    null,
+  )
+  const badges = findAll(box.get('task-list')!, 'span').filter((s) => s.className.startsWith('task-pr '))
+  expect(badges.map((b) => b.className)).toEqual(['task-pr pr-merged', 'task-pr pr-open'])
+  expect(badges[0].attrs.get('aria-label')).toBe('2 linked pull requests, merged')
+})
+
+// Scheduled routines on the page (ADR-144): repeat detection, labels and the form.
+describe('repeat detection', () => {
+  const ask = 'Summarize the open issues in this repo'
+  test('normalizes case, punctuation and spacing', () => {
+    expect(normalizePrompt('  Summarize   the OPEN issues, please!  ')).toBe('summarize the open issues please')
+    expect(similar(normalizePrompt('Fix the build.'), normalizePrompt('fix the build'))).toBe(true)
+    expect(similar('fix the build', 'write a poem about cats')).toBe(false)
+  })
+  test('three near-duplicates across tasks are a repeat; two are not', () => {
+    expect(findRepeat([ask, ask])).toBeNull()
+    const found = findRepeat([ask, 'Summarize the open issues in this repo!', 'something else entirely different here', 'summarize the open issues in this repo please'])
+    expect(found).toMatchObject({ count: 3, prompt: 'summarize the open issues in this repo please' })
+    expect(found?.key).toBe(normalizePrompt(ask))
+  })
+  test('very different prompts are not grouped, and short replies never count', () => {
+    expect(findRepeat(['Fix the login bug in auth', 'Fix the logout bug in auth page', 'Write tests for the parser module'])).toBeNull()
+    expect(findRepeat(['continue', 'continue', 'continue', 'ok thanks', 'ok thanks', 'ok thanks'])).toBeNull()
+  })
+  test('the biggest group wins', () => {
+    const other = 'Check the weather report for Ljubljana'
+    expect(findRepeat([ask, ask, ask, other, other, other, other])?.count).toBe(4)
+  })
+  test('a dismissed group or one that already has a routine stays quiet, even when reworded', () => {
+    const prompts = [ask, ask, ask]
+    expect(findRepeat(prompts, { dismissed: [normalizePrompt(ask)] })).toBeNull()
+    expect(findRepeat(prompts, { dismissed: [normalizePrompt('Summarize the open issues in this repo now')] })).toBeNull()
+    expect(findRepeat(prompts, { routines: [{ prompt: 'summarize the open issues in this repo' }] })).toBeNull()
+    expect(findRepeat(prompts, { dismissed: [normalizePrompt('Check the weather report for Ljubljana')] })).not.toBeNull()
+  })
+})
+
+describe('routine labels and form', () => {
+  const NOW = Date.parse('2026-12-09T12:00:00Z')
+  test('describes each kind of schedule in plain English', () => {
+    expect(describeSchedule({ every: 'hour', minute: 5 })).toBe('Every hour at 05 minutes past')
+    expect(describeSchedule({ every: 'day', hour: 9, minute: 0 })).toBe('Every day at 09:00')
+    expect(describeSchedule({ every: 'week', weekday: 1, hour: 17, minute: 30 })).toBe('Every Monday at 17:30')
+  })
+  test('last and next run labels', () => {
+    expect(lastRunLabel(undefined, NOW)).toBe('Never run')
+    expect(lastRunLabel(NOW - 5_000, NOW)).toBe('Ran just now')
+    expect(lastRunLabel(NOW - 3 * 3_600_000, NOW)).toBe('Ran 3h ago')
+    expect(nextRunLabel({ enabled: false, nextRun: null }, NOW)).toBe('Paused')
+    expect(nextRunLabel({ enabled: true, nextRun: NOW - 1 }, NOW)).toBe('Due now')
+    expect(nextRunLabel({ enabled: true, nextRun: NOW + 26 * 3_600_000 }, NOW)).toBe('Next run in 1d')
+  })
+  test('builds a schedule from the form fields and refuses a bad time', () => {
+    expect(buildSchedule({ every: 'day', time: '9:05' })).toEqual({ every: 'day', hour: 9, minute: 5 })
+    expect(buildSchedule({ every: 'week', weekday: '3', time: '18:00' })).toEqual({ every: 'week', weekday: 3, hour: 18, minute: 0 })
+    expect(buildSchedule({ every: 'hour', time: '30' })).toEqual({ every: 'hour', minute: 30 })
+    for (const bad of [{ every: 'day', time: '24:00' }, { every: 'day', time: '9' }, { every: 'hour', time: '60' }, { every: 'week', weekday: '9', time: '09:00' }, { every: 'month', time: '09:00' }]) {
+      expect(buildSchedule(bad)).toBeNull()
+    }
+    expect(buildSchedule(scheduleFields({ every: 'week', weekday: 2, hour: 7, minute: 8 }))).toEqual({ every: 'week', weekday: 2, hour: 7, minute: 8 })
+    expect(buildSchedule(scheduleFields(undefined))).toEqual({ every: 'day', hour: 9, minute: 0 })
+  })
+})
+
+describe('routine calls', () => {
+  const reply = (status: number, body: unknown) => async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, method: init.method ?? 'GET', body: init.body as string | undefined })
+    return new Response(JSON.stringify(body), { status })
+  }
+  const calls: { url: string; method: string; body?: string }[] = []
+  test('send the routine to the routes the server owns', async () => {
+    calls.length = 0
+    expect(await listRoutines(reply(200, { routines: [], dismissed: [] }))).toEqual({ routines: [], dismissed: [] })
+    await createRoutine(reply(201, { id: 'r1' }), { prompt: 'p', schedule: { every: 'day', hour: 9, minute: 0 } })
+    await runRoutine(reply(202, { id: 'r/1' }), 'r/1')
+    await dismissRepeat(reply(200, { dismissed: ['k'] }), 'k')
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(['GET /api/routines', 'POST /api/routines', 'POST /api/routines/r%2F1/run', 'POST /api/routines/dismiss'])
+    expect(JSON.parse(calls[3]!.body!)).toEqual({ key: 'k' })
+  })
+  test('an older server that does not know the routes says to restart', async () => {
+    await expect(listRoutines(reply(404, { error: 'not found' }))).rejects.toThrow('Restart Flisk Code')
+  })
 })

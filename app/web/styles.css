@@ -2683,3 +2683,64 @@ html body .transcript .message.user .message-text {
   border: 0;
   border-radius: 0;
 }
+
+html body .composer-row .composer-prettify,
+html body .composer-row .composer-prettify-undo {
+  color: #cfcfd2;
+  margin-right: 4px;
+}
+
+html body .composer-row .composer-prettify-undo[hidden] {
+  display: none;
+}
+
+/* Changed files start collapsed; the summary row toggles the list */
+#change-summary .changes-files-summary {
+  padding: 6px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+#change-summary .changes-files-summary::-webkit-details-marker {
+  display: none;
+}
+
+#change-summary .changes-files-summary .when-open,
+#change-summary .changes-files[open] .changes-files-summary .when-closed {
+  display: none;
+}
+
+#change-summary .changes-files[open] .changes-files-summary .when-open {
+  display: inline;
+}
+
+#change-summary .changes-files[open] .changes-files-summary .chevron {
+  transform: rotate(180deg);
+}
+
+#change-summary .changes-files {
+  margin: 0;
+
+.task-pr {
+  display: inline-flex;
+  flex: none;
+  margin-left: 4px;
+  color: var(--muted);
+}
+
+.task-pr-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.task-pr.pr-open {
+  color: #1a7f37;
+}
+
+.task-pr.pr-merged {
+  color: #8250df;
+}
+
+.task-pr.pr-closed {
+  color: #cf222e;
+}

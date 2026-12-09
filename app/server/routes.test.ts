@@ -396,3 +396,24 @@ test('/api/git follows projectRoot, not the process cwd', async () => {
     } finally { p.server.stop(true) }
   }
 })
+
+test('the skill list hides workflow-authoring but still offers the other remote skills', async () => {
+  const files: Record<string, string> = {
+    'llms.txt': '- [workflow-authoring](x): write workflows\n- [other-skill](y): does things\n',
+    'skills/workflow-authoring/SKILL.md': 'body a',
+    'skills/other-skill/SKILL.md': 'body b',
+  }
+  const remoteFetch = (async (u: any) => {
+    const body = files[String(u).split(/\/[0-9a-f]{40}\//)[1] ?? '']
+    return body === undefined ? new Response('no', { status: 404 }) : new Response(body)
+  }) as unknown as typeof fetch
+  const t = start(0, { keyPath: join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key'), fetch: remoteFetch, dataDir: mkdtempSync(join(tmpdir(), 'fcr-data-')), skillsDir: mkdtempSync(join(tmpdir(), 'fcr-skills-')) })
+  try {
+    const res = await fetch(t.url + '/api/skills', { headers: { authorization: `Bearer ${t.token}`, origin: t.url } })
+    const names = ((await res.json()) as { skills: { name: string }[] }).skills.map((x) => x.name)
+    expect(names).not.toContain('workflow-authoring')
+    expect(names).toContain('other-skill')
+  } finally {
+    t.server.stop(true)
+  }
+})

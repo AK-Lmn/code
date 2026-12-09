@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { LOGOS } from './logos'
-import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, wouldQueue, type Queues } from './queue'
+import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue, type Queues } from './queue'
 import { buildRows, companyOf, modelCommand, providerFor, searchRows, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
@@ -164,4 +164,14 @@ test('the Mac app is told while messages wait, and asks before it drops them', a
   expect(page).toContain('nativeUnsent?.postMessage(unsent)')
   expect(app).toContain('userContentController.add(self, name: "unsent")')
   for (const action of ['Quit', 'Restart', 'Choose Folder', 'Reload']) expect(app).toContain(`mayDropQueue("${action}")`)
+})
+
+test('takeNow takes the chosen queued message and holds the rest', () => {
+  const m = (key: number) => ({ key, words: `m${key}`, names: [], content: `m${key}` })
+  const q = enqueue(enqueue(enqueue({}, 't', m(1)), 't', m(2)), 't', m(3))
+  const [next, item] = takeNow(q, 't', 2)
+  expect(item?.key).toBe(2)
+  expect(next.t?.items.map((x) => x.key)).toEqual([1, 3])
+  expect(next.t?.held).toBe(true)
+  expect(takeNow(q, 't', 9)).toEqual([q, undefined])
 })

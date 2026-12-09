@@ -49,3 +49,26 @@ export function buildTaskList(tasks, flags = {}, options = {}) {
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     )
 }
+
+// Pull requests linked to a task, for the PR badge in the task details. A task carries `pullRequests`: an array of
+// URLs or { url, number?, title? }. Only https URLs count; duplicates collapse. Label is "#123" when the URL ends in a number.
+export function pullRequestLinks(task) {
+  const list = Array.isArray(task?.pullRequests) ? task.pullRequests : []
+  const out = []
+  const seen = new Set()
+  for (const item of list) {
+    const raw = typeof item === 'string' ? item : item?.url
+    let url
+    try {
+      url = new URL(String(raw))
+    } catch {
+      continue
+    }
+    if (url.protocol !== 'https:' || seen.has(url.href)) continue
+    seen.add(url.href)
+    const num = (typeof item === 'object' && item?.number) || url.pathname.match(/\/pull\/(\d+)\/?$/)?.[1]
+    const title = typeof item === 'object' && typeof item?.title === 'string' ? item.title : ''
+    out.push({ url: url.href, label: num ? `#${num}` : 'PR', title: title || `Open pull request ${num ? `#${num}` : url.href}` })
+  }
+  return out
+}

@@ -1606,3 +1606,13 @@ form.composer:focus-within { border-color: #2f9bef; }
 .steps-summary {
   font-size: 12px;
 }
+
+.pr-badges { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: middle; }
+.pr-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 12px; text-decoration: none; color: inherit; border: 1px solid currentColor; opacity: 0.8; }
+.pr-badge:hover { opacity: 1; }
+.pr-icon { width: 14px; height: 14px; }
+
+/* Keep the PR badges on the title line: the title shrinks and ellipsizes, the badges stay whole. */
+.topbar-title { display: flex; align-items: center; }
+.topbar-title .task-heading { min-width: 0; }
+.pr-badges { flex: 0 0 auto; white-space: nowrap; }

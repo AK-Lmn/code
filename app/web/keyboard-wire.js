@@ -12,6 +12,56 @@ export const FOCUS_TARGETS = Object.freeze({
   focusGitPanel: 'git-panel',
 })
 
+// UI zoom: a CSS zoom factor on the root element, kept in localStorage.
+export const ZOOM_KEY = 'flisk.zoom'
+export const ZOOM_MIN = 0.5
+export const ZOOM_MAX = 2
+export const ZOOM_STEP = 0.1
+
+export function clampZoom(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 1
+  return Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, n)) * 100) / 100
+}
+
+export function loadZoom(storage) {
+  try {
+    const raw = storage?.getItem?.(ZOOM_KEY)
+    return raw == null ? 1 : clampZoom(raw)
+  } catch {
+    return 1
+  }
+}
+
+// Applies and saves a zoom level. Returns the clamped value.
+export function applyZoom(doc, storage, value) {
+  const zoom = clampZoom(value)
+  if (doc?.documentElement?.style) doc.documentElement.style.zoom = String(zoom)
+  try {
+    storage?.setItem?.(ZOOM_KEY, String(zoom))
+  } catch {
+    // Storage can be blocked; the zoom still applies for this session.
+  }
+  return zoom
+}
+
+function zoomStorage(doc) {
+  try {
+    return doc?.defaultView?.localStorage ?? globalThis.localStorage
+  } catch {
+    return undefined
+  }
+}
+
+// Restores the saved zoom at startup.
+export function restoreZoom(doc, storage = zoomStorage(doc)) {
+  const zoom = loadZoom(storage)
+  if (zoom !== 1 && doc?.documentElement?.style) doc.documentElement.style.zoom = String(zoom)
+  return zoom
+}
+
+const ZOOM_DELTAS = { zoomIn: ZOOM_STEP, zoomOut: -ZOOM_STEP }
+
 const FOCUSABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'])
 
 // Focuses the element with this id. Non-form containers get tabindex -1 so they can take focus.
@@ -47,6 +97,11 @@ function runDefault(action, doc, handlers) {
     select?.dispatchEvent?.(new Event('change'))
     return true
   }
+  if (action === 'zoomReset' || ZOOM_DELTAS[action] !== undefined) {
+    const storage = zoomStorage(doc)
+    applyZoom(doc, storage, action === 'zoomReset' ? 1 : loadZoom(storage) + ZOOM_DELTAS[action])
+    return true
+  }
   if (FOCUS_TARGETS[action]) return focusById(doc, FOCUS_TARGETS[action])
   return false
 }
@@ -67,6 +122,7 @@ export function handleKey(event, doc, handlers = {}) {
 
 // Listens for keydown on doc. Returns a function that removes the listener.
 export function wireKeyboard(doc, handlers = {}) {
+  restoreZoom(doc)
   const listener = (event) => {
     handleKey(event, doc, handlers)
   }

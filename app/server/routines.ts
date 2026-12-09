@@ -1,0 +1,226 @@
+// Scheduled routines (ADR-144): a saved prompt that starts a normal new task on a schedule, while Flisk Code is open.
+// Kept in <dataDir>/routines.json. The timer lives in this process; nothing runs while the app is closed. A run that was
+// missed meanwhile happens once when the app is opened again, never once per missed slot. Times are this computer's.
+// A routine always starts its task in Co-pilot, so every change still waits for an approval card.
+import { mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { writeAtomic } from '../../packages/core/src/journal'
+import { MAX_MESSAGE_CHARS } from './routes-agent'
+
+export type Schedule = { every: 'hour'; minute: number } | { every: 'day'; hour: number; minute: number } | { every: 'week'; weekday: number; hour: number; minute: number }
+
+export interface Routine {
+  id: string
+  name: string
+  prompt: string
+  schedule: Schedule
+  enabled: boolean
+  createdAt: number
+  /** The next slot is counted from here: creation, the last run, or when it was last turned on. */
+  anchor: number
+  lastRun?: number
+  /** The task the last run made. */
+  lastTask?: string
+  /** Why the last run did not start, in plain words. */
+  lastError?: string
+}
+
+interface Saved {
+  routines: Routine[]
+  /** Prompts (normalized by the page) the person asked not to be offered again. */
+  dismissed: string[]
+}
+
+export const MAX_ROUTINES = 50
+export const MAX_NAME_CHARS = 100
+const MAX_DISMISSED = 100
+const MAX_KEY_CHARS = 300
+const TICK_MS = 30_000
+
+const int = (v: unknown, lo: number, hi: number): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : null)
+
+/** A schedule from untrusted input, or null. Only the fields of its kind are kept. */
+export function parseSchedule(v: unknown): Schedule | null {
+  const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
+  const minute = int(o.minute, 0, 59)
+  if (minute === null) return null
+  if (o.every === 'hour') return { every: 'hour', minute }
+  const hour = int(o.hour, 0, 23)
+  if (hour === null) return null
+  if (o.every === 'day') return { every: 'day', hour, minute }
+  const weekday = int(o.weekday, 0, 6)
+  return o.every === 'week' && weekday !== null ? { every: 'week', weekday, hour, minute } : null
+}
+
+/** The first slot after `after` (ms), in this computer's time. Weekday 0 is Sunday. */
+export function nextRun(s: Schedule, after: number): number {
+  const d = new Date(after)
+  if (s.every === 'hour') {
+    d.setMinutes(s.minute, 0, 0)
+    if (d.getTime() <= after) d.setHours(d.getHours() + 1)
+    return d.getTime()
+  }
+  d.setHours(s.hour, s.minute, 0, 0)
+  if (s.every === 'week') d.setDate(d.getDate() + ((s.weekday - d.getDay() + 7) % 7))
+  if (d.getTime() <= after) d.setDate(d.getDate() + (s.every === 'week' ? 7 : 1))
+  return d.getTime()
+}
+
+function clean(v: unknown): Routine | null {
+  const r = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>
+  const schedule = parseSchedule(r.schedule)
+  if (typeof r.id !== 'string' || !/^[\w-]{1,64}$/.test(r.id) || typeof r.name !== 'string' || typeof r.prompt !== 'string' || !schedule) return null
+  if (typeof r.createdAt !== 'number' || typeof r.anchor !== 'number') return null
+  return {
+    id: r.id,
+    name: r.name.slice(0, MAX_NAME_CHARS),
+    prompt: r.prompt.slice(0, MAX_MESSAGE_CHARS),
+    schedule,
+    enabled: r.enabled === true,
+    createdAt: r.createdAt,
+    anchor: r.anchor,
+    ...(typeof r.lastRun === 'number' ? { lastRun: r.lastRun } : {}),
+    ...(typeof r.lastTask === 'string' ? { lastTask: r.lastTask } : {}),
+    ...(typeof r.lastError === 'string' ? { lastError: r.lastError.slice(0, 300) } : {}),
+  }
+}
+
+function load(path: string): Saved {
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<Saved>
+    const routines = (Array.isArray(raw.routines) ? raw.routines : []).map(clean).filter((r): r is Routine => r !== null)
+    const dismissed = (Array.isArray(raw.dismissed) ? raw.dismissed : []).filter((k): k is string => typeof k === 'string').slice(0, MAX_DISMISSED)
+    return { routines, dismissed }
+  } catch (err) {
+    // No file is the normal first start. A file that cannot be read is said, and left in place until the next save.
+    if ((err as { code?: string }).code !== 'ENOENT') console.error(`could not load ${path}: it is left in place`)
+    return { routines: [], dismissed: [] }
+  }
+}
+
+export interface RoutineDeps {
+  dataDir: string
+  /** Starts a normal new task for a routine and says how it began. The turn itself is not awaited by the timer. */
+  fire: (r: Routine) => Promise<{ task?: string; error?: string }>
+  now?: () => number
+  /** Run the timer. Off for a server started without saved threads, so a test never fires what is in a home folder. */
+  timer?: boolean
+}
+
+const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+const json = (v: unknown, status = 200) => Response.json(v, { status, headers: HEADERS })
+
+export function createRoutines(deps: RoutineDeps) {
+  const path = join(deps.dataDir, 'routines.json')
+  const now = deps.now ?? Date.now
+  const state = load(path)
+  const running = new Set<string>()
+  const save = () => {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    writeAtomic(path, JSON.stringify(state), 0o600)
+  }
+  const view = (r: Routine) => ({ ...r, nextRun: r.enabled ? nextRun(r.schedule, r.anchor) : null, running: running.has(r.id) })
+  const find = (id: string) => state.routines.find((r) => r.id === id)
+
+  async function start(r: Routine): Promise<void> {
+    running.add(r.id)
+    const at = now()
+    r.lastRun = at
+    r.anchor = at
+    delete r.lastError
+    save()
+    try {
+      const out = await deps.fire(r)
+      if (out.task) r.lastTask = out.task
+      if (out.error) r.lastError = out.error
+    } catch {
+      r.lastError = 'The task could not be started.'
+    } finally {
+      running.delete(r.id)
+      // The routine may have been deleted while it ran.
+      if (find(r.id)) save()
+    }
+  }
+
+  /** Starts what is due. Not awaited per routine: a long turn must not hold up the others. */
+  function tick(): void {
+    const at = now()
+    for (const r of state.routines) if (r.enabled && !running.has(r.id) && nextRun(r.schedule, r.anchor) <= at) void start(r)
+  }
+
+  const timer = deps.timer ? setInterval(tick, TICK_MS) : null
+  timer?.unref?.()
+  if (deps.timer) queueMicrotask(tick)
+
+  function read(body: Record<string, unknown>, into?: Routine): Routine | Response {
+    const prompt = body.prompt === undefined ? into?.prompt : body.prompt
+    if (typeof prompt !== 'string' || prompt.trim() === '') return json({ error: 'prompt must be text' }, 400)
+    if (prompt.length > MAX_MESSAGE_CHARS) return json({ error: `prompt is too long (the limit is ${MAX_MESSAGE_CHARS} characters)` }, 400)
+    const name = body.name === undefined ? into?.name ?? prompt.trim().slice(0, 60) : body.name
+    if (typeof name !== 'string' || name.trim() === '' || name.length > MAX_NAME_CHARS) return json({ error: `name must be text of at most ${MAX_NAME_CHARS} characters` }, 400)
+    const schedule = body.schedule === undefined && into ? into.schedule : parseSchedule(body.schedule)
+    if (!schedule) return json({ error: 'schedule must be hourly, daily or weekly, with a valid time' }, 400)
+    if (body.enabled !== undefined && typeof body.enabled !== 'boolean') return json({ error: 'enabled must be true or false' }, 400)
+    const at = now()
+    const enabled = body.enabled ?? into?.enabled ?? true
+    // Turning it on, or changing when it runs, counts the next slot from now.
+    const restart = !into || (enabled && !into.enabled) || body.schedule !== undefined
+    return { ...(into ?? { id: randomUUID(), createdAt: at }), name: name.trim(), prompt: prompt.trim(), schedule, enabled, anchor: restart ? at : into!.anchor } as Routine
+  }
+
+  /** Null for paths this does not own, so the caller can fall through. */
+  async function handle(req: Request): Promise<Response | null> {
+    const { pathname } = new URL(req.url)
+    const one = /^\/api\/routines\/([^/]+?)(\/run)?$/.exec(pathname)
+    if (pathname !== '/api/routines' && !one) return null
+    try {
+      if (pathname === '/api/routines') {
+        if (req.method === 'GET') return json({ routines: state.routines.map(view), dismissed: state.dismissed })
+        if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
+        if (state.routines.length >= MAX_ROUTINES) return json({ error: `At most ${MAX_ROUTINES} routines. Delete one first.` }, 409)
+        const made = read((await body(req)) ?? {})
+        if (made instanceof Response) return made
+        state.routines.push(made)
+        save()
+        return json(view(made), 201)
+      }
+      if (one![1] === 'dismiss' && !one![2]) {
+        if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
+        const key = (await body(req))?.key
+        if (typeof key !== 'string' || key.trim() === '' || key.length > MAX_KEY_CHARS) return json({ error: 'key must be short text' }, 400)
+        if (!state.dismissed.includes(key)) state.dismissed = [...state.dismissed, key].slice(-MAX_DISMISSED)
+        save()
+        return json({ dismissed: state.dismissed })
+      }
+      const r = find(one![1]!)
+      if (!r) return json({ error: 'unknown routine' }, 404)
+      if (one![2]) {
+        if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
+        if (running.has(r.id)) return json({ error: 'This routine is already starting a task.', code: 'busy' }, 409)
+        void start(r)
+        return json(view(r), 202)
+      }
+      if (req.method === 'DELETE') {
+        state.routines = state.routines.filter((x) => x.id !== r.id)
+        save()
+        return json({ ok: true })
+      }
+      if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
+      const next = read((await body(req)) ?? {}, r)
+      if (next instanceof Response) return next
+      Object.assign(r, next)
+      save()
+      return json(view(r))
+    } catch {
+      return json({ error: 'bad request' }, 400)
+    }
+  }
+
+  async function body(req: Request): Promise<Record<string, unknown> | null> {
+    const v: unknown = await req.json()
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  }
+
+  return { handle, tick, stop: () => timer && clearInterval(timer) }
+}

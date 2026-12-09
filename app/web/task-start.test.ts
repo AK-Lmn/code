@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { createPrettify } from './prettify.js'
 import { mergeDraft, startNewTask } from './task-start.js'
 
 const deps = (over = {}) => {
@@ -64,5 +65,43 @@ describe('mergeDraft', () => {
   test('does not duplicate text that is already there', () => {
     expect(mergeDraft('fix it', 'fix it')).toBe('fix it')
     expect(mergeDraft(undefined, 'fix it')).toBe('fix it')
+  })
+})
+
+const make = (enhance: (t: string) => Promise<string>, value = 'fix login') => {
+  const box = { value }
+  const log: string[] = []
+  const p = createPrettify({ box, enhance, onStatus: (s: string) => log.push(s), onBusy: () => {}, onUndoChange: (on: boolean) => log.push(`undo ${on}`) })
+  return { box, log, p }
+}
+
+describe('createPrettify', () => {
+  test('replaces the text and undo puts the typed text back', async () => {
+    const { box, p } = make(async () => 'Fix the login bug.')
+    expect(await p.run()).toBe(true)
+    expect(box.value).toBe('Fix the login bug.')
+    expect(p.undo()).toBe(true)
+    expect(box.value).toBe('fix login')
+    expect(p.canUndo()).toBe(false)
+  })
+  test('does nothing on an empty composer', async () => {
+    const { p, log } = make(async () => 'x', '  ')
+    expect(await p.run()).toBe(false)
+    expect(log).toContain('Type a prompt first.')
+  })
+  test('keeps the text when the call fails', async () => {
+    const { box, p } = make(async () => {
+      throw new Error('offline')
+    })
+    expect(await p.run()).toBe(false)
+    expect(box.value).toBe('fix login')
+    expect(p.canUndo()).toBe(false)
+  })
+  test('does not overwrite text typed while it was working', async () => {
+    const { box, p } = make(async () => 'better')
+    const done = p.run()
+    box.value = 'fix login now'
+    expect(await done).toBe(false)
+    expect(box.value).toBe('fix login now')
   })
 })

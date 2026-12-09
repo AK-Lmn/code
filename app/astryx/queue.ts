@@ -40,6 +40,12 @@ export function release(queues: Queues, id: string): [Queues, Queued | undefined
   return first ? [put(queues, id, rest, false), first] : [queues, undefined]
 }
 
+/** The person's "Send now": takes this one message out and holds the rest, so nothing else follows it by itself. */
+export function takeNow(queues: Queues, id: string, key: number): [Queues, Queued | undefined] {
+  const item = queues[id]?.items.find((m) => m.key === key)
+  return item ? [put(queues, id, queues[id]!.items.filter((m) => m.key !== key), true), item] : [queues, undefined]
+}
+
 /** Whether a message submitted now joins the queue. It does not jump ahead of messages that are about to go. */
 export const wouldQueue = (queues: Queues, id: string, working: boolean): boolean => working || queues[id]?.held === false
 

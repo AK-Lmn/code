@@ -106,6 +106,7 @@ import { addFiles, imagesOf, withFiles, MESSAGE_LIMIT } from './attach'
 import { ModelPicker } from './ModelPicker'
 import { modelCommand, providerFor } from './models'
 import { SkillMenu } from './SkillPicker'
+import { RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
 import { mergeDraft } from '../web/task-start.js'
@@ -180,7 +181,7 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
   )
 }
 
-function Rail({ agent, onNewTask, onOpenKey, onSkills, onRename, onDelete, handleRef }) {
+function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
   const toast = useToast()
   const [archived, setArchived] = useState(false)
   const groups = groupByProject(agent.tasks.filter((t) => t.archived === archived).map((t) => ({ ...t, project: agent.rawTasks.find((r) => String(r.id) === t.id)?.project })), agent.status.project)
@@ -194,7 +195,10 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onRename, onDelete, handl
     const next = pickRows(ids, chosen, anchor.current ?? agent.activeId, id, keys)
     anchor.current = next.anchor
     setPicked(next.picked)
-    if (!keys.shift && !keys.toggle) agent.select(id)
+    if (!keys.shift && !keys.toggle) {
+      onLeavePage()
+      agent.select(id)
+    }
   }
   const menu = (task) => {
     const on = chosen.includes(task.id) ? rows.filter((t) => chosen.includes(t.id)) : [task]
@@ -205,7 +209,7 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onRename, onDelete, handl
       for (const t of on) await agent.update(t.id, patch)
     }
     return [
-      ...(on.length > 1 ? [] : [{ label: 'Rename', isDisabled: agent.demo, onClick: () => onRename(task) }]),
+      ...(on.length > 1 ? [] : [{ label: 'Rename', isDisabled: agent.demo, onClick: () => onRename(task) }, { label: 'Convert to Scheduled', isDisabled: agent.demo, onClick: () => onConvert(task) }]),
       { label: `${pin ? 'Pin' : 'Unpin'}${many}`, isDisabled: agent.demo, onClick: () => change({ pinned: pin }) },
       { label: `${archived ? 'Unarchive' : 'Archive'}${many}`, isDisabled: agent.demo, onClick: () => change({ archived: !archived }) },
       { label: `Delete${many}`, isDisabled: agent.demo, onClick: () => onDelete(on) },
@@ -239,6 +243,7 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onRename, onDelete, handl
         <SideNavItem label="New Task" icon={PlusCircleIcon} href="#" endContent={<Text type="supporting" color="secondary">⌘N</Text>} onClick={(e) => { e.preventDefault(); onNewTask() }} />
         <SideNavItem label="Open Workspace" icon={FolderPlusIcon} href="#" onClick={(e) => { e.preventDefault(); toast({ body: 'Open Workspace is not available yet', uniqueID: 'ws' }) }} />
         <SideNavItem label="Skills" icon={WandIcon} href="#" onClick={(e) => { e.preventDefault(); onSkills() }} />
+        <SideNavItem label="Scheduled" icon={CalendarIcon} href="#" isSelected={scheduled} endContent={routineCount > 0 ? <Text type="supporting" color="secondary">{routineCount}</Text> : undefined} onClick={(e) => { e.preventDefault(); onScheduled() }} />
       </SideNavSection>
       <SideNavSection title={archived ? 'Archived' : 'Tasks'} endContent={<Button label={archived ? 'Show current tasks' : 'Show archived tasks'} variant={archived ? 'secondary' : 'ghost'} size="sm" isIconOnly icon={<Icon icon={ArchiveBoxIcon} size="sm" />} onClick={() => setArchived((v) => !v)} />}>
         {groups.length === 0 && <Text type="supporting" color="secondary">{archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
@@ -533,7 +538,7 @@ function Queue({ agent }) {
       <VStack gap={0} hAlign="stretch" role="list" aria-label="Queued messages">
         {items.map((m, i) => (
           <div role="listitem" key={m.key}>
-            <Item density="compact" label={m.words} labelLines={2} description={m.names.length ? `Attached: ${m.names.join(', ')}` : undefined} endContent={<IconButton label={`Remove queued message ${i + 1}`} variant="ghost" size="sm" icon={<Icon icon={XMarkIcon} size="sm" />} onClick={() => agent.removeQueued(agent.activeId, m.key)} />} />
+            <Item density="compact" label={m.words} labelLines={2} description={m.names.length ? `Attached: ${m.names.join(', ')}` : undefined} endContent={<HStack gap={1} vAlign="center">{agent.occupied && !agent.lost && <Button label="Send now" variant="secondary" size="sm" onClick={() => agent.sendNow(agent.activeId, m.key)} />}<IconButton label={`Remove queued message ${i + 1}`} variant="ghost" size="sm" icon={<Icon icon={XMarkIcon} size="sm" />} onClick={() => agent.removeQueued(agent.activeId, m.key)} /></HStack>} />
           </div>
         ))}
       </VStack>
@@ -1139,6 +1144,13 @@ export function App() {
   // The run whose agents card was pressed, for Parallel execution to open. `at` makes a second press count.
   const [picked, setPicked] = useState(null)
   const [renaming, setRenaming] = useState(null)
+  // Scheduled routines (ADR-144): the page that replaces the thread, the draft being converted, and the repeat hint.
+  const [page, setPage] = useState(null)
+  const [converting, setConverting] = useState(null)
+  const routines = useRoutines()
+  const repeat = useRepeat(agent.rawTasks, routines.routines, routines.dismissed)
+  useEffect(() => { if (agent.activeId) setPage(null) }, [agent.activeId])
+  const convert = (task) => setConverting({ name: task.title, prompt: agent.rawTasks.find((t) => String(t.id) === String(task.id))?.goal?.text ?? task.title })
   const openPanel = (id, path) => {
     setPreviewOpen(true)
     if (id === 'files' && path) {
@@ -1211,14 +1223,32 @@ export function App() {
         agent.remove(list.map((t) => t.id))
       },
     })
+  const deleteRoutine = (r) =>
+    confirm.show({
+      title: `Delete "${r.name}"?`,
+      description: 'The routine stops running. Tasks it already made stay in your list.',
+      actionLabel: 'Delete',
+      onAction: async () => {
+        confirm.hide()
+        const failed = await routines.remove(r.id)
+        if (failed) toast({ body: failed, uniqueID: 'routine' })
+      },
+    })
   // New Task is a page, not a dialog: no task is open, and the composer under the landing starts one.
   const newTask = () => {
     setWide(false)
+    setPage(null)
     agent.select(null)
     requestAnimationFrame(() => document.querySelector('.fl-chat [contenteditable="true"], .fl-chat textarea')?.focus())
   }
   useEffect(() => {
     const onKey = (e) => {
+      // Esc stops the running turn, unless something else (a menu, the model list) already took the key.
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !agent.lost && agent.active?.canStop && !document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) {
+        e.preventDefault()
+        agent.stop()
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         newTask()
@@ -1226,10 +1256,11 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [agent.select])
+  }, [agent.select, agent.stop, agent.active?.canStop, agent.lost])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+      {page === 'scheduled' ? <ScheduledPage routines={routines} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
         <Toolbar
@@ -1242,10 +1273,13 @@ export function App() {
                 button={{ label: 'Task actions', variant: 'ghost', size: 'sm', isIconOnly: true, icon: <Icon icon={ChevronDownIcon} size="sm" /> }}
                 items={[
                   { label: 'Rename', isDisabled: !agent.active || agent.demo, onClick: () => setRenaming(agent.active) },
+                  { label: 'Convert to Scheduled', isDisabled: !agent.active || agent.demo, onClick: () => convert(agent.active) },
                   { label: agent.active?.archived ? 'Unarchive' : 'Archive', isDisabled: !agent.active || agent.demo, onClick: () => agent.update(agent.activeId, { archived: !agent.active.archived }) },
                 ]}
               />
               {(agent.demo ? 'gomoku-ai' : agent.status.project) && <Badge label={agent.demo ? 'gomoku-ai' : agent.status.project} icon={<Icon icon={FolderIcon} size="sm" />} />}
+              {!agent.lost && agent.active?.canStop && <Button label="Stop" variant="ghost" size="sm" onClick={agent.stop} />}
+              {!agent.lost && !agent.active?.canStop && agent.active?.cancelled && <Badge label="Cancelled" />}
               {agent.branch && <Badge label={agent.branch} icon={<Icon icon={BranchGlyph} size="sm" />} />}
               <MoreMenu size="sm" label="More" items={[{ label: previewOpen ? 'Hide panel' : 'Show panel', onClick: () => setPreviewOpen((v) => !v) }]} />
             </HStack>
@@ -1264,6 +1298,7 @@ export function App() {
             </HStack>
           }
         />
+          {!agent.demo && <RepeatHint repeat={repeat} onConvert={(x) => setConverting({ name: '', prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} />}
           <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<Composer agent={agent} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} />}>
             {agent.activeId ? <Thread agent={agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
           </ChatLayout>
@@ -1293,7 +1328,17 @@ export function App() {
           </>
         )}
       </HStack>
+      )}
       {confirm.element}
+      <ScheduleDialog
+        draft={converting}
+        onClose={() => setConverting(null)}
+        onSave={async (r) => {
+          const failed = await routines.create(r)
+          if (!failed) { setPage('scheduled'); toast({ body: 'Routine created.', uniqueID: 'routine' }) }
+          return failed
+        }}
+      />
       <RenameDialog agent={agent} task={renaming} onClose={() => setRenaming(null)} />
       <SettingsDialog isOpen={keyOpen} onOpenChange={setKeyOpen} onChanged={agent.refreshStatus} />
     </AppShell></Card>
