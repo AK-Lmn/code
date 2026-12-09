@@ -236,7 +236,7 @@ test('a raw command wraps in a capped box with its own copy button, never a line
 })
 
 test('task header folds Share, Report a bug, Open in, folder, branch away in that order as the chat narrows', async () => {
-  const { topbarHidden, topbarItems } = await import('./TopbarFit')
+  const { topbarHidden, topbarItems } = await import('./topbar')
   expect([1200, 990, 900, 800, 700, 500].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
   const labels = topbarItems(3, { share() {}, report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
   expect(labels).toEqual(['Share', 'Report a bug', 'Open in Finder / Terminal'])
