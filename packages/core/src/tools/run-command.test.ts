@@ -38,6 +38,7 @@ test('kills a command that outlives the timeout', async () => {
   if (!r.ok) return
   expect(r.timedOut).toBe(true)
   expect(r.cancelled).toBe(true)
+  expect(r.stderr).toContain('time limit')
   expect(Date.now() - started).toBeLessThan(10_000)
 })
 

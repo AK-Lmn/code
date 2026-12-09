@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beginWrite, endWrite, journaledWrite } from './journal'
-import { lineDiff, listChanges, undoTask } from './undo'
+import { lineDiff, listChanges, pruneJournal, undoTask } from './undo'
 
 const roots: string[] = []
 afterAll(() => {
@@ -96,7 +96,7 @@ test('undoTask restores files and returns the summary', () => {
   expect(readFileSync(path, 'utf8')).toBe('before\n')
 })
 
-test('undoTask refuses when the file changed since the write and touches nothing', () => {
+test('undoTask skips a hand-edited file, restores the others and says why', () => {
   const { app, file } = setup()
   const changed = file('changed.txt')
   const other = file('other.txt')
@@ -106,12 +106,35 @@ test('undoTask refuses when the file changed since the write and touches nothing
   journaledWrite(app, 'task-ref:2', other, 'written\n')
   writeFileSync(changed, 'edited by user\n')
   const r = undoTask(app, 'task-ref')
+  expect(r.status).toBe('partial')
+  if (r.status !== 'partial') return
+  expect(r.skipped).toEqual([{ path: changed, reason: `${changed} changed since the write` }])
+  expect(r.summary.files.length).toBe(2)
+  expect(readFileSync(changed, 'utf8')).toBe('edited by user\n')
+  expect(readFileSync(other, 'utf8')).toBe('base\n')
+})
+
+test('undoTask refuses when every file was edited, with the skipped list', () => {
+  const { app, file } = setup()
+  const path = file('only.txt')
+  writeFileSync(path, 'base\n')
+  journaledWrite(app, 'task-all:1', path, 'written\n')
+  writeFileSync(path, 'mine\n')
+  const r = undoTask(app, 'task-all')
   expect(r.status).toBe('refused')
   if (r.status !== 'refused') return
   expect(r.reason).toContain('changed since the write')
-  expect(r.summary.files.length).toBe(2)
-  expect(readFileSync(changed, 'utf8')).toBe('edited by user\n')
-  expect(readFileSync(other, 'utf8')).toBe('written\n')
+  expect(r.skipped?.map((k) => k.path)).toEqual([path])
+})
+
+test('pruneJournal drops old entries; listChanges reflects a changed entry after caching', () => {
+  const { app, file } = setup()
+  const path = file('old.txt')
+  writeFileSync(path, 'a\n')
+  journaledWrite(app, 'task-old:1', path, 'b\n')
+  expect(listChanges(app, 'task-old').files.length).toBe(1)
+  expect(pruneJournal(app, 1000, Date.now() + 5000)).toBe(1)
+  expect(listChanges(app, 'task-old').files).toEqual([])
 })
 
 test('undoTask drops a write that never landed (recover settles it) and keeps the file', () => {

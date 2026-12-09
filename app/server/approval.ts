@@ -59,8 +59,8 @@ export function checkOrigin(req: Request, port: number): Response | null {
   return null
 }
 
-/** One-time URL token -> HttpOnly SameSite=Strict session cookie. The token is invalid after one successful exchange. */
-export function cookieExchange(port: number, cookieName = 'fc_session') {
+/** One-time URL token -> HttpOnly SameSite=Strict session cookie. The name carries the port: cookies ignore ports, so a second instance would otherwise overwrite the first's.  The token is invalid after one successful exchange. */
+export function cookieExchange(port: number, cookieName = `fc_session_${port}`) {
   let launchToken: string | null = randomBytes(32).toString('hex')
   let session: string | null = null
   return {

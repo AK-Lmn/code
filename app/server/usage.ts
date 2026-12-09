@@ -1,0 +1,225 @@
+// Token usage per provider, account and model (ADR-145). Kept in <dataDir>/usage.json (0600), one bucket per local day.
+// Honest by rule: a call whose provider reported no tokens is counted as "unreported", never estimated; plan limits
+// are only what Claude Code itself reported, with the time it was seen; no money amount is stored.
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeAtomic } from '../../packages/core/src/journal'
+
+export interface Account { id: string; label: string; plan?: string; kind: 'login' | 'key' }
+export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number }
+interface Bucket extends Tokens { turns: number; unreported: number }
+export interface Window { utilization: number; resetsAt: number }
+export interface Limits { fiveHour?: Window; sevenDay?: Window; seenAt: number }
+interface Saved {
+  version: 1
+  accounts: Record<string, Account & { provider: string }>
+  days: Record<string, Record<string, Bucket>>
+  limits: Record<string, Limits>
+  /** A rotated key's fingerprint account -> the account the person said it continues. */
+  aliases?: Record<string, string>
+}
+
+export const RANGES = ['today', 'week', 'all'] as const
+export type Range = (typeof RANGES)[number]
+const KEEP_DAYS = 400
+const LIMIT_STALE_MS = 24 * 3600_000
+const short = (s: unknown, n: number) => (typeof s === 'string' ? s.replace(/[^\x20-\x7e]/g, '').trim().slice(0, n) : '')
+const count = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0)
+const hash = (s: string, n: number) => createHash('sha256').update(s).digest('hex').slice(0, n)
+
+/** A Claude login: the same email in the same organization is the same account. */
+export function claudeAccount(status: Record<string, unknown>): Account | null {
+  const email = short(status.email, 120)
+  // A login without an email (an API key given to claude): still one account, so its tokens are not dropped.
+  if (!email) {
+    const method = short(status.authMethod, 30) || 'unknown'
+    return { id: `claude-${hash(method, 8)}`, label: `Claude (${method}, no email)`, kind: 'login' }
+  }
+  const plan = short(status.subscriptionType ?? status.planTier, 30)
+  return { id: hash(`${email}|${short(status.orgId, 80)}`, 12), label: email, kind: 'login', ...(plan ? { plan } : {}) }
+}
+
+/** An account for a keyed provider: a short fingerprint of its key. The key itself is never stored or shown. */
+export function keyAccount(key: string, providerLabel: string): Account {
+  const id = hash(key, 8)
+  return { id: `key-${id}`, label: `${providerLabel} key ...${id.slice(0, 4)}`, kind: 'key' }
+}
+
+/** One row per model from a Claude Code `result` event. Falls back to the whole-turn usage under an unknown model. */
+export function claudeUsage(result: Record<string, any> | null): { model: string; tokens: Tokens }[] {
+  const per = result?.modelUsage
+  const rows = per && typeof per === 'object'
+    ? Object.entries(per).map(([model, u]: [string, any]) => ({ model: short(model, 80), tokens: { input: count(u?.inputTokens), output: count(u?.outputTokens), cacheRead: count(u?.cacheReadInputTokens), cacheWrite: count(u?.cacheCreationInputTokens) } }))
+    : []
+  if (rows.length) return rows.filter((r) => r.model)
+  const u = result?.usage
+  if (!u || typeof u !== 'object') return []
+  return [{ model: 'unknown', tokens: { input: count(u.input_tokens), output: count(u.output_tokens), cacheRead: count(u.cache_read_input_tokens), cacheWrite: count(u.cache_creation_input_tokens) } }]
+}
+
+/** The 5-hour and weekly windows of a `rate_limit_event` (utilization can pass 1 when a window is overrun; kept, not hidden), or null unless at least one is well formed. */
+export function claudeLimits(ev: Record<string, any> | null): Omit<Limits, 'seenAt'> | null {
+  const w = ev?.rate_limit_info?.unifiedWindows
+  const one = (x: any): Window | undefined => (x && typeof x.utilization === 'number' && x.utilization >= 0 && x.utilization <= 10 && typeof x.resetsAt === 'number' && Number.isFinite(x.resetsAt) ? { utilization: x.utilization, resetsAt: x.resetsAt } : undefined)
+  const fiveHour = one(w?.five_hour)
+  const sevenDay = one(w?.seven_day)
+  return fiveHour || sevenDay ? { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) } : null
+}
+
+// Calendar days back, not 24-hour steps: a daylight-saving change must not make a week 6 or 8 days.
+const daysAgo = (t: number, n: number) => { const d = new Date(t); d.setDate(d.getDate() - n); return d.getTime() }
+const day = (t: number) => {
+  const d = new Date(t)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const empty = (): Bucket => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0, unreported: 0 })
+
+export function createUsage(dataDir: string, now: () => number = Date.now) {
+  const path = join(dataDir, 'usage.json')
+  const fresh = (): Saved => ({ version: 1, accounts: {}, days: {}, limits: {} })
+  const readDisk = (): Saved => {
+    try {
+      const j = JSON.parse(readFileSync(path, 'utf8'))
+      if (j?.version === 1 && j.days && j.accounts && j.limits) return j
+    } catch { /* none yet, or unreadable: start empty */ }
+    return fresh()
+  }
+  let saved = readDisk()
+  // What this process added since its last write. Two processes on one folder merge by adding deltas to a fresh read, never by rewriting a stale copy.
+  let pending = fresh()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const gone = new Set<string>()
+  const dropAccount = (s: Saved, id: string) => {
+    delete s.accounts[id]
+    delete s.limits[id]
+    for (const [k, v] of Object.entries(s.aliases ?? {})) if (k === id || v === id) delete s.aliases![k]
+    for (const keys of Object.values(s.days)) for (const k of Object.keys(keys)) if (k.split('|')[1] === id) delete keys[k]
+  }
+  const flush = () => {
+    timer = undefined
+    try {
+      mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+      const disk = readDisk()
+      // Removed accounts go from the fresh read first, so a pending delta never brings one back.
+      for (const id of gone) dropAccount(disk, id)
+      gone.clear()
+      Object.assign(disk.accounts, pending.accounts)
+      if (pending.aliases) Object.assign((disk.aliases ??= {}), pending.aliases)
+      for (const [d, keys] of Object.entries(pending.days)) {
+        for (const [k, b] of Object.entries(keys)) {
+          const t = ((disk.days[d] ??= {})[k] ??= empty())
+          for (const f of Object.keys(t) as (keyof Bucket)[]) t[f] += b[f]
+        }
+      }
+      for (const [id, l] of Object.entries(pending.limits)) if (l.seenAt >= (disk.limits[id]?.seenAt ?? 0)) disk.limits[id] = l
+      fold(disk)
+      writeAtomic(path, JSON.stringify(disk), 0o600)
+      saved = disk
+      pending = fresh()
+    } catch {
+      console.error('could not save token usage')
+    }
+  }
+  const later = () => { timer ??= setTimeout(flush, 500) }
+  const fold = (saved: Saved) => {
+    const cut = day(daysAgo(now(), KEEP_DAYS))
+    const old = Object.keys(saved.days).filter((d) => d < cut && d !== 'before')
+    for (const d of old) {
+      const into = (saved.days.before ??= {})
+      for (const [k, b] of Object.entries(saved.days[d])) {
+        const t = (into[k] ??= empty())
+        for (const f of Object.keys(t) as (keyof Bucket)[]) t[f] += b[f]
+      }
+      delete saved.days[d]
+    }
+  }
+
+  const resolve = (id: string) => saved.aliases?.[id] ?? id
+
+  /** The newly saved key `from` continues the usage account `to` (a rotated key). False if `to` has no usage yet. */
+  function alias(from: string, to: string): boolean {
+    to = resolve(to)
+    if (from === to || !saved.accounts[to]) return false
+    ;(saved.aliases ??= {})[from] = to
+    ;(pending.aliases ??= {})[from] = to
+    later()
+    return true
+  }
+
+  /** Drops an account with its rows, limits and aliases (a mistyped key). Other accounts are not touched. */
+  function remove(id: string): boolean {
+    if (!saved.accounts[id]) return false
+    dropAccount(saved, id)
+    dropAccount(pending, id)
+    gone.add(id)
+    later()
+    return true
+  }
+
+  /** Adds one call. `tokens` null means the provider reported none. */
+  function record(r: { provider: string; account: Account; model: string; tokens: Tokens | null }): void {
+    const { id: own, ...rest } = r.account
+    const id = resolve(own)
+    const key = `${r.provider}|${id}|${short(r.model, 80) || 'unknown'}`
+    const d = day(now())
+    // A key that continues another account is counted there, under that account's own label.
+    if (id === own || !saved.accounts[id]) saved.accounts[id] = pending.accounts[id] = { id, ...rest, provider: r.provider }
+    for (const s of [saved, pending]) {
+      const b = ((s.days[d] ??= {})[key] ??= empty())
+      b.turns++
+      if (!r.tokens) b.unreported++
+      else for (const f of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) b[f] += r.tokens[f]
+    }
+    later()
+  }
+
+  function limit(accountId: string, l: Omit<Limits, 'seenAt'>): void {
+    saved.limits[accountId] = pending.limits[accountId] = { ...l, seenAt: now() }
+    later()
+  }
+
+  function report(range: Range) {
+    const t = now()
+    const first = range === 'today' ? day(t) : range === 'week' ? day(daysAgo(t, 6)) : ''
+    const rows = new Map<string, any>()
+    for (const [d, keys] of Object.entries(saved.days)) {
+      if (first && (d === 'before' || d < first)) continue
+      for (const [key, b] of Object.entries(keys)) {
+        const [provider, accountId, ...m] = key.split('|')
+        const a = saved.accounts[accountId]
+        const row = (rows.get(key) ?? rows.set(key, { provider, accountId, accountLabel: a?.label ?? accountId, ...(a?.plan ? { plan: a.plan } : {}), model: m.join('|'), ...empty() }).get(key))
+        for (const f of Object.keys(b) as (keyof Bucket)[]) row[f] += b[f]
+      }
+    }
+    const list = [...rows.values()].sort((x, y) => y.input + y.output - (x.input + x.output))
+    const totals = list.reduce((s, r) => ({ input: s.input + r.input, output: s.output + r.output, cacheRead: s.cacheRead + r.cacheRead, cacheWrite: s.cacheWrite + r.cacheWrite, turns: s.turns + r.turns, unreported: s.unreported + r.unreported }), empty())
+    // A window that has already reset, or a snapshot that is old, is not shown: the number would be stale.
+    const fresh = (w?: Window, seenAt = 0) => (w && w.resetsAt * 1000 > t && t - seenAt < LIMIT_STALE_MS ? w : undefined)
+    const limits: Record<string, Limits> = {}
+    for (const [id, l] of Object.entries(saved.limits)) {
+      const fiveHour = fresh(l.fiveHour, l.seenAt)
+      const sevenDay = fresh(l.sevenDay, l.seenAt)
+      if (fiveHour || sevenDay) limits[id] = { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}), seenAt: l.seenAt }
+    }
+    return { range, rows: list, totals, limits }
+  }
+
+  /** `busy`: accounts the saved keys count into now. Removing one would only bring it back at the next call. */
+  async function handle(req: Request, busy: () => string[] = () => []): Promise<Response | null> {
+    const url = new URL(req.url)
+    if (url.pathname === '/api/usage/account' && req.method === 'DELETE') {
+      const id = url.searchParams.get('id') ?? ''
+      if (busy().map(resolve).includes(id)) return Response.json({ error: 'this account is in use by a saved key: remove the key first' }, { status: 409 })
+      return remove(id) ? Response.json({ ok: true }) : Response.json({ error: 'unknown account' }, { status: 404 })
+    }
+    if (url.pathname !== '/api/usage' || req.method !== 'GET') return null
+    const range = url.searchParams.get('range') ?? 'today'
+    if (!(RANGES as readonly string[]).includes(range)) return Response.json({ error: `range: one of ${RANGES.join(', ')}` }, { status: 400 })
+    return Response.json(report(range as Range))
+  }
+
+  return { record, limit, report, handle, alias, remove, resolve, flush: () => { if (timer) { clearTimeout(timer); flush() } } }
+}
+
+export type UsageStore = ReturnType<typeof createUsage>

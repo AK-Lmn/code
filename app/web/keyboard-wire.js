@@ -129,3 +129,11 @@ export function wireKeyboard(doc, handlers = {}) {
   doc.addEventListener('keydown', listener)
   return () => doc.removeEventListener('keydown', listener)
 }
+
+// What Esc does while a task runs: 'stop', 'confirm' (it already changed files), or null (not ours: focus is in a field, a menu is open).
+export function escAction(e, { canStop, changed, menuOpen }) {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !canStop || menuOpen) return null
+  const t = e.target
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return null
+  return changed ? 'confirm' : 'stop'
+}

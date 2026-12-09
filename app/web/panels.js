@@ -693,7 +693,7 @@ export function renderChanges(summary) {
 
 // Only the two outcomes the server reports get a card; any other status is not shown as "refused".
 export function renderUndoResult(result) {
-  const card = result && ['undone', 'refused'].includes(result.status) ? undoCard(result) : null
+  const card = result && ['undone', 'partial', 'refused'].includes(result.status) ? undoCard(result) : null
   $('undo-result').replaceChildren(
     ...(card
       ? [
@@ -702,6 +702,7 @@ export function renderUndoResult(result) {
             { class: card.status === 'refused' ? 'result refused' : 'result' },
             el('strong', {}, card.title),
             card.reason ? el('p', { class: 'small' }, truncate(card.reason, 300)) : null,
+            ...card.skipped.slice(0, 20).map((k) => el('p', { class: 'small' }, truncate(`${k.path}: ${k.reason}`, 300))),
           ),
         ]
       : []),

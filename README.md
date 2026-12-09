@@ -350,6 +350,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 - [ADR-142](docs/adr/0142-messages-queue-in-the-page.md) A message sent while a task works waits in a queue in the page
 - [ADR-143](docs/adr/0143-files-tab-reads-one-listed-file.md) The Files tab shows the text of one listed file (proposed)
 - [ADR-144](docs/adr/0144-scheduled-routines.md) Scheduled routines start a normal task on a timer (proposed)
+- [ADR-145](docs/adr/0145-token-usage-per-account.md) Token usage is counted per provider, account and model (proposed)
 
 </details>
 

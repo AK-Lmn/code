@@ -273,6 +273,7 @@ function wire() {
     onStatus: (msg) => setStatus('composer-status', msg),
     onBusy: (on) => {
       $('prettify').disabled = on
+      if (!on && (!document.activeElement || document.activeElement === document.body)) $('prettify').focus() // a disabled button drops focus; hand it back when the rewrite ends
     },
     onUndoChange: (on) => {
       $('prettify-undo').hidden = !on

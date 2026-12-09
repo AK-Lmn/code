@@ -96,6 +96,9 @@ export function useAgent() {
   const [effort, setEffort] = useState(DEMO ? DEMO_COMPOSER.effortValue : 'medium')
   const activeRef = useRef(activeId)
   activeRef.current = activeId
+  // What the transcript holds and which task it belongs to, so a poll asks only for what came after.
+  const heldRef = useRef({ id: null, messages: [] })
+  heldRef.current = { id: shown, messages }
   const lostRef = useRef(false)
   lostRef.current = lost !== ''
   const setNotice = useCallback((text, task = activeRef.current) => setNotices((n) => ({ ...n, [task ?? '']: text })), [])
@@ -166,7 +169,7 @@ export function useAgent() {
         commit('shown', null, setShown)
         return
       }
-      const [m, p, c] = await Promise.all([listMessages(fetchImpl, id), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
+      const [m, p, c] = await Promise.all([listMessages(fetchImpl, id, heldRef.current.id === id ? heldRef.current.messages : []), listApprovals(fetchImpl, id), getChanges(fetchImpl, id)])
       if (id !== activeRef.current) return
       // All in one render. A task that stops "working" before its reply is drawn shrinks the transcript and grows it
       // again before the scroll event arrives, which ChatLayout takes for the reader scrolling up.
@@ -506,7 +509,10 @@ export function useAgent() {
   const here = shown === activeId
   const said = here ? messages : NONE
   const flat = useMemo(() => transcriptRows(said), [said])
-  const rows = useMemo(() => groupSteps(flat), [flat])
+  const grouped = useMemo(() => groupSteps(flat), [flat])
+  // A failed turn stays in the thread until the next send, not only in the composer line.
+  const threadNotice = notices[activeId ?? ''] || ''
+  const rows = useMemo(() => (threadNotice && here && !DEMO ? [...grouped, { role: 'notice', key: 'turn-error', text: threadNotice }] : grouped), [grouped, threadNotice, here])
   // A lost server leaves the old task list behind, so nothing in it counts as running.
   const working = !DEMO && lost === '' && active?.working === true
   const sending = flying.includes(activeId)
@@ -520,7 +526,12 @@ export function useAgent() {
   )
   const approvals = useMemo(() => approvalCards(here ? pending : NONE, Date.now()), [here, pending, clock])
   const changesCard = useMemo(() => changeSummaryCard(here ? changes : null), [here, changes])
-  const goal = useMemo(() => goalCard(active?.goal, active?.state), [active?.goal, active?.state])
+  const goal = useMemo(() => {
+    // The goal's own token count is never set; the task's reported usage is the real number (ADR-145).
+    const u = active?.usage
+    const total = u ? u.input + u.output : 0
+    return goalCard(active?.goal && total > 0 ? { ...active.goal, tokens: total } : active?.goal, active?.state)
+  }, [active?.goal, active?.state, active?.usage])
   const doc = useMemo(
     () => (DEMO ? (activeId === DEMO_ACTIVE_ID ? { title: DEMO_DOC.title, sub: DEMO_DOC.sub, markdown: demoMarkdown(DEMO_DOC) } : null) : docFromMessages(active, said)),
     [activeId, active, said],

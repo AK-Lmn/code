@@ -17,6 +17,12 @@ export const BranchGlyph = (props) => (
   </svg>
 )
 
+export const PrGlyph = (props) => (
+  <svg {...line} {...props}>
+    <circle cx="6.5" cy="6" r="2" /><circle cx="6.5" cy="18" r="2" /><circle cx="17.5" cy="18" r="2" /><path d="M6.5 8v8M17.5 16V9a3 3 0 0 0-3-3H11M13 3.5 10.5 6 13 8.5" />
+  </svg>
+)
+
 // Heroicons has no push pin. Filled once pinned.
 const pin = <path d="M8.5 4h7l-1 6.5 3 2.5v2h-11v-2l3-2.5zM12 15v5.5" />
 const PinGlyph = (props) => <svg {...line} {...props}>{pin}</svg>

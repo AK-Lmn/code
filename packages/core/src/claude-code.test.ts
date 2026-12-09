@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlink
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry } from './claude-code'
+import { NO_PROMPT } from './command'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
 import { isSecretPath } from './paths'
 
@@ -39,7 +40,8 @@ describe('what runs', () => {
   })
   test('only allow-listed environment names reach claude', () => {
     const env = claudeEnv({ HOME: '/h', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'u', CLAUDE_CODE_SIMPLE: '1', GH_TOKEN: 't' }, '/usr/bin', 'tok')
-    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'CLAUDE_CODE_ENABLE_TASKS', 'CLAUDE_CODE_ENABLE_TODO_TOOLS', 'DISABLE_AUTOUPDATER', 'FLISK_HOOK_TOKEN', 'HOME', 'PATH'])
+    expect(Object.keys(env).sort()).toEqual([...['CLAUDE_CODE_DISABLE_ATTACHMENTS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS', 'CLAUDE_CODE_ENABLE_TASKS', 'CLAUDE_CODE_ENABLE_TODO_TOOLS', 'DISABLE_AUTOUPDATER', 'FLISK_HOOK_TOKEN', 'HOME', 'PATH', ...Object.keys(NO_PROMPT)].sort()])
+    expect(env.GIT_TERMINAL_PROMPT).toBe('0')
   })
   test('the command line never skips permissions, and every hook that can block does', () => {
     const args = claudeArgs({ model: 'haiku', settingsPath: '/s.json', sessionId: 'id', resume: false })

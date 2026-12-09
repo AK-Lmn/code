@@ -139,6 +139,13 @@ export interface RunResult {
   cancelled: boolean
 }
 
+// A child has no terminal and no one to answer: git, gh and ssh must fail at once instead of waiting for input.
+export const NO_PROMPT = {
+  GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GH_PROMPT_DISABLED: '1', GIT_ASKPASS: 'true', SSH_ASKPASS: 'true',
+  GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=20', GIT_EDITOR: 'true', GIT_PAGER: 'cat', PAGER: 'cat',
+}
+export const TIMEOUT_NOTE = 'Stopped: the command ran past its time limit (no answer to a prompt, or a stalled network). Git and gh cannot ask for a password here: sign in first, then retry.'
+
 const MAX_OUTPUT = 1_000_000 // bytes kept per stream
 const KILL_GRACE_MS = 2000
 
@@ -165,7 +172,7 @@ export function runCommand(argv: string[], opts: RunOptions): Promise<RunResult>
   return new Promise((done, fail) => {
     const child = spawn(argv[0], argv.slice(1), {
       cwd: resolve(opts.root),
-      env: childEnv(opts.source ?? process.env),
+      env: { ...childEnv(opts.source ?? process.env), ...NO_PROMPT },
       shell: false,
       detached: true, // own process group, so cancel can kill grandchildren too
       stdio: ['ignore', 'pipe', 'pipe'],

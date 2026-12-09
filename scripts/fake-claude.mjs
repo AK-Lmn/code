@@ -24,7 +24,7 @@ if (args[0] === '--version') {
   process.exit(0)
 }
 if (args[0] === 'auth') {
-  console.log(JSON.stringify({ loggedIn: config.loggedIn ?? true, authMethod: 'claude.ai', apiProvider: 'firstParty' }))
+  console.log(JSON.stringify({ loggedIn: config.loggedIn ?? true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: config.email ?? 'a@example.test', orgId: 'org-1', subscriptionType: 'max' }))
   process.exit(0)
 }
 
@@ -68,7 +68,7 @@ const outside = (tool, input) => {
 }
 const resumeFile = join(dir, `rest-${session}.json`)
 if (config.failResume && !prompt.includes('{')) {
-  emit({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, result: 'overloaded' })
+  emit({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, result: 'overloaded', modelUsage: { 'claude-haiku-5-5': { inputTokens: 7, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } })
   process.exit(1)
 }
 
@@ -116,4 +116,6 @@ for (const [at, step] of script.entries()) {
   // Waiting for the model's next reply, where Flisk Code ends this run.
   if (reopening) await new Promise(() => setInterval(() => undefined, 1000))
 }
-emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last })
+const modelUsage = { 'claude-sonnet-5-5': { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 5, cacheCreationInputTokens: 3 }, 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } }
+emit({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 50, resetsAt: 1 } } } })
+emit({ type: 'result', subtype: 'success', is_error: false, num_turns: n + 1, result: last, modelUsage })

@@ -2,8 +2,8 @@
 // Kept in <dataDir>/routines.json. The timer lives in this process; nothing runs while the app is closed. A run that was
 // missed meanwhile happens once when the app is opened again, never once per missed slot. Times are this computer's.
 // A routine always starts its task in Co-pilot, so every change still waits for an approval card.
-import { mkdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { writeAtomic } from '../../packages/core/src/journal'
 import { MAX_MESSAGE_CHARS } from './routes-agent'
@@ -16,6 +16,8 @@ export interface Routine {
   prompt: string
   schedule: Schedule
   enabled: boolean
+  /** The project folder it was made in; it only runs there. */
+  project?: string
   createdAt: number
   /** The next slot is counted from here: creation, the last run, or when it was last turned on. */
   anchor: number
@@ -78,6 +80,7 @@ function clean(v: unknown): Routine | null {
     prompt: r.prompt.slice(0, MAX_MESSAGE_CHARS),
     schedule,
     enabled: r.enabled === true,
+    ...(typeof r.project === 'string' ? { project: r.project } : {}),
     createdAt: r.createdAt,
     anchor: r.anchor,
     ...(typeof r.lastRun === 'number' ? { lastRun: r.lastRun } : {}),
@@ -102,7 +105,9 @@ function load(path: string): Saved {
 export interface RoutineDeps {
   dataDir: string
   /** Starts a normal new task for a routine and says how it began. The turn itself is not awaited by the timer. */
-  fire: (r: Routine) => Promise<{ task?: string; error?: string }>
+  fire: (r: Routine) => Promise<{ task?: string; error?: string; /** Settles when the turn ends; its error is kept as the last error. */ done?: Promise<{ error?: string }> }>
+  /** The project this server works in. A routine made in another project waits for that one. */
+  projectRoot?: string
   now?: () => number
   /** Run the timer. Off for a server started without saved threads, so a test never fires what is in a home folder. */
   timer?: boolean
@@ -116,11 +121,22 @@ export function createRoutines(deps: RoutineDeps) {
   const now = deps.now ?? Date.now
   const state = load(path)
   const running = new Set<string>()
-  const save = () => {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    writeAtomic(path, JSON.stringify(state), 0o600)
+  /** Tasks a routine made that have not ended (they can wait on an approval): the next run is skipped meanwhile. */
+  const active = new Set<string>()
+  // An unwritable folder is said, never thrown: the timer and the routes must keep running.
+  const save = (): boolean => {
+    try {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      writeAtomic(path, JSON.stringify(state), 0o600)
+      return true
+    } catch {
+      console.error(`could not save ${path}`)
+      return false
+    }
   }
-  const view = (r: Routine) => ({ ...r, nextRun: r.enabled ? nextRun(r.schedule, r.anchor) : null, running: running.has(r.id) })
+  const saved = (res: Response) => (save() ? res : json({ error: 'Could not save routines: the folder is not writable.' }, 500))
+  const elsewhere = (r: Routine) => !!r.project && !!deps.projectRoot && r.project !== deps.projectRoot
+  const view = (r: Routine) => ({ ...r, nextRun: r.enabled ? nextRun(r.schedule, r.anchor) : null, running: running.has(r.id), active: active.has(r.id) })
   const find = (id: string) => state.routines.find((r) => r.id === id)
 
   async function start(r: Routine): Promise<void> {
@@ -129,11 +145,19 @@ export function createRoutines(deps: RoutineDeps) {
     r.lastRun = at
     r.anchor = at
     delete r.lastError
+    if (!r.project && deps.projectRoot) r.project = deps.projectRoot
     save()
     try {
       const out = await deps.fire(r)
       if (out.task) r.lastTask = out.task
       if (out.error) r.lastError = out.error
+      else if (out.done) {
+        active.add(r.id)
+        void out.done.then((end) => end, () => ({ error: 'The task could not be sent.' })).then((end) => {
+          active.delete(r.id)
+          if (end.error && find(r.id)) { r.lastError = end.error; save() }
+        })
+      }
     } catch {
       r.lastError = 'The task could not be started.'
     } finally {
@@ -145,8 +169,32 @@ export function createRoutines(deps: RoutineDeps) {
 
   /** Starts what is due. Not awaited per routine: a long turn must not hold up the others. */
   function tick(): void {
+    if (!acquire()) return
     const at = now()
-    for (const r of state.routines) if (r.enabled && !running.has(r.id) && nextRun(r.schedule, r.anchor) <= at) void start(r)
+    for (const r of state.routines) if (r.enabled && !running.has(r.id) && !active.has(r.id) && !elsewhere(r) && nextRun(r.schedule, r.anchor) <= at) void start(r)
+  }
+
+  // One process per data folder runs the timer: a lock file holds its pid, and a dead or missing owner is taken over on a later tick.
+  const lockPath = join(deps.dataDir, 'routines.lock')
+  let holding = false
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch (e) { return (e as { code?: string }).code === 'EPERM' } }
+  const acquire = (): boolean => {
+    if (holding) return true
+    for (let i = 0; i < 2; i++) {
+      try {
+        mkdirSync(deps.dataDir, { recursive: true, mode: 0o700 })
+        writeFileSync(lockPath, String(process.pid), { flag: 'wx', mode: 0o600 })
+        holding = true
+        process.once('exit', () => { try { rmSync(lockPath) } catch { /* gone */ } })
+        return true
+      } catch {
+        let owner = NaN
+        try { owner = Number(readFileSync(lockPath, 'utf8')) } catch { /* vanished: retry */ }
+        if (Number.isInteger(owner) && owner > 0 && owner !== process.pid && alive(owner)) return false
+        try { rmSync(lockPath) } catch { /* another process took it */ }
+      }
+    }
+    return false
   }
 
   const timer = deps.timer ? setInterval(tick, TICK_MS) : null
@@ -166,7 +214,7 @@ export function createRoutines(deps: RoutineDeps) {
     const enabled = body.enabled ?? into?.enabled ?? true
     // Turning it on, or changing when it runs, counts the next slot from now.
     const restart = !into || (enabled && !into.enabled) || body.schedule !== undefined
-    return { ...(into ?? { id: randomUUID(), createdAt: at }), name: name.trim(), prompt: prompt.trim(), schedule, enabled, anchor: restart ? at : into!.anchor } as Routine
+    return { ...(into ?? { id: randomUUID(), createdAt: at, ...(deps.projectRoot ? { project: deps.projectRoot } : {}) }), name: name.trim(), prompt: prompt.trim(), schedule, enabled, anchor: restart ? at : into!.anchor } as Routine
   }
 
   /** Null for paths this does not own, so the caller can fall through. */
@@ -182,7 +230,10 @@ export function createRoutines(deps: RoutineDeps) {
         const made = read((await body(req)) ?? {})
         if (made instanceof Response) return made
         state.routines.push(made)
-        save()
+        if (!save()) {
+          state.routines.pop()
+          return json({ error: 'Could not save routines: the folder is not writable.' }, 500)
+        }
         return json(view(made), 201)
       }
       if (one![1] === 'dismiss' && !one![2]) {
@@ -190,28 +241,27 @@ export function createRoutines(deps: RoutineDeps) {
         const key = (await body(req))?.key
         if (typeof key !== 'string' || key.trim() === '' || key.length > MAX_KEY_CHARS) return json({ error: 'key must be short text' }, 400)
         if (!state.dismissed.includes(key)) state.dismissed = [...state.dismissed, key].slice(-MAX_DISMISSED)
-        save()
-        return json({ dismissed: state.dismissed })
+        return saved(json({ dismissed: state.dismissed }))
       }
       const r = find(one![1]!)
       if (!r) return json({ error: 'unknown routine' }, 404)
       if (one![2]) {
         if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
         if (running.has(r.id)) return json({ error: 'This routine is already starting a task.', code: 'busy' }, 409)
+        if (active.has(r.id)) return json({ error: 'The task from the last run is still working. Wait for it to end.', code: 'busy' }, 409)
+        if (elsewhere(r)) return json({ error: `This routine was made in ${basename(r.project!)}. Open that project to run it.`, code: 'elsewhere' }, 409)
         void start(r)
         return json(view(r), 202)
       }
       if (req.method === 'DELETE') {
         state.routines = state.routines.filter((x) => x.id !== r.id)
-        save()
-        return json({ ok: true })
+        return saved(json({ ok: true }))
       }
       if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
       const next = read((await body(req)) ?? {}, r)
       if (next instanceof Response) return next
       Object.assign(r, next)
-      save()
-      return json(view(r))
+      return saved(json(view(r)))
     } catch {
       return json({ error: 'bad request' }, 400)
     }

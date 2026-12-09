@@ -17,6 +17,7 @@ import type { ChecklistItem } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { startHookServer, type HookDecision, type HookServer } from './agent-hook'
 import { CARD_MAX_CHARS } from './approval'
+import { claudeAccount, claudeLimits, claudeUsage, type Account, type Tokens, type UsageStore } from './usage'
 
 // A tool_result carries a string or a list of text blocks.
 const resultText = (content: unknown): string =>
@@ -72,6 +73,8 @@ export interface ClaudeTurn {
   signal: AbortSignal
   /** The turn returns an answer but did not finish: Claude stopped part way. */
   halt?(): void
+  /** Tokens one finished Claude run spent (a stopped or failed run too). */
+  onUsage?(tokens: Tokens): void
 }
 
 export interface ClaudeOpts {
@@ -87,6 +90,8 @@ export interface ClaudeOpts {
   knownKeys?: () => readonly string[]
   /** Name of one of the person's own MCP servers to hand to claude in Co-pilot mode (--mcp, ADR-128). */
   mcp?: string
+  /** Where tokens and limits are counted per account (ADR-145). */
+  usage?: UsageStore
 }
 
 type Event = Record<string, any>
@@ -202,7 +207,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   // Version and sign-in, checked before any prompt is sent. Only two fields of the status are read. These two commands
   // take no --restricted, so they run outside the project: its settings files must not be loaded.
-  async function checkProgram(bin: string, cwd: string, signal: AbortSignal): Promise<{ version: string; auth: string }> {
+  async function checkProgram(bin: string, cwd: string, signal: AbortSignal): Promise<{ version: string; auth: string; account: Account | null }> {
     const ask = async (args: string[]) => {
       const lines: string[] = []
       const r = await launch(bin, args, claudeEnv(o.env, searchPath()), '', (l) => (lines.push(l), null), signal, PREFLIGHT_TIMEOUT_MS, cwd)
@@ -216,7 +221,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
     if (!status) throw new AgentError('Could not check the Claude sign-in. Run claude auth status in a terminal.')
     if (status.loggedIn !== true) throw new AgentError(`Claude Code is not signed in on this computer. Run ${definition.signIn} in a terminal, then try again.`)
     const method = String(status.authMethod ?? '')
-    return { version, auth: /^[\w. -]{1,40}$/.test(method) ? method : 'unknown' }
+    return { version, auth: /^[\w. -]{1,40}$/.test(method) ? method : 'unknown', account: claudeAccount(status) }
   }
 
   function checkRoot(): void {
@@ -259,7 +264,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
   }
 
   /** One claude process. Null means the person allowed another folder, and the session must be started again with it. */
-  async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string }, done: { ran: boolean; acted: boolean }): Promise<string | null> {
+  async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string; account: Account | null }, done: { ran: boolean; acted: boolean }): Promise<string | null> {
     const where: Where = { root: o.root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders] }
     const asking = new Map<string, ReturnType<ClaudeTurn['approve']>>()
     const reopening = new Set<string>()
@@ -391,6 +396,10 @@ export function createClaudeAgent(o: ClaudeOpts) {
       }
       if (ev.type === 'system' && ev.subtype === 'permission_denied') settle(String(ev.tool_use_id))
       if (ev.type === 'result') result = ev
+      if (ev.type === 'rate_limit_event' && info.account) {
+        const l = claudeLimits(ev)
+        if (l) o.usage?.limit(info.account.id, l)
+      }
       if (ev.type !== 'assistant' && ev.type !== 'user') return null
       if (!started) return 'Claude Code answered before it reported its tools'
       // Set on everything a subagent says or does: the tool call that started it.
@@ -484,8 +493,13 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (!t.session.started) t.session.id = randomUUID()
     }
 
-    if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
     const r = result as Event | null
+    // What the run spent counts even when it failed or was stopped. No result (killed) means nothing is known: nothing is recorded.
+    for (const u of claudeUsage(r)) {
+      if (info.account) o.usage?.record({ provider: 'claude-local', account: info.account, model: u.model, tokens: u.tokens })
+      t.onUsage?.(u.tokens)
+    }
+    if (end.failure === REOPEN && !closing && !t.signal.aborted) return null
     const said = clean(String(r?.result ?? '')).slice(0, 2000)
     let problem: string | null = end.failure
     if (problem === null && !r) problem = `Claude Code ended without an answer (exit ${end.code})`

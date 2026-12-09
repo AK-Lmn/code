@@ -65,7 +65,7 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
         waiting: t.waiting === true,
         archived: t.archived === true,
         pinned: t.pinned === true,
-        pr: prSummary(t.pullRequests ?? t.prs),
+        pr: prSummary(t.pullRequests),
         updatedAt,
         time: relativeTime(updatedAt, now),
       }
@@ -273,12 +273,14 @@ export function changeSummaryCard(summary) {
   }
 }
 
-// UndoResult is { status: 'undone' | 'refused', summary, reason? } from undo.ts.
+// UndoResult is { status: 'undone' | 'partial' | 'refused', summary, reason?, skipped?: [{ path, reason }] } from undo.ts.
 export function undoCard(result) {
   if (!result) return null
   const summary = changeSummaryCard(result.summary)
-  if (result.status === 'undone') return { status: 'undone', title: 'Changes undone', reason: null, summary }
-  return { status: 'refused', title: 'Undo refused', reason: String(result.reason ?? ''), summary }
+  const skipped = (result.skipped ?? []).map((k) => ({ path: String(k.path), reason: String(k.reason) }))
+  if (result.status === 'undone') return { status: 'undone', title: 'Changes undone', reason: null, summary, skipped }
+  if (result.status === 'partial') return { status: 'partial', title: `Undone, ${plural(skipped.length, 'file')} skipped`, reason: null, summary, skipped }
+  return { status: 'refused', title: 'Undo refused', reason: String(result.reason ?? ''), summary, skipped }
 }
 
 // Git panel from git_read output: { branch, changes: [{ path, status }], commits: [{ hash, subject }] }.
@@ -611,4 +613,22 @@ const LANGUAGE_ALIAS = new Map([['mjs', 'js'], ['cjs', 'js'], ['mdx', 'md']])
 export function langOf(path) {
   const ext = /\.([^./]+)$/.exec(String(path ?? ''))?.[1]?.toLowerCase() ?? ''
   return LANGUAGE_ALIAS.get(ext) ?? (ext || 'plaintext')
+}
+
+// Which changed-file lists and files a person opened, per task. Everything starts closed.
+const OPEN_KEY = 'fl-files-open:'
+export function readOpen(task, store = globalThis.localStorage) {
+  try {
+    const v = JSON.parse(store.getItem(OPEN_KEY + task))
+    return v && typeof v === 'object' ? v : {}
+  } catch {
+    return {}
+  }
+}
+export function writeOpen(task, open, store = globalThis.localStorage) {
+  try {
+    const keep = Object.fromEntries(Object.entries(open).filter(([, v]) => v === true))
+    if (Object.keys(keep).length) store.setItem(OPEN_KEY + task, JSON.stringify(keep))
+    else store.removeItem(OPEN_KEY + task)
+  } catch {}
 }

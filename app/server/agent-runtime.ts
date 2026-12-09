@@ -21,6 +21,7 @@ import { Session, type Message, type PendingApproval, type ToolCall as SessionCa
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
 import { planOf, type ClaudeTurn } from './claude-agent'
+import { CARD_MAX_CHARS } from './approval'
 import type { AgentSession } from './routes-agent'
 
 // A command result is JSON for the model; the person reads what it printed.
@@ -82,6 +83,8 @@ export interface ApprovalPort {
 /** An outside agent that runs the whole turn itself, behind the same approval cards. Returns its answer text. */
 export type ExternalTurn = (turn: ClaudeTurn) => Promise<string>
 
+export interface Pin { provider: string; model: string }
+
 export interface RuntimeOpts {
   /** The person's own skills folder (ADR-129). Unset: /name is sent as typed. */
   skillsDir?: string | string[]
@@ -97,7 +100,11 @@ export interface RuntimeOpts {
   pollMs?: number
   maxSteps?: number
   /** Non-null when the active provider is an outside agent. Read at the start of every turn. */
-  external?: () => ExternalTurn | null
+  external?: (pin?: Pin) => ExternalTurn | null
+  /** The provider and model a new task starts with. The task keeps them for its whole life. */
+  pinNow?: () => Pin
+  /** The chat function for a pinned provider and model. Without it `chat` is used. */
+  chatFor?: (pin: Pin) => ChatFn
   /** Keep threads on disk and bring them back at the next start (ADR-131). */
   keepThreads?: boolean
 }
@@ -106,6 +113,11 @@ export interface RuntimeOpts {
 export function approvalPayload(taskId: string, call: { name: string; args: unknown }) {
   return { task: taskId, tool: call.name, args: call.args }
 }
+
+const overCard = (v: unknown): boolean =>
+  typeof v === 'string' ? v.length > CARD_MAX_CHARS
+    : Array.isArray(v) ? v.some(overCard)
+    : v !== null && typeof v === 'object' && Object.values(v).some(overCard)
 
 const MAX_STEPS = 50
 const MAX_EARLIER_CHARS = 40_000
@@ -120,9 +132,29 @@ const MAX_WORKFLOW_CHARS = 20_000
 const MAX_WORKFLOW_AGENTS = 100
 const MAX_WORKFLOW_ACTIVE = 5
 const WORKFLOW_TIMEOUT_MS = 10 * 60 * 1000
-// eslint-disable-next-line @typescript-eslint/no-implied-eval -- the workflow body is plain JavaScript, run with only
-// the hooks it was given; the call is a 'write', so a person approves the script before this executes.
-const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...args: string[]) => (...a: unknown[]) => Promise<unknown>
+// The script runs in a Worker, so a loop that never ends cannot freeze the app: the timeout terminates the thread.
+// It reaches the app only through agent()/phase()/log() messages. Not a security boundary (a person approves every
+// script, even in Autopilot); the Worker is for liveness.
+const WORKFLOW_WORKER = `
+const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor
+let n = 0
+const waiting = new Map()
+const ask = (op, a, b) => new Promise((ok, no) => { waiting.set(++n, { ok, no }); postMessage({ id: n, op, a, b }) })
+const parallel = async (t) => Array.isArray(t) ? Promise.all(t.map(async (f) => { try { return await f() } catch { return null } })) : []
+const pipeline = async (items, ...stages) => Promise.all((Array.isArray(items) ? items : []).map(async (item, i) => {
+  let v = item
+  for (const s of stages) { try { v = await s(v, item, i) } catch { return null } }
+  return v
+}))
+onmessage = async (e) => {
+  const m = e.data
+  if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); return m.error === undefined ? w.ok(m.value) : w.no(new Error(m.error)) }
+  try {
+    const fn = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', m.source)
+    const r = await fn((p, o) => ask('agent', p, o && o.label), parallel, pipeline, (t) => ask('phase', t), (t) => ask('log', t), undefined, { total: null, spent: () => 0, remaining: () => Infinity })
+    postMessage({ done: typeof r === 'string' ? r : JSON.stringify(r) ?? '' })
+  } catch (err) { postMessage({ fail: String(err && err.message || err) }) }
+}`
 
 // The workflow-authoring skill's scripts start with `export const meta`. An AsyncFunction body cannot parse `export`,
 // so those statements are turned into plain declarations (or dropped) before compiling.
@@ -134,13 +166,6 @@ function stripWorkflowExports(source: string): string {
     .replace(/^\s*export\s*\{[^}]*\}\s*;?\s*$/gm, '')
 }
 
-function safeJson(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? ''
-  } catch {
-    return String(value)
-  }
-}
 const STOP_NOTES = {
   stopped: 'Stopped by you.',
   max_steps: `Paused at the limit of ${MAX_STEPS} steps for one message. Send "continue" to go on.`,
@@ -203,11 +228,14 @@ export class TaskAgent implements AgentSession {
   private title: string | undefined
   private archived = false
   private pinnedTask = false
+  private startedWith: Pin | undefined
   private deleted = false
   // Exact commands the person allowed for this task. In memory only: a restart forgets them.
   private readonly grants = new Set<string>()
   // Content from outside the project reached this task. Sticky, and no command is allowed by itself after it.
   private outside = false
+  // Tokens this task has spent, as reported (ADR-145). Saved with the thread.
+  private spent = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   // Other folders the person allowed for this task (ADR-135). Never saved: a command could write the thread file.
   private readonly folders: string[] = []
   // Folders of local skills the person loaded in this task (ADR-140): read-only, and only their own files.
@@ -217,7 +245,7 @@ export class TaskAgent implements AgentSession {
     this.goal = goal
     this.o = o
     this.id = id
-    // tokenCeiling is 0 because provider.chat returns no usage; the ceiling is not charged yet (see report).
+    // tokenCeiling is 0: the goal budget is in steps. Real usage is counted per task in `spent`, not charged to a ceiling.
     this.session = new Session({ id, mode, tokenCeiling: 0, executor: async () => ({ output: '' }) })
     // The loop's gate is authoritative; the executor re-checks it and runs only what the loop allowed.
     // The stored paste key is masked by exact value in every tool output (ADR-106, ADR-114 point 7), read per call.
@@ -252,7 +280,9 @@ export class TaskAgent implements AgentSession {
     this.title = saved.title
     this.archived = saved.archived === true
     this.pinnedTask = saved.pinned === true
+    this.startedWith = saved.pin
     this.outside = saved.outside === true
+    this.spent = { input: saved.usage?.input ?? 0, output: saved.usage?.output ?? 0, cacheRead: saved.usage?.cacheRead ?? 0, cacheWrite: saved.usage?.cacheWrite ?? 0 }
     this.stamp = saved.stamp ?? null
     Object.assign(this.claudeSession, { id: saved.claude.id, started: saved.claude.started })
     // Older files do not say: a started session is taken to hold everything.
@@ -297,7 +327,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, outside: this.outside, ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, outside: this.outside, usage: this.spent, ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -383,8 +413,8 @@ export class TaskAgent implements AgentSession {
     deleteThread(this.o.dataDir, this.fileId)
   }
 
-  meta(): { title?: string; archived: boolean; pinned?: boolean } {
-    return { ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
+  meta(): { title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number } } {
+    return { usage: { ...this.spent }, ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
   }
 
   // An empty title takes the name away.
@@ -484,6 +514,7 @@ export class TaskAgent implements AgentSession {
         approve: (call, gone) => this.awaitApproval(call, gone),
         signal: this.stopper.signal,
         halt: () => { finished = false },
+        onUsage: (u) => this.spend(u),
       })
       // Words only: an image was never passed on this path, so it must not linger on a history entry either.
       this.history.push(...turn.map((m) => ({ role: m.role, content: textOf(m.content) })), { role: 'assistant', content: text })
@@ -502,7 +533,9 @@ export class TaskAgent implements AgentSession {
   }
 
   private async runOnce(): Promise<boolean> {
-    const external = this.o.external?.()
+    // Pinned at the first turn: switching the active provider later does not move a running task.
+    if (!this.startedWith && this.o.pinNow) { this.startedWith = this.o.pinNow(); this.keep() }
+    const external = this.o.external?.(this.startedWith)
     if (external) return this.runExternal(external)
     const snapshot = [...this.history]
     this.history.push(...this.pendingUser.splice(0).map(wire))
@@ -514,7 +547,7 @@ export class TaskAgent implements AgentSession {
     let result: Awaited<ReturnType<typeof runAgent>>
     try {
       result = await runAgent({
-        chat: this.o.chat,
+        chat: this.counted,
         signal: stopper.signal,
         execute: async (call) => {
           // Here and not from the result, so a turn that fails later stays tainted.
@@ -594,6 +627,18 @@ export class TaskAgent implements AgentSession {
     return false
   }
 
+  private spend(u: { input: number; output: number; cacheRead: number; cacheWrite: number }): void {
+    for (const f of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) this.spent[f] += u[f]
+    this.keep()
+  }
+
+  // The chat function, adding what each reply reports to this task. A reply with no usage adds nothing.
+  private readonly counted: ChatFn = async (req) => {
+    const r = await (this.startedWith && this.o.chatFor ? this.o.chatFor(this.startedWith) : this.o.chat)(req)
+    if (r.usage) this.spend({ input: r.usage.input, output: r.usage.output, cacheRead: r.usage.cached ?? 0, cacheWrite: 0 })
+    return r
+  }
+
   // Fan-out for every provider (ADR-137): each task is its own loop over the same chat function, with read-only
   // tools, the same Stop, and the spawn/parent/done rows Parallel execution already draws for Claude's subagents.
   private async runSubagents(call: ProviderCall, signal: AbortSignal): Promise<string> {
@@ -620,7 +665,7 @@ export class TaskAgent implements AgentSession {
     const uses = new Map<string, WireCall['function']>()
     try {
       const result = await runAgent({
-        chat: this.o.chat,
+        chat: this.counted,
         signal,
         messages: [{ role: 'system', content: SUBAGENT_SYSTEM }, { role: 'user', content: task.prompt }],
         maxSteps: SUBAGENT_STEPS,
@@ -649,16 +694,15 @@ export class TaskAgent implements AgentSession {
   // A dynamic workflow (ADR-138): the model writes a short script using the hooks the workflow-authoring skill
   // describes, and this runs it. The plan lives in the script, so a 25-agent workflow is ~20 lines of tool call
   // instead of a huge JSON blob that a model's output limit can cut in half. The call is class 'write', so a person
-  // approves the script before it runs (Autopilot may answer that card, per ADR-126).
+  // approves the script before it runs, Autopilot or not (awaitApproval never auto-answers it).
   private async runWorkflow(call: ProviderCall, signal: AbortSignal): Promise<string> {
     const args = (call.args ?? {}) as { script?: unknown }
     const script = typeof args.script === 'string' ? args.script : ''
     if (script.trim() === '') return JSON.stringify({ ok: false, error: 'script: a JavaScript body is required' })
     if (script.length > MAX_WORKFLOW_CHARS) return JSON.stringify({ ok: false, error: `script: at most ${MAX_WORKFLOW_CHARS} characters` })
     const source = stripWorkflowExports(script)
-    let fn: (...a: unknown[]) => Promise<unknown>
     try {
-      fn = new AsyncFunction('agent', 'parallel', 'pipeline', 'phase', 'log', 'args', 'budget', source) as typeof fn
+      new Function(`return async () => {${source}\n}`) // a syntax error is reported before a thread starts
     } catch (err) {
       return JSON.stringify({ ok: false, error: `script does not compile: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}` })
     }
@@ -670,43 +714,55 @@ export class TaskAgent implements AgentSession {
       running++
       try { return await work() } finally { running--; waiting.shift()?.() }
     }
-    const agent = async (prompt: unknown, opts: { label?: unknown } = {}): Promise<string> => {
-      if (signal.aborted) throw new Error('stopped')
+    // One signal for every sub-agent: Stop (the task's signal) and the timeout both abort it.
+    const stop = new AbortController()
+    const link = () => stop.abort()
+    if (signal.aborted) stop.abort()
+    signal.addEventListener('abort', link, { once: true })
+    const agent = async (prompt: unknown, label: unknown): Promise<string> => {
+      if (stop.signal.aborted) throw new Error('stopped')
       if (made >= MAX_WORKFLOW_AGENTS) throw new Error(`at most ${MAX_WORKFLOW_AGENTS} agents in one workflow`)
       const task = {
         prompt: String(prompt ?? '').trim().slice(0, 4000),
-        label: String(opts?.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || `Agent ${made + 1}`,
+        label: String(label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || `Agent ${made + 1}`,
       }
       if (task.prompt === '') throw new Error('agent(): a prompt is required')
       const index = made++
-      return slot(() => this.runSubagent(task, call.id, index, signal)).then((r) => r.answer)
+      return slot(() => this.runSubagent(task, call.id, index, stop.signal)).then((r) => r.answer)
     }
-    const parallel = async (thunks: unknown): Promise<unknown[]> => {
-      if (!Array.isArray(thunks)) return []
-      return Promise.all(thunks.map(async (t) => {
-        try { return await (t as () => unknown)() } catch { return null }
-      }))
-    }
-    const pipeline = async (items: unknown, ...stages: Array<(value: unknown, item: unknown, index: number) => unknown>): Promise<unknown[]> => {
-      const list = Array.isArray(items) ? items : []
-      return Promise.all(list.map(async (item, i) => {
-        let value: unknown = item
-        for (const stage of stages) {
-          try { value = await stage(value, item, i) } catch { return null }
-        }
-        return value
-      }))
-    }
-    const phase = (title: unknown) => this.say({ role: 'tool', content: `Phase: ${String(title ?? '').replace(/\s+/g, ' ').slice(0, 120)}` })
-    const log = (message: unknown) => this.say({ role: 'tool', content: String(message ?? '').replace(/\s+/g, ' ').slice(0, 300) })
-    const budget = { total: null as number | null, spent: () => 0, remaining: () => Infinity }
-    const timer = new Promise<never>((_, fail) => setTimeout(() => fail(new Error('the workflow ran over 10 minutes')), WORKFLOW_TIMEOUT_MS))
+    const url = URL.createObjectURL(new Blob([WORKFLOW_WORKER], { type: 'text/javascript' }))
+    const worker = new Worker(url)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let notes = 0 // a script cannot flood the thread with log() calls
     try {
-      const result = await Promise.race([fn(agent, parallel, pipeline, phase, log, undefined, budget), timer])
-      const text = typeof result === 'string' ? result : safeJson(result)
+      const done = new Promise<string>((ok, no) => {
+        timer = setTimeout(() => no(new Error('the workflow ran over 10 minutes')), WORKFLOW_TIMEOUT_MS)
+        stop.signal.addEventListener('abort', () => no(new Error('stopped')), { once: true })
+        worker.onerror = (e) => no(new Error(e.message || 'the script crashed'))
+        worker.onmessage = (e: MessageEvent) => {
+          const m = e.data as { id?: number; op?: string; a?: unknown; b?: unknown; done?: string; fail?: string }
+          if (m.done !== undefined) return ok(m.done)
+          if (m.fail !== undefined) return no(new Error(m.fail))
+          const reply = (value: unknown, error?: string) => { try { worker.postMessage({ id: m.id, value, error }) } catch { /* the worker is gone */ } }
+          if (m.op === 'agent') agent(m.a, m.b).then((v) => reply(v), (err: unknown) => reply(undefined, err instanceof Error ? err.message : String(err)))
+          else {
+            const text = String(m.a ?? '').replace(/\s+/g, ' ')
+            if (++notes <= 500) this.say({ role: 'tool', content: m.op === 'phase' ? `Phase: ${text.slice(0, 120)}` : text.slice(0, 300) })
+            reply(undefined)
+          }
+        }
+        worker.postMessage({ source })
+      })
+      const text = await done
       return JSON.stringify({ ok: true, agents: made, result: text.slice(0, 4000) })
     } catch (err) {
       return JSON.stringify({ ok: false, agents: made, error: (err instanceof Error ? err.message : String(err)).slice(0, 500) })
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', link)
+      stop.abort() // sub-agents still running when the script ended, timed out or was stopped
+      worker.terminate()
+      URL.revokeObjectURL(url)
     }
   }
 
@@ -719,14 +775,16 @@ export class TaskAgent implements AgentSession {
 
   // Mints an approval on the approval origin and polls its status until a decision or expiry.
   // In Autopilot Code answers itself. The mode is read live, so switching back stops the next call of a running turn.
-  // web_fetch, connector calls, the person's MCP server and another folder are still asked about
+  // a workflow script, web_fetch, connector calls, the person's MCP server and another folder are still asked about
   // (ADR-113, ADR-128, ADR-133, ADR-135).
   private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string }> {
     // A tool of the person's own MCP server, or another folder, brings in content from outside the project.
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
-    if (this.session.mode === 'autopilot' && call.name !== 'web_fetch' && call.name !== 'add_folder' && !isConnector(call.name) && !call.name.startsWith('mcp__') && !this.session.messages.some(fromRemote) && this.o.approvals.autopilot?.() === 'on') {
+    if (this.session.mode === 'autopilot' && call.name !== 'web_fetch' && call.name !== 'add_folder' && call.name !== 'workflow' && !isConnector(call.name) && !call.name.startsWith('mcp__') && !this.outside && !this.session.messages.some(fromRemote) && this.o.approvals.autopilot?.() === 'on') {
       return gone?.aborted ? false : 'auto'
     }
+    // The card shows at most CARD_MAX_CHARS of a string, so a call with a longer one could be approved partly unseen.
+    if (overCard(call.args)) return false
     const key = this.outside ? null : exactKey(call, this.o.root)
     if (key !== null && this.grants.has(key)) {
       if (gone?.aborted) return false

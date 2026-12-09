@@ -97,7 +97,7 @@ test('session exchange sets an HttpOnly SameSite=Strict cookie that unlocks /api
   const ok = await fetch(`${st.url}/session`, { method: 'POST', headers: { origin: st.url, 'content-type': 'application/json' }, body: JSON.stringify({ token: st.session.launchToken }) })
   expect(ok.status).toBe(200)
   const cookie = ok.headers.get('set-cookie') ?? ''
-  expect(cookie).toMatch(/^fc_session=[0-9a-f]{64};/)
+  expect(cookie).toMatch(/^fc_session_\d+=[0-9a-f]{64};/)
   expect(cookie).toContain('HttpOnly')
   expect(cookie).toContain('SameSite=Strict')
   const pair = cookie.split(';')[0]

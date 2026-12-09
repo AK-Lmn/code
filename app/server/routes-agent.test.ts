@@ -1,11 +1,12 @@
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { createGoal, start } from '../../packages/core/src/goal'
 import type { PendingApproval } from '../../packages/core/src/session'
 import { approvalPayload } from './agent-runtime'
 import { cleanEnhanced, enhancePrompt, ENHANCER_SYSTEM } from './enhance'
 import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createPullRequests } from './pull-requests'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRoutines, nextRun, parseSchedule, type Routine } from './routines'
@@ -121,6 +122,18 @@ describe('/api/tasks', () => {
     expect(body.tasks[0].messages).toBe(0)
   })
 
+  test('GET ?q= lists the ids of tasks whose name, goal or messages hold the words', async () => {
+    const { call } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks', 'POST', { goal: { ...goalBody, text: 'Second' } })
+    await call('/api/tasks/task-2/messages', 'POST', { content: 'Needle in a haystack' }).catch(() => null)
+    const ids = async (q: string) => ((await (await call(`/api/tasks?q=${encodeURIComponent(q)}`)).json()) as { matches: string[] }).matches
+    expect(await ids('PARSER')).toEqual(['task-1'])
+    expect(await ids('second')).toEqual(['task-2'])
+    expect(await ids('needle')).toEqual(['task-2'])
+    expect(await ids('nothing like it')).toEqual([])
+  })
+
   test('a session that fails to open returns a generic 500, not the internal message', async () => {
     const { call } = setup({
       openSession: () => { throw new Error('secret path /home/user/.ssh') },
@@ -144,6 +157,18 @@ describe('/api/tasks/:id/messages', () => {
       { role: 'user', content: 'hello' },
       { role: 'user', content: 'again' },
     ])
+  })
+
+  test('GET ?since=N sends only the messages after N; a bad or too large N sends all', async () => {
+    const { call } = setup()
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    for (const content of ['a', 'b', 'c']) await call('/api/tasks/task-1/messages', 'POST', { content })
+    const get = async (q: string) => (await (await call(`/api/tasks/task-1/messages${q}`)).json()) as { messages: { content: string }[]; from: number; total: number }
+    expect((await get('')).messages.length).toBe(3)
+    const part = await get('?since=2')
+    expect([part.messages.map((m) => m.content), part.from, part.total]).toEqual([['c'], 2, 3])
+    expect((await get('?since=9')).messages.length).toBe(3)
+    expect((await get('?since=x')).from).toBe(0)
   })
 
   test('a rejected runTurn returns 502 turn-failed and leaves the goal idle so a retry restarts it', async () => {
@@ -524,6 +549,21 @@ describe('routine routes and timer', () => {
     t.done()
   })
 
+  test('a live process holding the lock keeps this one from firing; a dead owner is taken over', async () => {
+    const t = routines()
+    await t.call('/api/routines', 'POST', { prompt: 'locked', schedule: daily })
+    t.clock.t = new Date(2026, 11, 12, 10, 0).getTime()
+    const lock = join(t.dir, 'routines.lock')
+    writeFileSync(lock, String(process.ppid))
+    t.tick()
+    expect(t.fired).toEqual([])
+    writeFileSync(lock, '2147483646')
+    t.tick()
+    expect(t.fired).toEqual(['locked'])
+    expect(readFileSync(lock, 'utf8')).toBe(String(process.pid))
+    t.done()
+  })
+
   test('turning a routine back on counts the next run from then, so it does not fire for the time it was off', async () => {
     const t = routines()
     const made = await t.call('/api/routines', 'POST', { prompt: 'p', schedule: daily, enabled: false })
@@ -549,6 +589,54 @@ describe('routine routes and timer', () => {
     t.done()
   })
 
+  test('a failed send is kept as the last error, the next run waits for a task that is still working, and an unwritable folder does not throw', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'routines-'))
+    const clock = { t: new Date(2026, 11, 9, 8, 0).getTime() }
+    let end!: (v: { error?: string }) => void
+    let fired = 0
+    const r = createRoutines({ dataDir: dir, now: () => clock.t, fire: async () => { fired++; return { task: 't', done: new Promise((res) => { end = res }) } } })
+    const call = async (path: string, method = 'GET', body?: unknown) => {
+      const res = await r.handle(new Request(`http://127.0.0.1:7777${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }))
+      return { status: res?.status, body: (await res?.json()) as any }
+    }
+    const made = await call('/api/routines', 'POST', { prompt: 'p', schedule: daily })
+    expect((await call(`/api/routines/${made.body.id}/run`, 'POST', {})).status).toBe(202)
+    await Bun.sleep(0)
+    clock.t = new Date(2026, 11, 11, 10, 0).getTime()
+    r.tick()
+    expect(fired).toBe(1)
+    expect((await call(`/api/routines/${made.body.id}/run`, 'POST', {})).body.code).toBe('busy')
+    end({ error: 'No API key is saved.' })
+    await Bun.sleep(0)
+    expect((await call('/api/routines')).body.routines[0]).toMatchObject({ lastError: 'No API key is saved.', active: false })
+    writeFileSync(join(dir, 'blocker'), '')
+    const broken = createRoutines({ dataDir: join(dir, 'blocker', 'sub'), fire: async () => ({}) })
+    const res = await broken.handle(new Request('http://127.0.0.1:7777/api/routines', { method: 'POST', body: JSON.stringify({ prompt: 'x', schedule: daily }) }))
+    expect(res?.status).toBe(500)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('a routine runs only in the project it was made in', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'routines-'))
+    const clock = { t: new Date(2026, 11, 9, 8, 0).getTime() }
+    const fired: string[] = []
+    const open = (projectRoot: string) => createRoutines({ dataDir: dir, projectRoot, now: () => clock.t, fire: async (x) => { fired.push(x.prompt); return { task: 't' } } })
+    const a = open('/work/alpha')
+    const made = await (await a.handle(new Request('http://127.0.0.1:7777/api/routines', { method: 'POST', body: JSON.stringify({ prompt: 'p', schedule: daily }) })))!.json() as any
+    expect(made.project).toBe('/work/alpha')
+    a.stop()
+    const b = open('/work/beta')
+    clock.t = new Date(2026, 11, 10, 10, 0).getTime()
+    b.tick()
+    expect(fired).toEqual([])
+    const run = await b.handle(new Request(`http://127.0.0.1:7777/api/routines/${made.id}/run`, { method: 'POST', body: '{}' }))
+    expect(run?.status).toBe(409)
+    expect(((await run!.json()) as any).code).toBe('elsewhere')
+    open('/work/alpha').tick()
+    expect(fired).toEqual(['p'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   test('routines and dismissed prompts survive a restart, and the file is private', async () => {
     const t = routines()
     await t.call('/api/routines', 'POST', { prompt: 'keep me', schedule: daily })
@@ -560,5 +648,53 @@ describe('routine routes and timer', () => {
     expect(back.dismissed).toEqual(['fix the build'])
     expect(JSON.parse(readFileSync(join(t.dir, 'routines.json'), 'utf8')).routines).toHaveLength(1)
     t.done()
+  })
+})
+
+describe('pull requests in the task summary', () => {
+  const dirs: string[] = []
+  const repo = (branch: string, gh: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'prs-'))
+    dirs.push(dir)
+    Bun.spawnSync(['git', 'init', '-q', '-b', branch, dir])
+    Bun.spawnSync(['git', '-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'])
+    const bin = join(dir, 'fake-gh')
+    writeFileSync(bin, `#!/bin/sh\n${gh}\n`, { mode: 0o755 })
+    return { dir, bin }
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 400))
+  const list = async (call: ReturnType<typeof setup>['call']) => ((await (await call('/api/tasks')).json()) as { tasks: { pullRequests?: { url: string; state?: string }[] }[] }).tasks[0]
+  afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })))
+
+  test('finds the pull requests of the branch and of links the task printed, with their state', async () => {
+    const { dir, bin } = repo('feat', `case "$2" in list) [ "$4" = feat ] && echo '[{"url":"https://github.com/o/r/pull/5","number":5,"state":"OPEN","title":"T"}]' ;; view) echo '{"url":"'$3'","number":9,"state":"MERGED","title":"U"}' ;; esac`)
+    const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
+    const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
+    sessions.get(made.id)!.append({ role: 'tool', content: 'created https://github.com/o/r/pull/9 and see https://github.com/o/r/pull/9.' })
+    await call('/api/tasks')
+    await settle()
+    await call('/api/tasks') // the page asks again every few seconds: the branch is known now
+    await settle()
+    const t = await list(call)
+    expect(t.pullRequests?.map((p) => [p.url, p.state])).toEqual([['https://github.com/o/r/pull/5', 'open'], ['https://github.com/o/r/pull/9', 'merged']])
+  })
+
+  test('without gh the printed links still show, with no state, and nothing fails', async () => {
+    const { dir } = repo('feat', 'true')
+    const { call, sessions } = setup({ pullRequests: createPullRequests({ repo: dir, gh: join(dir, 'no-such-gh') }).for })
+    const made = (await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }
+    sessions.get(made.id)!.append({ role: 'assistant', content: 'PR: https://github.com/o/r/pull/3' })
+    await call('/api/tasks')
+    await settle()
+    expect((await list(call)).pullRequests).toEqual([{ url: 'https://github.com/o/r/pull/3', number: 3 }])
+  })
+
+  test('the main branch has no pull requests of its own, and a task with none has no field', async () => {
+    const { dir, bin } = repo('main', 'echo \'[{"url":"https://github.com/o/r/pull/1","state":"OPEN"}]\'')
+    const { call } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks')
+    await settle()
+    expect((await list(call)).pullRequests).toBeUndefined()
   })
 })

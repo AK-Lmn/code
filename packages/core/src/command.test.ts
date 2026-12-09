@@ -155,6 +155,13 @@ test('child env is the allowlist: HOME reaches the child, secrets do not (ADR-13
   for (const secret of ['GH_TOKEN', 'ANTHROPIC_API_KEY']) expect(keys).not.toContain(secret)
 })
 
+test('git, gh and ssh cannot wait for a prompt: the child env says so', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cmd-noprompt-'))
+  writeFileSync(join(dir, 'e.js'), 'console.log(process.env.GIT_TERMINAL_PROMPT + process.env.GH_PROMPT_DISABLED)')
+  const r = await runCommand([process.execPath, join(dir, 'e.js')], { root: dir, source: { PATH: process.env.PATH } })
+  expect(r.stdout.trim()).toBe('01')
+})
+
 test('cancel kills the whole process group, including grandchildren', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cmd-kill-'))
   const pidFile = join(dir, 'pid')

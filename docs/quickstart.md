@@ -110,7 +110,7 @@ File writes made by a task are recorded in a pre-image journal under the app dat
 - `GET /api/undo?task=<id>` lists the files a task changed, with added and removed line counts.
 - `POST /api/undo` with `{"task": "<id>"}` restores the files to their state before the task.
 
-If undo cannot restore the files cleanly, it refuses and returns `409` with a `reason`. Undo covers recorded file writes only, not shell commands or web fetches.
+If a file was edited by hand since the write, undo skips it, restores the others and lists each skipped file with its reason (`partial`). If no file can be restored it returns `409` with a `reason` and the `skipped` list. Undo covers recorded file writes only, not shell commands or web fetches.
 
 ## 10. Stop
 

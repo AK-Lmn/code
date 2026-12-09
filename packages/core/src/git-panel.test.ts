@@ -72,6 +72,10 @@ describe('parseStatus', () => {
     ])
   })
 
+  test.each(['AA', 'DD', 'AU', 'UA', 'DU', 'UD', 'UU'])('unmerged %s is conflicted', (xy) => {
+    expect(parseStatus(`## main\n${xy} f.txt\n`).entries).toEqual([{ path: 'f.txt', status: 'conflicted', untracked: false }])
+  })
+
   test('marks untracked files and skips ignored ones', () => {
     const r = parseStatus('## main\n?? notes.md\n!! build/\n')
     expect(r.entries).toEqual([{ path: 'notes.md', status: 'untracked', untracked: true }])

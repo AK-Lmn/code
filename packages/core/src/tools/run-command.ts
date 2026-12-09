@@ -1,6 +1,6 @@
 // run_command adapter (ADR-114, ADR-119). Wraps command.ts: argv only, shell:false, cwd fixed to the
 // project root, a timeout and an output cap. The approval card is the control; this adapter adds no authority.
-import { runCommand, validateCommand, type RunResult } from '../command'
+import { runCommand, validateCommand, TIMEOUT_NOTE, type RunResult } from '../command'
 import { PathError, resolveInRoots } from '../paths'
 
 export const DEFAULT_TIMEOUT_MS = 120_000
@@ -80,7 +80,7 @@ export async function runCommandTool(input: RunCommandInput, opts: RunCommandOpt
     const r: RunResult = await run(input.argv, { root: opts.root, signal: ctl.signal, source: opts.source })
     const cap = opts.maxOutputBytes ?? DEFAULT_OUTPUT_BYTES
     const out = capText(r.stdout, cap)
-    const err = capText(r.stderr, cap)
+    const err = capText(timedOut ? (r.stderr ? `${r.stderr.replace(/\n?$/, "\n")}${TIMEOUT_NOTE}` : TIMEOUT_NOTE) : r.stderr, cap)
     return {
       ok: true,
       code: r.code,

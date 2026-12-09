@@ -4,7 +4,7 @@ import { isoOrEmpty, renderTasks } from './panels.js'
 import { ageLabel, buildTaskList, pullRequestLinks } from './tasks-list.js'
 
 import { ageLabel, buildTaskList } from './tasks-list.js'
-import { buildSchedule, describeSchedule, findRepeat, lastRunLabel, nextRunLabel, normalizePrompt, scheduleFields, similar } from './routines.js'
+import { buildSchedule, describeSchedule, draftOf, findRepeat, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, scheduleFields, similar, typedText } from './routines.js'
 import { createRoutine, dismissRepeat, listRoutines, runRoutine } from './api.js'
 
 // Fake DOM for renderTasks: panels.js reads the global document through dom.js and builds nodes with instanceof Node.
@@ -218,8 +218,8 @@ test('renderTasks shows a PR icon with its state only on rows with linked PRs', 
   renderTasks(
     [
       { ...row('aaaaaaaaaaaaaaaa', 'none', MIN) },
-      { ...row('bbbbbbbbbbbbbbbb', 'merged one', 2 * MIN), prs: [{ url: 'u', state: 'closed' }, { url: 'v', state: 'merged' }] },
-      { ...row('cccccccccccccccc', 'open one', 3 * MIN), prs: [{ url: 'u', state: 'open' }] },
+      { ...row('bbbbbbbbbbbbbbbb', 'merged one', 2 * MIN), pullRequests: [{ url: 'u', state: 'closed' }, { url: 'v', state: 'merged' }] },
+      { ...row('cccccccccccccccc', 'open one', 3 * MIN), pullRequests: [{ url: 'u', state: 'open' }] },
     ],
     null,
   )
@@ -246,6 +246,13 @@ describe('repeat detection', () => {
     expect(findRepeat(['Fix the login bug in auth', 'Fix the logout bug in auth page', 'Write tests for the parser module'])).toBeNull()
     expect(findRepeat(['continue', 'continue', 'continue', 'ok thanks', 'ok thanks', 'ok thanks'])).toBeNull()
   })
+  test('attachment lines and pasted blocks are ignored, so a shared screenshot name is not a repeat', () => {
+    const shot = (t: string) => `${t}\nAttached image: Screenshot 2026-12-09 at 10.00.00.png`
+    expect(findRepeat([shot('fix the header spacing'), shot('add a dark mode toggle'), shot('rename the export button')])).toBeNull()
+    expect(findRepeat(['Attached image: Screenshot 2026-12-09 at 10.00.00.png', 'Attached image: Screenshot 2026-12-09 at 10.00.01.png', 'Attached image: Screenshot 2026-12-09 at 10.00.02.png'])).toBeNull()
+    expect(typedText('look at this\n```\nlong pasted log line\n```\nAttached file: a.txt\n```\nbody\n```')).toBe('look at this')
+    expect(findRepeat([shot(ask), ask, shot(ask)])?.count).toBe(3)
+  })
   test('the biggest group wins', () => {
     const other = 'Check the weather report for Ljubljana'
     expect(findRepeat([ask, ask, ask, other, other, other, other])?.count).toBe(4)
@@ -256,6 +263,16 @@ describe('repeat detection', () => {
     expect(findRepeat(prompts, { dismissed: [normalizePrompt('Summarize the open issues in this repo now')] })).toBeNull()
     expect(findRepeat(prompts, { routines: [{ prompt: 'summarize the open issues in this repo' }] })).toBeNull()
     expect(findRepeat(prompts, { dismissed: [normalizePrompt('Check the weather report for Ljubljana')] })).not.toBeNull()
+  })
+})
+
+describe('converting a task prefills the dialog', () => {
+  const text = 'Check the open pull requests every morning\n\nAttached image: a.png\n\nAttached file: b.md\n````\nx\n````'
+  test('attachments are cut off', () => expect(stripAttachments(text)).toBe('Check the open pull requests every morning'))
+  test('the first real user message wins, then the goal text', () => {
+    const task = { title: 'PR check', goal: { text: 'goal words' } }
+    expect(draftOf(task, [{ role: 'assistant', content: 'hi' }, { role: 'user', content: text }])).toEqual({ name: 'PR check', prompt: 'Check the open pull requests every morning' })
+    expect(draftOf({ goal: { text } }, [])).toEqual({ name: 'Check the open pull requests every morning', prompt: 'Check the open pull requests every morning' })
   })
 })
 

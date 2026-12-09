@@ -103,7 +103,7 @@ function completion(model: string, text: string, calls: Call[]) {
       message: { role: 'assistant', content: toolCalls.length ? null : text, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) },
       finish_reason: toolCalls.length ? 'tool_calls' : 'stop',
     }],
-    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 },
   }
 }
 

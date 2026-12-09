@@ -31,7 +31,7 @@ could run a prompt later or repeatedly, and no scheduling code existed to reuse.
 ## Consequences
 
 - A routine that needs an approval waits for the person, like any task; it does not make the app unattended.
-- A task started by a routine can wait a long time on a card. The routine does not wait for its end.
+- A task started by a routine can wait a long time on a card. The next run is skipped while it still works, and a failed send is kept as the last error. A routine runs only in the project it was made in.
 - Closing the app skips runs. This is stated on the page.
 
 ## Alternatives considered

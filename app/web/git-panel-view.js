@@ -47,6 +47,7 @@ export function fileRow(file) {
     deleted: count(file?.deleted),
     binary,
     untracked: file?.untracked === true,
+    conflicted: file?.status === 'conflicted',
   }
 }
 
@@ -86,7 +87,8 @@ export function buildGitPanelView(data) {
       sensitive: Array.isArray(data?.sensitive) ? data.sensitive.map(text) : [],
     }
   }
-  const rows = (Array.isArray(data.files) ? data.files : []).map(fileRow)
+  // Conflicted files first (stable), so a merge in progress is the first thing seen.
+  const rows = (Array.isArray(data.files) ? data.files : []).map(fileRow).sort((a, b) => Number(b.conflicted) - Number(a.conflicted))
   const empty = rows.length === 0
   const added = count(data.totals?.added)
   const deleted = count(data.totals?.deleted)

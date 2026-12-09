@@ -16,16 +16,32 @@ export const textOf = (c: Msg['content']): string => (typeof c === 'string' ? c 
 export const textChars = (m: Msg): number => textOf(m.content).length
 export interface ToolSpec { name: string; description: string; parameters: object }
 export interface ToolCall { id: string; name: string; args: unknown }
-export interface Reply { text: string; toolCalls: ToolCall[]; model: string; cut?: boolean }
+/** Tokens the provider reported for one call. Absent when it reported none: never estimated. */
+export interface Usage { input: number; output: number; cached?: number }
+export interface Reply { text: string; toolCalls: ToolCall[]; model: string; cut?: boolean; usage?: Usage }
+
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null)
+
+/** The usage block of an OpenAI-style reply, or undefined unless both counts are valid non-negative integers. */
+export function parseUsage(u: any): Usage | undefined {
+  const input = count(u?.prompt_tokens)
+  const output = count(u?.completion_tokens)
+  if (input === null || output === null) return undefined
+  const cached = count(u?.prompt_tokens_details?.cached_tokens)
+  // OpenAI counts cached tokens inside prompt_tokens; input here is the uncached part, so input + cached is counted once.
+  return { input: cached !== null ? Math.max(0, input - cached) : input, output, ...(cached !== null ? { cached } : {}) }
+}
 
 export const MAX_TOKENS_CAP = 8192
 export const DEFAULT_MAX_TOKENS = 1024
 export const DEFAULT_TIMEOUT_MS = 60_000
 export const DEFAULT_ATTEMPTS = 3
-export const MAX_RETRY_AFTER_MS = 30_000
+export const MAX_RETRY_AFTER_MS = 120_000
+export const RATE_LIMIT_ATTEMPTS = 5
 const BACKOFF_MS = 250
+const RATE_LIMIT_BACKOFF_MS = 1000
 
-export type InferenceErrorKind = 'auth' | 'rate-limit' | 'server' | 'network' | 'client' | 'protocol'
+export type InferenceErrorKind = 'auth' | 'rate-limit' | 'server' | 'network' | 'client' | 'protocol' | 'upstream'
 
 // Messages never include the key or the response body (a body may echo the key).
 export class InferenceError extends Error {
@@ -43,8 +59,25 @@ export interface ChatOpts {
   baseUrl: string; key: string; model: string; messages: Msg[]; tools?: ToolSpec[]
   maxTokens?: number; timeoutMs?: number; attempts?: number
   fetch?: typeof fetch
+  /** Aborts the request (and any retry wait): the Stop button. */
+  signal?: AbortSignal
   sleep?: (ms: number) => Promise<void>
   random?: () => number
+}
+
+/** One sentence that names the cause of a failed model request. Never holds the key or the response body. */
+export function explainInference(e: { kind?: unknown; status?: unknown }): string {
+  const s = typeof e.status === 'number' ? ` (${e.status})` : ''
+  switch (e.kind) {
+    case 'auth': return `The model provider rejected the API key${s}. Check the key in Settings.`
+    case 'rate-limit': return `The model provider is rate limiting this key${s} and still refused after several waits. Wait a minute and send again.`
+    case 'server': return `The model provider had an error on its side${s}. Send again, or pick another model.`
+    case 'network': return 'The model provider could not be reached or timed out. Check the connection, then send again.'
+    case 'upstream': return 'The model provider answered with an error instead of a reply. Check the model name and your balance, then send again.'
+    case 'protocol': return 'The model provider sent a reply this app cannot read, or an empty one. Send again, or pick another model.'
+    case 'client': return `The model provider refused the request${s}. Check the model name, or start a new task if the thread is long.`
+    default: return 'The model request failed, try again.'
+  }
 }
 
 const RETRYABLE = new Set<InferenceErrorKind>(['network', 'rate-limit', 'server'])
@@ -98,7 +131,10 @@ async function send(o: ChatOpts, body: unknown): Promise<Sent> {
     const ctl = new AbortController()
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; ctl.abort() }, o.timeoutMs ?? DEFAULT_TIMEOUT_MS)
-    const sent = { ctl, disarm: () => clearTimeout(timer), timedOut: () => timedOut }
+    const stop = () => ctl.abort()
+    if (o.signal?.aborted) stop()
+    else o.signal?.addEventListener('abort', stop, { once: true })
+    const sent = { ctl, disarm: () => { clearTimeout(timer); o.signal?.removeEventListener('abort', stop) }, timedOut: () => timedOut }
     try {
       const res = await f(`${o.baseUrl}/v1/chat/completions`, {
         method: 'POST',
@@ -108,15 +144,18 @@ async function send(o: ChatOpts, body: unknown): Promise<Sent> {
         signal: ctl.signal,
       })
       if (res.ok) return { ...sent, res }
-      clearTimeout(timer)
+      sent.disarm()
       err = statusError(res.status)
       retryAfter = retryAfterMs(res.headers.get('retry-after'))
     } catch {
-      clearTimeout(timer)
+      sent.disarm()
+      if (o.signal?.aborted) throw new InferenceError('network', 'inference request stopped')
       err = new InferenceError('network', timedOut ? 'inference request timed out' : 'inference network error')
     }
-    if (n >= attempts || !RETRYABLE.has(err.kind)) throw err
-    const backoff = BACKOFF_MS * 2 ** (n - 1) * (0.5 + random() / 2)
+    const limit = err.kind === 'rate-limit' ? Math.max(attempts, RATE_LIMIT_ATTEMPTS) : attempts
+    if (n >= limit || !RETRYABLE.has(err.kind)) throw err
+    const backoff = (err.kind === 'rate-limit' ? RATE_LIMIT_BACKOFF_MS : BACKOFF_MS) * 2 ** (n - 1) * (0.5 + random() / 2)
+    if (o.signal?.aborted) throw new InferenceError('network', 'inference request stopped')
     await sleep(retryAfter === undefined ? backoff : Math.max(backoff, retryAfter))
   }
 }
@@ -132,7 +171,10 @@ export async function chat(o: ChatOpts): Promise<Reply> {
   } finally {
     sent.disarm()
   }
-  const choice = j.choices?.[0] ?? {}
+  // A 200 can still carry an error object or no choice: that is a failure, never an empty answer.
+  if (j?.error) throw new InferenceError('upstream', 'inference reply carried an error')
+  if (!Array.isArray(j?.choices) || typeof j.choices[0] !== 'object' || j.choices[0] === null) throw new InferenceError('protocol', 'inference reply has no choices')
+  const choice = j.choices[0]
   const m = choice.message ?? {}
   const toolCalls: ToolCall[] = (m.tool_calls ?? []).map((c: any) => {
     let args: unknown = {}
@@ -142,7 +184,7 @@ export async function chat(o: ChatOpts): Promise<Reply> {
   })
   // A truncated reply may hold a half-written tool call: reject it, never run it (ADR-107).
   if (choice.finish_reason === 'length' && toolCalls.length > 0) throw Object.assign(new InferenceError('protocol', 'inference reply truncated; tool calls rejected'), { truncated: true })
-  return { text: typeof m.content === 'string' ? m.content : '', toolCalls, model: typeof j.model === 'string' ? j.model : '', ...(choice.finish_reason === 'length' ? { cut: true } : {}) }
+  return { text: typeof m.content === 'string' ? m.content : '', toolCalls, model: typeof j.model === 'string' ? j.model : '', ...(choice.finish_reason === 'length' ? { cut: true } : {}), ...(parseUsage(j.usage) ? { usage: parseUsage(j.usage) } : {}) }
 }
 
 // Streams text deltas from server-sent events. Tool calls are not streamed; use chat() when tools are needed.
@@ -150,12 +192,18 @@ export async function chat(o: ChatOpts): Promise<Reply> {
 export async function* chatStream(o: ChatOpts): AsyncGenerator<string> {
   const sent = await send(o, payload(o, { stream: true }))
   sent.disarm()
+  // disarm detached Stop; keep it live while the stream is read.
+  if (o.signal?.aborted) sent.ctl.abort()
+  else o.signal?.addEventListener('abort', () => sent.ctl.abort(), { once: true })
   if (!sent.res.body) throw new InferenceError('protocol', 'inference stream has no body')
   const reader = sent.res.body.pipeThrough(new TextDecoderStream()).getReader()
   const idleMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS
   // Rejects on abort, so a stalled read ends even when the body stream ignores the abort signal.
   const aborted = new Promise<never>((_, rej) => sent.ctl.signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true }))
   aborted.catch(() => undefined)
+  // A stream that ends without one word of text is a failed reply, not an empty answer.
+  let got = false
+  const end = () => { if (!got) throw new InferenceError('protocol', 'inference stream had no content') }
   let buf = ''
   let stalled = false
   for (;;) {
@@ -175,11 +223,15 @@ export async function* chatStream(o: ChatOpts): AsyncGenerator<string> {
       buf = buf.slice(i + 1)
       if (!line.startsWith('data:')) continue
       const data = line.slice(5).trim()
-      if (data === '[DONE]') return
+      if (data === '[DONE]') return end()
       let d: unknown
-      try { d = JSON.parse(data)?.choices?.[0]?.delta?.content } catch { throw new InferenceError('protocol', 'inference stream event not JSON') }
-      if (typeof d === 'string' && d) yield d
+      try {
+        const ev = JSON.parse(data)
+        if (ev?.error) throw new InferenceError('upstream', 'inference stream carried an error')
+        d = ev?.choices?.[0]?.delta?.content
+      } catch (e) { throw e instanceof InferenceError ? e : new InferenceError('protocol', 'inference stream event not JSON') }
+      if (typeof d === 'string' && d) { got = true; yield d }
     }
-    if (chunk.done) return
+    if (chunk.done) return end()
   }
 }

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { saveKey } from '../../packages/core/src/keystore'
@@ -7,6 +7,7 @@ import { start } from './index'
 import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
+import { claudeAccount, claudeLimits, createUsage, keyAccount } from './usage'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -416,4 +417,119 @@ test('the skill list hides workflow-authoring but still offers the other remote 
   } finally {
     t.server.stop(true)
   }
+})
+
+describe('token usage store (ADR-145)', () => {
+  const acct = { id: 'a1', label: 'a@x.test', kind: 'login' as const }
+  const t = (n: number) => ({ input: n, output: 1, cacheRead: 0, cacheWrite: 0 })
+  test('keys the rows by provider, account and model; week rolls over; unreported is not estimated; file is 0600', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fcr-usage-'))
+    let now = new Date(2026, 5, 10, 12).getTime()
+    const u = createUsage(dir, () => now)
+    u.record({ provider: 'p', account: acct, model: 'm1', tokens: t(10) })
+    u.record({ provider: 'p', account: { ...acct, id: 'a2' }, model: 'm1', tokens: t(5) })
+    u.record({ provider: 'p', account: acct, model: 'm1', tokens: null })
+    expect(u.report('today').rows.map((r: any) => [r.accountId, r.input, r.turns, r.unreported])).toEqual([['a1', 10, 2, 1], ['a2', 5, 1, 0]])
+    now += 3 * 86400_000
+    u.record({ provider: 'p', account: acct, model: 'm1', tokens: t(1) })
+    expect(u.report('today').totals.input).toBe(1)
+    expect(u.report('week').totals.input).toBe(16)
+    now += 5 * 86400_000
+    expect(u.report('week').totals.input).toBe(1)
+    expect(u.report('all').totals.input).toBe(16)
+    u.flush()
+    expect(statSync(join(dir, 'usage.json')).mode & 0o777).toBe(0o600)
+    expect(createUsage(dir, () => now).report('all').totals.input).toBe(16)
+  })
+  test('limits are shown only while the window is still open, and only when well formed', () => {
+    const now = Date.now()
+    const u = createUsage(mkdtempSync(join(tmpdir(), 'fcr-usage-')), () => now)
+    u.limit('a1', { fiveHour: { utilization: 0.4, resetsAt: now / 1000 + 60 }, sevenDay: { utilization: 0.1, resetsAt: now / 1000 - 60 } })
+    expect(Object.values(u.report('all').limits)[0]).toMatchObject({ fiveHour: { utilization: 0.4 } })
+    expect((Object.values(u.report('all').limits)[0] as any).sevenDay).toBeUndefined()
+    expect(claudeLimits({ rate_limit_info: { unifiedWindows: { five_hour: { utilization: 50, resetsAt: 5 } } } })).toBeNull()
+    expect(claudeLimits({ rate_limit_info: { unifiedWindows: { five_hour: { utilization: 1.2, resetsAt: 5 } } } })).toMatchObject({ fiveHour: { utilization: 1.2 } })
+    expect(claudeLimits({})).toBeNull()
+  })
+  test('account ids are stable, differ per login, and never hold the key or the email', () => {
+    expect(claudeAccount({ email: 'a@x.test', orgId: 'o' })!.id).toBe(claudeAccount({ email: 'a@x.test', orgId: 'o' })!.id)
+    expect(claudeAccount({ email: 'a@x.test', orgId: 'o' })!.id).not.toBe(claudeAccount({ email: 'b@x.test', orgId: 'o' })!.id)
+    expect(claudeAccount({ authMethod: 'api_key' })!.label).toContain('api_key')
+    const k = keyAccount('sk-secret-abcdef', 'Nexus')
+    expect(JSON.stringify(k)).not.toContain('secret')
+    expect(keyAccount('other-key', 'Nexus').id).not.toBe(k.id)
+  })
+  test('usage survives a restart, counts once, and keeps accounts apart', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fcr-usage-'))
+    const t = { input: 10, output: 5, cacheRead: 3, cacheWrite: 1 }
+    const a = claudeAccount({ email: 'a@x.test', orgId: 'o' })!
+    const b = claudeAccount({ email: 'b@x.test', orgId: 'o' })!
+    const u = createUsage(dir)
+    u.record({ provider: 'claude-local', account: a, model: 'm', tokens: t })
+    u.record({ provider: 'claude-local', account: b, model: 'm', tokens: t })
+    u.record({ provider: 'claude-local', account: a, model: 'm', tokens: null })
+    u.flush()
+    const r = createUsage(dir).report('all')
+    expect(r.rows.length).toBe(2)
+    expect(r.totals).toMatchObject({ input: 20, output: 10, cacheRead: 6, turns: 3, unreported: 1 })
+  })
+  test('a rotated key keeps its usage account only when told; a key and an account can be removed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fcr-rot-'))
+    const r = start(0, { keyPath: join(dir, 'key'), fetch: fakeFetch, dataDir: dir })
+    const c = (path: string, method: string, body?: unknown) => fetch(r.url + path, { method, headers: { authorization: `Bearer ${r.token}`, 'content-type': 'application/json', origin: r.url }, body: body ? JSON.stringify(body) : undefined })
+    const rows = async () => ((await (await c('/api/usage?range=all', 'GET')).json()) as any).rows.map((x: any) => x.accountId)
+    const chat = () => c('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })
+    await c('/api/key', 'PUT', { key: 'first-key-123456' })
+    await chat()
+    const first = keyAccount('first-key-123456', 'Flisk inference').id
+    expect(await rows()).toEqual([first])
+    // Same account: the new key counts into the old account.
+    expect(await (await c('/api/key', 'PUT', { key: 'second-key-123456', sameAccount: true })).json()).toEqual({ ok: true, sameAccount: true })
+    await chat()
+    expect(await rows()).toEqual([first])
+    // Not said: a new account, and a mistyped one can be removed unless a saved key still counts into it.
+    await c('/api/key', 'PUT', { key: 'typo-key-123456' })
+    await chat()
+    const typo = keyAccount('typo-key-123456', 'Flisk inference').id
+    expect((await rows()).sort()).toEqual([first, typo].sort())
+    expect((await c(`/api/usage/account?id=${typo}`, 'DELETE')).status).toBe(409)
+    expect((await c('/api/key?provider=flisk', 'DELETE')).status).toBe(200)
+    expect((await c('/api/status', 'GET').then((x) => x.json()) as any).hasKey).toBe(false)
+    expect((await c(`/api/usage/account?id=${typo}`, 'DELETE')).status).toBe(200)
+    expect(await rows()).toEqual([first])
+    expect((await c('/api/usage/account?id=nope', 'DELETE')).status).toBe(404)
+    r.server.stop(true)
+  })
+  test('two processes on one folder add their counts instead of overwriting each other', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fcr-usage-'))
+    const t = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }
+    const a = claudeAccount({ email: 'a@x.test', orgId: 'o' })!
+    const one = createUsage(dir)
+    const two = createUsage(dir)
+    one.record({ provider: 'claude-local', account: a, model: 'm', tokens: t })
+    two.record({ provider: 'claude-local', account: a, model: 'm', tokens: t })
+    one.flush()
+    two.flush()
+    one.record({ provider: 'claude-local', account: a, model: 'm', tokens: t })
+    one.flush()
+    expect(createUsage(dir).report('all').totals).toMatchObject({ input: 30, turns: 3 })
+  })
+  test('GET /api/usage needs the session and a known range', async () => {
+    expect((await fetch(s.url + '/api/usage')).status).toBeGreaterThanOrEqual(400)
+    expect((await call('/api/usage?range=today', 'GET')).status).toBe(200)
+    expect((await call('/api/usage?range=bogus', 'GET')).status).toBe(400)
+  })
+})
+
+test('the file log redacts secrets, is private, and rotates at the limit', async () => {
+  const { createFileLog } = await import('./filelog')
+  const dir = mkdtempSync(join(tmpdir(), 'flisk-log-'))
+  const log = createFileLog(dir, (l) => l.replaceAll('sk-secret', '[redacted]'), 200)
+  log.write('boom sk-secret')
+  expect(readFileSync(log.path, 'utf8')).toContain('boom [redacted]')
+  expect(readFileSync(log.path, 'utf8')).not.toContain('sk-secret')
+  expect(statSync(log.path).mode & 0o777).toBe(0o600)
+  for (let i = 0; i < 10; i++) log.write('x'.repeat(50))
+  expect(statSync(`${log.path}.1`).size).toBeGreaterThan(0)
+  rmSync(dir, { recursive: true, force: true })
 })

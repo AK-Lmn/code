@@ -35,6 +35,7 @@ describe('fileRow', () => {
       deleted: 1,
       binary: false,
       untracked: false,
+      conflicted: false,
     })
   })
 
@@ -46,6 +47,14 @@ describe('fileRow', () => {
 
   test('a missing path becomes an empty string', () => {
     expect(fileRow({}).path).toBe('')
+  })
+})
+
+describe('conflicted group', () => {
+  test('conflicted files come first, in their order, and are flagged', () => {
+    const files = [{ path: 'a', status: 'modified' }, { path: 'b', status: 'conflicted' }, { path: 'c', status: 'added' }, { path: 'd', status: 'conflicted' }]
+    const rows = buildGitPanelView({ ok: true, branch: 'm', files, totals: {} }).rows
+    expect(rows.map((r: { path: string; conflicted: boolean }) => [r.path, r.conflicted])).toEqual([['b', true], ['d', true], ['a', false], ['c', false]])
   })
 })
 

@@ -1,0 +1,146 @@
+// @ts-nocheck
+// Token usage (ADR-145): per provider, per account, per model, for today / this week / all. Numbers are what each
+// provider reported. A call with no usage is shown as "not reported", never estimated. Plan limits appear only when
+// Claude Code itself reported them, with the time it did.
+import { useCallback, useEffect, useState } from 'react'
+import { Button } from '@astryxdesign/core/Button'
+import { Banner } from '@astryxdesign/core/Banner'
+import { Card } from '@astryxdesign/core/Card'
+import { EmptyState } from '@astryxdesign/core/EmptyState'
+import { Icon } from '@astryxdesign/core/Icon'
+import { ProgressBar } from '@astryxdesign/core/ProgressBar'
+import { Selector } from '@astryxdesign/core/Selector'
+import { HStack, VStack } from '@astryxdesign/core/Stack'
+import { Text, Heading } from '@astryxdesign/core/Text'
+import { ChartBarIcon } from '@heroicons/react/24/outline'
+import { getUsage } from '../web/api.js'
+import { describeError } from '../web/dom.js'
+import { DEMO } from './agent'
+
+const REFRESH_MS = 10_000
+const fetchImpl = (url, init = {}) => fetch(url, { ...init, credentials: 'same-origin' })
+const RANGES = [{ value: 'today', label: 'Today' }, { value: 'week', label: 'This week' }, { value: 'all', label: 'All time' }]
+const PROVIDERS = { flisk: 'Flisk', nexus: 'Nexus', 'opencode-go': 'OpenCode Go', 'claude-local': 'Claude (this computer)' }
+const EMPTY = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, turns: 0, unreported: 0 }
+const DEMO_REPORT = {
+  rows: [
+    { provider: 'claude-local', accountId: 'a', accountLabel: 'me@example.com', plan: 'max', model: 'claude-sonnet-5-5', input: 182400, output: 21300, cacheRead: 910000, cacheWrite: 40200, turns: 14, unreported: 0 },
+    { provider: 'claude-local', accountId: 'b', accountLabel: 'work@example.com', plan: 'pro', model: 'claude-haiku-5-5', input: 9100, output: 800, cacheRead: 0, cacheWrite: 0, turns: 3, unreported: 0 },
+    { provider: 'flisk', accountId: 'key-1', accountLabel: 'Flisk key ...ab12', model: 'flisk-wolf-chat', input: 52000, output: 6100, cacheRead: 0, cacheWrite: 0, turns: 9, unreported: 2 },
+  ],
+  totals: { ...EMPTY, input: 243500, output: 28200, cacheRead: 910000, cacheWrite: 40200, turns: 26, unreported: 2 },
+  limits: { a: { fiveHour: { utilization: 0.42, resetsAt: Date.now() / 1000 + 7200 }, sevenDay: { utilization: 0.18, resetsAt: Date.now() / 1000 + 4 * 86400 }, seenAt: Date.now() } },
+}
+
+export const fmtTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n))
+
+// The report for one range, kept fresh while the page is open. A failure to load is shown, never thrown.
+export function useUsage(range) {
+  const [state, setState] = useState({ report: null, error: '' })
+  const load = useCallback(async () => {
+    if (DEMO) return setState({ report: DEMO_REPORT, error: '' })
+    try {
+      setState({ report: await getUsage(fetchImpl, range), error: '' })
+    } catch (err) {
+      // Keep the last report only if it is for this period; a stale one under a new label would mislead.
+      setState((s) => ({ report: s.report?.range === range ? s.report : null, error: describeError(err) }))
+    }
+  }, [range])
+  useEffect(() => {
+    load()
+    const timer = setInterval(load, REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [load])
+  return { ...state, reload: load }
+}
+
+const when = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+// A row whose every call reported nothing shows "not reported", not a misleading 0.
+const cells = (r) => (r.turns > 0 && r.unreported === r.turns ? ['not reported', 'not reported', 'not reported', String(r.turns)] : [fmtTokens(r.input), fmtTokens(r.output), `${fmtTokens(r.cacheRead)} / ${fmtTokens(r.cacheWrite)}`, String(r.turns)])
+
+function Limit({ name, w }) {
+  const pct = Math.round(w.utilization * 100)
+  const bar = Math.min(pct, 100)
+  return (
+    <VStack gap={1}>
+      <HStack hAlign="space-between"><Text>{name}</Text><Text color="secondary">{pct}% used, resets {new Date(w.resetsAt * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</Text></HStack>
+      <ProgressBar label={name} isLabelHidden value={bar} max={100} />
+    </VStack>
+  )
+}
+
+function Account({ acct, limit, onRemoved }) {
+  const sum = acct.rows.reduce((s, r) => ({ ...s, input: s.input + r.input, output: s.output + r.output }), { input: 0, output: 0 })
+  return (
+    <Card padding={4}>
+      <VStack gap={3}>
+        <HStack hAlign="space-between" vAlign="center">
+          <VStack gap={0.5}>
+            <Text weight="semibold">{acct.label}{acct.plan ? ` (${acct.plan})` : ''}</Text>
+            <Text type="supporting" color="secondary">{PROVIDERS[acct.provider] ?? acct.provider}</Text>
+          </VStack>
+          <HStack gap={2} vAlign="center">
+            <Text color="secondary">{fmtTokens(sum.input)} in / {fmtTokens(sum.output)} out</Text>
+            {acct.id.startsWith('key-') && !DEMO && <Button label="Remove" variant="ghost" onClick={async () => {
+              if (!window.confirm(`Remove ${acct.label} and its usage history? This cannot be undone.`)) return
+              const r = await fetchImpl(`/api/usage/account?id=${encodeURIComponent(acct.id)}`, { method: 'DELETE' }).catch(() => null)
+              if (!r?.ok) window.alert((await r?.json().catch(() => null))?.error ?? 'Could not remove it.')
+              onRemoved()
+            }} />}
+          </HStack>
+        </HStack>
+        <table className="fl-usage-table">
+          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read / write</th><th>Turns</th></tr></thead>
+          <tbody>
+            {acct.rows.map((r) => (
+              <tr key={r.model}>
+                <td>{r.model}</td>
+                {cells(r).map((c, i) => <td key={i}>{c}</td>)}
+              </tr>
+            ))}
+            {acct.rows.some((r) => r.unreported > 0) && <tr><td colSpan={5}><Text type="supporting" color="secondary">{acct.rows.reduce((n, r) => n + r.unreported, 0)} call(s) did not report tokens (not reported, not estimated).</Text></td></tr>}
+          </tbody>
+        </table>
+        {limit && (
+          <VStack gap={2}>
+            {limit.fiveHour && <Limit name="5-hour limit" w={limit.fiveHour} />}
+            {limit.sevenDay && <Limit name="Weekly limit" w={limit.sevenDay} />}
+            <Text type="supporting" color="secondary">As reported by Claude Code at {when(limit.seenAt)}.</Text>
+          </VStack>
+        )}
+      </VStack>
+    </Card>
+  )
+}
+
+export function UsagePage() {
+  const [range, setRange] = useState('today')
+  const { report: loaded, error, reload } = useUsage(range)
+  const report = loaded && (DEMO || loaded.range === range) ? loaded : null
+  // Provider, then account: one login or key is one card. The same email on two providers would not merge.
+  const accounts = []
+  for (const r of report?.rows ?? []) {
+    const key = `${r.provider}|${r.accountId}`
+    let a = accounts.find((x) => x.key === key)
+    if (!a) accounts.push((a = { key, provider: r.provider, label: r.accountLabel, plan: r.plan, id: r.accountId, rows: [] }))
+    a.rows.push(r)
+  }
+  accounts.sort((x, y) => x.provider.localeCompare(y.provider) || x.label.localeCompare(y.label))
+  const t = report?.totals
+  return (
+    <VStack gap={4} className="fl-usage" style={{ height: '100%', overflow: 'auto', padding: 24 }}>
+      <HStack gap={3} vAlign="center" hAlign="space-between">
+        <VStack gap={1}>
+          <Heading level={1} type="display-2">Usage</Heading>
+          <Text color="secondary">Tokens as each provider reported them, per account and model. Nothing here is estimated.</Text>
+        </VStack>
+        <Selector label="Period" value={range} onChange={setRange} options={RANGES} width={160} />
+      </HStack>
+      {error && <Banner status="error" title="Could not load usage" description={error} />}
+      {t && accounts.length > 0 && <Text>{fmtTokens(t.input)} in / {fmtTokens(t.output)} out across {t.turns} call(s)</Text>}
+      {!report && !error && <Text color="secondary">Loading usage...</Text>}
+      {report && accounts.length === 0 && !error && <EmptyState icon={<Icon icon={ChartBarIcon} size="md" />} title="No usage in this period" description="Tokens are counted as tasks run." />}
+      {accounts.map((a) => <Account key={a.key} acct={a} limit={report.limits?.[a.id]} onRemoved={reload} />)}
+    </VStack>
+  )
+}

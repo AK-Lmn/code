@@ -153,7 +153,7 @@ async function main(): Promise<number> {
       })
       check(res.status === 200, `POST /session returned ${res.status}`)
       const set = res.headers.get('set-cookie') ?? ''
-      check(set.startsWith('fc_session='), 'no fc_session cookie set')
+      check(set.startsWith('fc_session_'), 'no fc_session cookie set')
       cookie = set.split(';')[0]
       return 'cookie set'
     })

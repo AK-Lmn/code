@@ -88,9 +88,10 @@ describe('subagents fan-out for any provider', () => {
       "const answers = await parallel([1, 2].map((i) => () => agent('task ' + i, { label: 'A' + i })))",
       "return answers.join(' | ')",
     ].join('\n')
+    let cards = 0
     const wf = (): Reply => ({ text: '', model: 'test', toolCalls: [{ id: 'w1', name: 'workflow', args: { script } }] })
     const agent = new TaskAgent(
-      { chat: scripted([wf(), says('answer 1'), says('answer 2'), says('final')]), root, dataDir: data, approvals: { open: () => 'appr', status: () => 'pending', autopilot: () => 'on' }, pollMs: 1 },
+      { chat: scripted([wf(), says('answer 1'), says('answer 2'), says('final')]), root, dataDir: data, approvals: { open: () => { cards++; return 'appr' }, status: () => 'approved', autopilot: () => 'on' }, pollMs: 1 },
       'task-wf',
       'autopilot',
     )
@@ -104,6 +105,7 @@ describe('subagents fan-out for any provider', () => {
     const result = history.find((m) => m.tool_call_id === 'w1')?.content ?? ''
     expect(result).toContain('"ok":true')
     expect(result).toContain('answer 1 | answer 2')
+    expect(cards).toBe(1) // Autopilot did not answer the script's card
     rmSync(root, { recursive: true, force: true })
     rmSync(data, { recursive: true, force: true })
   })
@@ -113,7 +115,7 @@ describe('subagents fan-out for any provider', () => {
     const data = mkdtempSync(join(tmpdir(), 'agent-rt-wf2-data-'))
     const wf = (): Reply => ({ text: '', model: 'test', toolCalls: [{ id: 'w2', name: 'workflow', args: { script: 'this is not javascript(' } }] })
     const agent = new TaskAgent(
-      { chat: scripted([wf(), says('final')]), root, dataDir: data, approvals: { open: () => 'appr', status: () => 'pending', autopilot: () => 'on' }, pollMs: 1 },
+      { chat: scripted([wf(), says('final')]), root, dataDir: data, approvals: { open: () => 'appr', status: () => 'approved', autopilot: () => 'on' }, pollMs: 1 },
       'task-wf2',
       'autopilot',
     )
@@ -121,6 +123,29 @@ describe('subagents fan-out for any provider', () => {
     await agent.run()
     const history = (agent as unknown as { history: Array<{ tool_call_id?: string; content: string }> }).history
     expect(history.find((m) => m.tool_call_id === 'w2')?.content).toContain('does not compile')
+    rmSync(root, { recursive: true, force: true })
+    rmSync(data, { recursive: true, force: true })
+  })
+
+  test('a workflow script that loops forever is stopped and its sub-agents are aborted', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agent-rt-wf3-root-'))
+    const data = mkdtempSync(join(tmpdir(), 'agent-rt-wf3-data-'))
+    const script = "const p = agent('slow'); await new Promise((r) => setTimeout(r, 50)); while (true) {}"
+    const wf = (): Reply => ({ text: '', model: 'test', toolCalls: [{ id: 'w3', name: 'workflow', args: { script } }] })
+    const chat = (async (req: { messages: Array<{ role: string; content?: string }> }) => {
+      if (req.messages[0]?.content?.startsWith('You are one of several')) {
+        return new Promise(() => undefined) // never answers: only the abort can end this sub-agent
+      }
+      return req.messages.some((m) => m.role === 'tool') ? says('final') : wf()
+    }) as never
+    const agent = new TaskAgent({ chat, root, dataDir: data, approvals: { open: () => 'appr', status: () => 'approved' }, pollMs: 1 }, 'task-wf3', 'ask')
+    agent.append({ role: 'user', content: 'run it' })
+    const run = agent.run()
+    await new Promise((r) => setTimeout(r, 400))
+    agent.stop()
+    await run
+    const rows = agent.messages as Array<{ parent?: string; done?: string; detail?: string }>
+    expect(rows.find((m) => m.parent === 'w3-0' && m.done)?.detail).toContain('stopped')
     rmSync(root, { recursive: true, force: true })
     rmSync(data, { recursive: true, force: true })
   })
@@ -252,6 +277,25 @@ describe('TaskAgent masks the stored paste key in tool output', () => {
 
 describe('TaskAgent failed turns', () => {
   const goal = { text: 'job', checklist: [], verify: null, budget: { unit: 'steps' as const, budget: { ceiling: 1, used: 0 } }, state: 'running' as const, lastVerify: null }
+
+  test('a task keeps the provider and model it started with, also after a restart', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-pin-'))
+    let active = { provider: 'a', model: 'm1' }
+    const used: string[] = []
+    const chatFor = (pin: { provider: string; model: string }): ChatFn => async () => { used.push(`${pin.provider}/${pin.model}`); return says('ok') }
+    const opts = { chat: scripted([]), chatFor, pinNow: () => active, root: taintRoot, dataDir, approvals: { open: () => 'appr', status: () => 'pending' }, pollMs: 1, keepThreads: true }
+    const agent = createAgentRuntime(opts).openSession('t-pin', 'ask', goal)
+    agent.append({ role: 'user', content: 'one' })
+    await agent.run()
+    active = { provider: 'b', model: 'm2' }
+    agent.append({ role: 'user', content: 'two' })
+    await agent.run()
+    const [back] = createAgentRuntime(opts).restore()
+    back!.session.append({ role: 'user', content: 'three' })
+    await back!.session.run()
+    expect(used).toEqual(['a/m1', 'a/m1', 'a/m1'])
+    rmSync(dataDir, { recursive: true, force: true })
+  })
 
   test('a failure at step 3 keeps steps 1 and 2, their taint, and the running flag was on disk first', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'agent-rt-fail-'))
@@ -526,6 +570,16 @@ describe('TaskAgent hosted turns', () => {
     expect(agent.busy()).toBe(false)
   })
 
+  test('a call with a string longer than the approval card shows is refused without a card', async () => {
+    let cards = 0
+    const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => String(++cards), status: () => 'approved' }, pollMs: 1 }, 'task-long', 'ask')
+    const call = (n: number) => ({ id: 'w', name: 'write_file', args: { path: 'a.txt', content: 'x'.repeat(n) } })
+    expect(await (agent as any).awaitApproval(call(150_000))).toBe(false)
+    expect(cards).toBe(0)
+    expect(await (agent as any).awaitApproval(call(100_000))).toBe(true)
+    expect(cards).toBe(1)
+  })
+
   test('autopilot never answers a call that sends text to a connector', async () => {
     let cards = 0
     const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => String(++cards), status: () => 'denied', autopilot: () => 'on' }, pollMs: 1 }, 'task-conn', 'autopilot')
@@ -538,6 +592,15 @@ describe('TaskAgent hosted turns', () => {
     const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => String(++cards), status: () => 'denied', autopilot: () => 'on' }, pollMs: 1 }, 'task-mcp', 'ask')
     agent.setMode('autopilot')
     expect(await (agent as any).awaitApproval({ id: 'x', name: 'mcp__linear__delete_issue', args: {} })).toBe(false)
+    expect(cards).toBe(1)
+  })
+
+  test('autopilot asks again once another folder or web content entered the task', async () => {
+    let cards = 0
+    const agent = new TaskAgent({ chat: scripted([]), root: taintRoot, dataDir: taintData, approvals: { open: () => String(++cards), status: () => 'denied', autopilot: () => 'on' }, pollMs: 1 }, 'task-out', 'autopilot')
+    expect(await (agent as any).awaitApproval({ id: 'a', name: 'run_command', args: { argv: ['ls'] } })).toBe('auto')
+    ;(agent as any).outside = true
+    expect(await (agent as any).awaitApproval({ id: 'b', name: 'run_command', args: { argv: ['ls'] } })).toBe(false)
     expect(cards).toBe(1)
   })
 

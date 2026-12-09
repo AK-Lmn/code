@@ -81,7 +81,9 @@ export function parseStatus(text: string): { ahead: number; behind: number; entr
       continue
     }
     if (x === '!' && y === '!') continue
-    const code = x !== ' ' ? x : y
+    // Unmerged pairs: DD AU UD UA DU AA UU. Every one is a conflict, whatever its letters say.
+    const conflicted = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')
+    const code = conflicted ? 'U' : x !== ' ' ? x : y
     let path = rest
     const arrow = rest.indexOf(' -> ')
     if ((x === 'R' || x === 'C') && arrow >= 0) path = rest.slice(arrow + 4)

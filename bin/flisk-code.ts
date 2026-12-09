@@ -71,13 +71,20 @@ function launch(argv: string[]): void {
   if (opts.open) openBrowser(link)
   else console.log('open the launch link above in your browser to continue')
   // A claude process runs in its own process group, so it must be stopped here: no signal reaches it on its own.
+  let stopping = false
   const stop = () => {
+    if (stopping) return
+    stopping = true
     s.server.stop(true)
     void s.shutdown().finally(() => process.exit(0))
   }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
   process.once('SIGHUP', stop)
+  // The Mac app owns our stdin pipe. When it is force-quit or crashes the pipe closes, and we stop instead of being orphaned.
+  if (process.env.FLISK_EXIT_ON_STDIN_EOF === '1') {
+    process.stdin.on('end', stop).on('close', stop).resume()
+  }
 }
 
 function main(argv: string[]): void {

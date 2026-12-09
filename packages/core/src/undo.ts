@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { middleOps } from './approval-card'
 import { type Entry, UndoRefused, recover, undo } from './journal'
@@ -11,9 +11,13 @@ import { redact } from './redact'
 
 export type FileChange = { path: string; added: number; removed: number }
 export type ChangeSummary = { task: string; files: FileChange[]; added: number; removed: number }
+export type SkippedFile = { path: string; reason: string }
+// undone: every file restored. partial: some restored, `skipped` says which were left alone and why.
+// refused: nothing restored (`reason` is the first skipped reason, or a task-wide reason).
 export type UndoResult =
   | { status: 'undone'; summary: ChangeSummary }
-  | { status: 'refused'; reason: string; summary: ChangeSummary }
+  | { status: 'partial'; summary: ChangeSummary; skipped: SkippedFile[] }
+  | { status: 'refused'; reason: string; summary: ChangeSummary; skipped?: SkippedFile[] }
 
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 const jdir = (dir: string) => join(dir, 'journal')
@@ -93,17 +97,31 @@ function fileDiff(before: Buffer | null, after: Buffer | null): { added: number;
   return d
 }
 
+// Parsed journal files, kept while the file's mtime and size stay the same. The 3 s poll then costs a readdir and
+// a stat per entry, not a read and a JSON parse of the whole journal. Old entries are dropped by pruneJournal.
+const parsed = new Map<string, { sig: string; e: Entry; mtime: number }>()
+
 // Entries for one task, newest first: by write seq, with journal file mtime only as the tie-break for older entries.
 function entriesFor(dir: string, task: string): Entry[] {
   const root = jdir(dir)
   if (!existsSync(root)) return []
   const found: { e: Entry; mtime: number }[] = []
+  const seen = new Set<string>()
   for (const name of readdirSync(root)) {
     if (!name.endsWith('.json')) continue
     const file = join(root, name)
-    const e = JSON.parse(readFileSync(file, 'utf8')) as Entry
-    if (e.key.startsWith(`${task}:`)) found.push({ e, mtime: statSync(file).mtimeMs })
+    seen.add(file)
+    const st = statSync(file, { throwIfNoEntry: false })
+    if (!st) continue
+    const sig = `${st.mtimeMs}:${st.size}`
+    let hit = parsed.get(file)
+    if (!hit || hit.sig !== sig) {
+      hit = { sig, e: JSON.parse(readFileSync(file, 'utf8')) as Entry, mtime: st.mtimeMs }
+      parsed.set(file, hit)
+    }
+    if (hit.e.key.startsWith(`${task}:`)) found.push(hit)
   }
+  for (const k of parsed.keys()) if (k.startsWith(`${root}/`) && !seen.has(k)) parsed.delete(k)
   return found.sort((x, y) => (y.e.seq ?? 0) - (x.e.seq ?? 0) || y.mtime - x.mtime).map((x) => x.e)
 }
 
@@ -130,25 +148,33 @@ function summarize(task: string, entries: Entry[]): ChangeSummary {
   }
 }
 
-// Checks every entry before anything is restored, simulating the newest-first order so that
+// Checks one path's entries (newest first) before anything is restored, simulating the newest-first order so that
 // several writes to one path are judged against the state each one left behind.
 function precheck(entries: Entry[]): string | null {
-  const expected = new Map<string, string | null>()
+  let expected: string | null | undefined
   for (const e of entries) {
     if (e.postHash === null) return `write ${e.key} did not complete; run recover() first`
-    if (!expected.has(e.path)) {
+    if (expected === undefined) {
       const cur = readOptional(e.path)
-      expected.set(e.path, cur ? sha(cur) : null)
+      expected = cur ? sha(cur) : null
     }
-    if (expected.get(e.path) !== e.postHash) return `${e.path} changed since the write`
-    expected.set(e.path, e.preHash)
+    if (e.conflict || expected !== e.postHash) return `${e.path} changed since the write`
+    expected = e.preHash
   }
   return null
 }
 
+const PRUNE_EVERY_MS = 600_000
+const lastPrune = new Map<string, number>()
+
 // Summary of what a task changed, measured from its oldest pre-image to the current file. Read-only: it does not
 // call recover(), so an in-flight write from another caller keeps its journal entry until its endWrite runs.
 export function listChanges(dir: string, task: string): ChangeSummary {
+  const now = Date.now()
+  if (now - (lastPrune.get(dir) ?? 0) > PRUNE_EVERY_MS) {
+    lastPrune.set(dir, now)
+    pruneJournal(dir)
+  }
   return summarize(task, entriesFor(dir, task))
 }
 
@@ -210,19 +236,49 @@ export function taskDiff(dir: string, task: string, path: string, keys: readonly
   return text.length > DIFF_MAX_CHARS ? `${text.slice(0, DIFF_MAX_CHARS)}\n[diff cut: too long to show]` : text
 }
 
-// Undoes every journaled write of a task, newest first. Refusals come back as a typed result and
-// nothing is restored when any entry would be refused.
+// Undoes the journaled writes of a task, newest first, one file at a time. A file that was edited by hand since, or
+// whose write did not finish, is skipped with the reason; every other file is still restored.
 export function undoTask(dir: string, task: string): UndoResult {
   recover(dir)
   const entries = entriesFor(dir, task)
   const summary = summarize(task, entries)
-  const reason = precheck(entries)
-  if (reason) return { status: 'refused', reason, summary }
-  try {
-    for (const e of entries) undo(dir, e.key)
-  } catch (err) {
-    if (err instanceof UndoRefused) return { status: 'refused', reason: err.message, summary }
-    throw err
+  const byPath = new Map<string, Entry[]>()
+  for (const e of entries) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
+  const skipped: SkippedFile[] = []
+  let restored = 0
+  for (const [path, group] of byPath) {
+    let reason = precheck(group)
+    if (!reason) {
+      try {
+        for (const e of group) undo(dir, e.key)
+        restored++
+      } catch (err) {
+        if (!(err instanceof UndoRefused)) throw err
+        reason = err.message
+      }
+    }
+    if (reason) skipped.push({ path, reason })
   }
-  return { status: 'undone', summary }
+  if (skipped.length === 0) return { status: 'undone', summary }
+  if (restored === 0) return { status: 'refused', reason: skipped[0].reason, summary, skipped }
+  return { status: 'partial', summary, skipped }
+}
+
+// Drops journal entries older than maxAgeMs (by file mtime). Such an entry could only restore a file that has long
+// since moved on, and every poll pays for it.
+export function pruneJournal(dir: string, maxAgeMs = 14 * 86_400_000, now = Date.now()): number {
+  const root = jdir(dir)
+  if (!existsSync(root)) return 0
+  let dropped = 0
+  for (const name of readdirSync(root)) {
+    if (!name.endsWith('.json')) continue
+    const file = join(root, name)
+    const st = statSync(file, { throwIfNoEntry: false })
+    if (st && now - st.mtimeMs > maxAgeMs) {
+      rmSync(file, { force: true })
+      dropped++
+    }
+    if (!existsSync(file)) parsed.delete(file)
+  }
+  return dropped
 }

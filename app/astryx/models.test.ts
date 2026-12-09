@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
 import { LOGOS } from './logos'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue, type Queues } from './queue'
-import { buildRows, companyOf, modelCommand, providerFor, searchRows, FREE, KEYED, LOCAL } from './models'
+import { matchOffsets } from './match'
+import { buildRows, companyOf, liveMessage, modelCommand, providerFor, searchRows, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
   { id: 'flisk', label: 'Flisk inference' },
@@ -174,4 +175,17 @@ test('takeNow takes the chosen queued message and holds the rest', () => {
   expect(next.t?.items.map((x) => x.key)).toEqual([1, 3])
   expect(next.t?.held).toBe(true)
   expect(takeNow(q, 't', 9)).toEqual([q, undefined])
+})
+
+test('matchOffsets finds every match, ignoring case, without overlap', () => {
+  expect(matchOffsets('Foo foo FOO', 'foo')).toEqual([0, 4, 8])
+  expect(matchOffsets('aaaa', 'aa')).toEqual([0, 2])
+  expect(matchOffsets('abc', '')).toEqual([])
+})
+test('liveMessage: errors and waiting approvals are urgent, a running turn is polite', () => {
+  expect(liveMessage({ running: true, title: 'Fix' })).toEqual({ text: 'Working on Fix', urgent: false })
+  expect(liveMessage({ running: false })).toEqual({ text: '', urgent: false })
+  expect(liveMessage({ running: true, notice: 'Boom' })).toEqual({ text: 'Boom', urgent: true })
+  expect(liveMessage({ waiting: 'Run ls' }).urgent).toBe(true)
+  expect(liveMessage({ waiting: 'Run ls', notice: 'Boom' }).text).toBe('Boom')
 })

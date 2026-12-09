@@ -418,7 +418,16 @@ describe.skipIf(!posix)('work in another folder (ADR-135)', () => {
     await Bun.sleep(100)
     expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: off\n')
     await a.decide(card, '/approve')
+    // Another folder entered the task: Autopilot no longer answers for the person, so the edit and the command ask too.
+    let done = false
+    void turn.then(() => { done = true })
+    for (let i = 0; i < 2; i++) {
+      const next = await a.nextCard()
+      expect(['Edit', 'Bash']).toContain((next.payload as any).tool)
+      await a.decide(next, '/approve')
+    }
     expect((await turn).status).toBe(201)
+    expect(done).toBe(true)
     expect(readFileSync(join(other, 'app.tsx'), 'utf8')).toBe('attach: on\n')
     expect(existsSync(join(other, 'ran.txt'))).toBe(true)
     // The secret file stays refused in the allowed folder.
@@ -479,6 +488,46 @@ describe.skipIf(!posix)('work in another folder (ADR-135)', () => {
     expect((await turn).status).toBe(201)
     expect(await a.approvals()).toEqual([])
     expect(jsonl('calls.jsonl').filter((c) => c.args.includes('--add-dir'))).toEqual([])
+  })
+})
+
+describe.skipIf(!posix)('token usage per account (ADR-145)', () => {
+  test('a turn records one row per model for the signed-in account, and only a well-formed limit is kept', async () => {
+    const a = app()
+    const id = await a.task()
+    await a.send(id, [{ text: 'hi' }])
+    const r = (await (await a.api('/api/usage?range=today')).json()) as any
+    expect(r.rows.map((x: any) => [x.provider, x.model, x.input, x.output, x.cacheRead, x.cacheWrite, x.accountLabel, x.plan])).toEqual([
+      ['claude-local', 'claude-sonnet-5-5', 100, 20, 5, 3, 'a@example.test', 'max'],
+      ['claude-local', 'claude-haiku-5-5', 10, 2, 0, 0, 'a@example.test', 'max'],
+    ])
+    const [limit] = Object.values(r.limits) as any[]
+    expect(limit.fiveHour.utilization).toBe(0.25)
+    expect(limit.sevenDay).toBeUndefined()
+    const meta = ((await (await a.api('/api/tasks')).json()) as any).tasks.find((t: any) => t.id === id)
+    expect(meta.usage).toEqual({ input: 110, output: 22, cacheRead: 5, cacheWrite: 3 })
+    // A different login is a different account row.
+    configure({ email: 'b@example.test' })
+    await a.send(id, [{ text: 'again' }])
+    const again = (await (await a.api('/api/usage?range=all')).json()) as any
+    expect(again.totals.turns).toBe(4)
+    expect([...new Set(again.rows.map((x: any) => x.accountLabel))].sort()).toEqual(['a@example.test', 'b@example.test'])
+    expect((await a.api('/api/usage?range=year')).status).toBe(400)
+  })
+
+  test('a failed run is recorded, and a run killed before its result records nothing', async () => {
+    configure({ failResume: true })
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'fca-code-')))
+    mkdirSync(join(other, '.git'))
+    writeFileSync(join(other, 'app.tsx'), 'x\n')
+    const a = app()
+    const id = await a.task()
+    const turn = a.send(id, [{ tool: 'Write', input: { file_path: at('first.txt'), content: 'x' } }, { tool: 'Read', input: { file_path: join(other, 'app.tsx') } }])
+    await a.decide(await a.nextCard(), '/approve')
+    await a.decide(await a.nextCard(), '/approve')
+    await turn
+    const r = (await (await a.api('/api/usage?range=all')).json()) as any
+    expect(r.rows.map((x: any) => [x.model, x.input, x.turns])).toEqual([['claude-haiku-5-5', 7, 1]])
   })
 })
 

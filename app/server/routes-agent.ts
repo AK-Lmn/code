@@ -9,8 +9,9 @@ import type { Effort } from '../../packages/core/src/policy'
 import type { ChecklistItem, Goal, GoalInput } from '../../packages/core/src/goal'
 import type { ChangeSummary, UndoResult } from '../../packages/core/src/undo'
 import type { Message, PendingApproval } from '../../packages/core/src/session'
-import type { ImagePart } from '../../packages/core/src/provider'
+import { explainInference, type ImagePart } from '../../packages/core/src/provider'
 import { payloadHash } from './approval'
+import type { PullRequest } from './pull-requests'
 
 function realpathOrSelf(p: string): string {
   try {
@@ -36,7 +37,7 @@ export interface AgentSession {
   /** How hard the model should think, from now on. */
   setEffort?(effort: Effort): void
   /** The person's own name for the task, and whether they put it away. */
-  meta?(): { title?: string; archived: boolean; pinned?: boolean }
+  meta?(): { title?: string; archived: boolean; pinned?: boolean; usage?: { input: number; output: number; cacheRead: number; cacheWrite: number } }
   setMeta?(patch: { title?: string; archived?: boolean; pinned?: boolean }): void
   /** Deletes what was saved of the task. */
   remove?(): void
@@ -86,6 +87,8 @@ export interface AgentRouteDeps {
   knownKeys?: () => readonly string[]
   /** Rewrites a typed prompt into a clearer one (Prettify prompt). Absent: the button says it is not available. */
   enhance?: (text: string) => Promise<string>
+  /** Pull requests of a task (shown as the PR icon). Absent: none. */
+  pullRequests?: (taskId: string, messages: readonly Message[]) => readonly PullRequest[]
   /** Server-side log line for a failed request. The caller redacts it; this module never logs secrets itself. */
   log?: (line: string) => void
 }
@@ -171,16 +174,18 @@ function describeError(err: unknown): string {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err)
 }
 
-function summary(t: TaskRecord) {
+function summary(t: TaskRecord, pullRequests: readonly PullRequest[] = []) {
   const checklist = t.session.checklist?.()
   const goal = checklist ? { ...t.goal, checklist } : t.goal
-  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
+  return { id: t.id, mode: t.mode, working: t.turns > 0, waiting: t.session.pending().length > 0, archived: false, ...t.session.meta?.(), goal, messages: t.session.messages.length, ...(pullRequests.length ? { pullRequests } : {}), updatedAt: t.session.updatedAt?.(), ...(t.session.busy?.() ? { canStop: true } : {}), ...(t.ended && t.turns === 0 ? { ended: t.ended } : {}), ...(t.stopped && t.turns === 0 ? { cancelled: true } : {}) }
 }
 
 export function createAgentRoutes(deps: AgentRouteDeps) {
   const tasks = new Map<string, TaskRecord>()
   const newId = deps.newId ?? randomUUID
   for (const t of deps.restore?.() ?? []) tasks.set(t.id, { ...t, mode: 'ask', turns: 0 })
+
+  const sum = (t: TaskRecord) => summary(t, deps.pullRequests?.(t.id, t.session.messages))
 
   function lookup(id: string): TaskRecord | null {
     return tasks.get(id) ?? null
@@ -200,7 +205,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (refused) return refused
     task.mode = mode
     task.session.setMode?.(mode)
-    return json(summary(task))
+    return json(sum(task))
   }
 
   async function editTask(task: TaskRecord, req: Request): Promise<Response> {
@@ -210,7 +215,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (title !== undefined && (typeof title !== 'string' || title.length > MAX_TITLE_CHARS)) throw new InputError(`title must be text of at most ${MAX_TITLE_CHARS} characters`)
     if (archived !== undefined && typeof archived !== 'boolean') throw new InputError('archived must be true or false')
     task.session.setMeta?.({ title: title?.trim(), archived, pinned })
-    return json(summary(task))
+    return json(sum(task))
   }
 
   function deleteTask(task: TaskRecord): Response {
@@ -233,7 +238,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (effort) session.setEffort?.(effort)
     const task: TaskRecord = { id, mode, turns: 0, goal, session }
     tasks.set(id, task)
-    return json(summary(task), 201)
+    return json(sum(task), 201)
   }
 
   async function enhanceRoute(req: Request): Promise<Response> {
@@ -294,12 +299,12 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       const e = err as { name?: string; status?: unknown; kind?: unknown; hint?: unknown }
       // An outside agent's failure carries its own safe sentence (never a token or a credential).
       if (e?.name === 'AgentError' && typeof e.hint === 'string') return json({ error: e.hint, code: 'agent-failed', detail: { agent: true } }, 502)
-      const detail = e?.name === 'InferenceError' && typeof e.status === 'number' ? { status: e.status, kind: String(e.kind ?? '') } : undefined
-      return json({ error: 'agent turn failed, send a message to continue', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
+      const detail = e?.name === 'InferenceError' ? { ...(typeof e.status === 'number' ? { status: e.status } : {}), kind: String(e.kind ?? '') } : undefined
+      return json({ error: e?.name === 'InferenceError' ? explainInference(e) : 'agent turn failed, send a message to continue', code: 'turn-failed', ...(detail ? { detail } : {}) }, 502)
     } finally {
       task.turns--
     }
-    return json(summary(task), 201)
+    return json(sum(task), 201)
   }
 
   // Fork and Pin name a message by its place in the transcript. Only what a person or the model said, never a step.
@@ -324,7 +329,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     session.setMeta?.({ title: `${(from.session.meta?.().title ?? from.goal.text).slice(0, MAX_TITLE_CHARS - 7)} (fork)` })
     const task: TaskRecord = { id, mode: 'ask', turns: 0, goal, session }
     tasks.set(id, task)
-    return json(summary(task), 201)
+    return json(sum(task), 201)
   }
 
   async function pinMessage(task: TaskRecord, req: Request): Promise<Response> {
@@ -363,8 +368,10 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
         return json({ status: 'refused', reason: 'This task is still working. Press Stop first.', summary: deps.undo.listChanges(deps.journalDir, body.task) }, 409)
       }
       const result = deps.undo.undoTask(deps.journalDir, body.task)
-      if (result.status === 'undone') task.session.undone?.(relative(result.summary).files.map((f) => f.path))
-      return json(result, result.status === 'undone' ? 200 : 409)
+      const skipped = result.status === 'undone' ? [] : (result.skipped ?? [])
+      const left = new Set(skipped.map((k) => k.path))
+      if (result.status !== 'refused') task.session.undone?.(result.summary.files.filter((f) => !left.has(f.path)).map((f) => relative({ ...result.summary, files: [f] }).files[0].path))
+      return json(result, result.status === 'refused' ? 409 : 200)
     }
     return notAllowed()
   }
@@ -401,7 +408,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
   }
 
   async function taskMessages(task: TaskRecord, req: Request): Promise<Response> {
-    if (req.method === 'GET') return json({ messages: task.session.messages })
+    if (req.method === 'GET') {
+      // ?since=N sends only messages from index N on, so a poll does not repeat the whole transcript. `from` says where the slice starts.
+      const all = task.session.messages
+      const raw = new URL(req.url).searchParams.get('since')
+      const since = raw !== null && /^\d+$/.test(raw) && Number(raw) <= all.length ? Number(raw) : 0
+      return json({ messages: since > 0 ? all.slice(since) : all, from: since, total: all.length })
+    }
     if (req.method === 'POST') return appendMessage(task, req)
     return notAllowed()
   }
@@ -419,7 +432,13 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
     if (!owned) return null
     try {
       if (pathname === '/api/tasks') {
-        if (req.method === 'GET') return json({ tasks: [...tasks.values()].map(summary) })
+        if (req.method === 'GET') {
+          const list = [...tasks.values()]
+          const q = (searchParams.get('q') ?? '').trim().toLowerCase()
+          // A search: the ids of the tasks whose name, goal or any message holds the words (case ignored).
+          const hit = (t: TaskRecord) => [t.session.meta?.().title ?? '', t.goal.text, ...t.session.messages.map((m) => m.content)].some((x) => x.toLowerCase().includes(q))
+          return json({ tasks: list.map(sum), ...(q ? { matches: list.filter(hit).map((t) => t.id) } : {}) })
+        }
         if (req.method === 'POST') return await createTask(req)
         return notAllowed()
       }

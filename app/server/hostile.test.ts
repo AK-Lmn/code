@@ -110,7 +110,7 @@ test('12. no credentials: GET / is 403; the launch token is exchanged once for a
   expect((await rawFull({ headers: hostOnly })).status).toBe(403)
   const r = await exchange(s.session.launchToken)
   expect(r.status).toBe(200)
-  expect(r.setCookie).toMatch(/^fc_session=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/)
+  expect(r.setCookie).toMatch(/^fc_session_\d+=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/)
   const cookie = r.setCookie.split(';')[0]
   expect((await rawFull({ headers: { ...hostOnly, cookie } })).status).toBe(200)
   expect((await rawFull({ path: '/api/status', headers: { ...hostOnly, cookie } })).status).toBe(200)
@@ -118,7 +118,7 @@ test('12. no credentials: GET / is 403; the launch token is exchanged once for a
 })
 
 test('13. a forged session cookie is 403 on API routes, and the launch token is never accepted in a query string', async () => {
-  expect((await rawFull({ path: '/api/status', headers: { ...hostOnly, cookie: `fc_session=${'a'.repeat(64)}` } })).status).toBe(403)
+  expect((await rawFull({ path: '/api/status', headers: { ...hostOnly, cookie: `fc_session_${s.server.port}=${'a'.repeat(64)}` } })).status).toBe(403)
   expect((await rawFull({ path: `/?token=${s.session.launchToken}`, headers: hostOnly })).status).toBe(403)
 })
 

@@ -2,6 +2,7 @@
 // the login (models, protocol, minimum version). Everything that decides what runs is here, not in that file: the
 // command line, the environment, the tool list, and the verdict on each tool call. No process or network is touched.
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { NO_PROMPT } from './command'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { isInside, isSecretPath, realpathOfExisting, resolveInProject } from './paths'
@@ -68,6 +69,7 @@ export function claudeEnv(source: Record<string, string | undefined>, path: stri
     CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
   }
   for (const name of KEEP_ENV) if (source[name] !== undefined) env[name] = source[name] as string
+  Object.assign(env, NO_PROMPT) // Claude's own Bash must not wait on a git or gh prompt either
   if (hookToken !== undefined) env.FLISK_HOOK_TOKEN = hookToken
   return env
 }

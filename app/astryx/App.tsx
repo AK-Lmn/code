@@ -29,6 +29,8 @@ import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList'
 import { CodeBlock } from '@astryxdesign/core/CodeBlock'
 import { EmptyState } from '@astryxdesign/core/EmptyState'
 import { TextInput } from '@astryxdesign/core/TextInput'
+import { Find } from './Find'
+import { searchTasks } from '../web/api.js'
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable'
 import { Section } from '@astryxdesign/core/Section'
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav'
@@ -56,6 +58,7 @@ import {
   CpuChipIcon,
   PencilIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   ChevronUpIcon,
   MicrophoneIcon,
   PaperClipIcon,
@@ -100,20 +103,25 @@ import {
   RocketLaunchIcon,
   QueueListIcon,
   XMarkIcon,
+  ChartBarIcon,
 } from '@heroicons/react/24/outline'
 import { useAgent, openApprovals, DEMO } from './agent'
 import { addFiles, imagesOf, withFiles, MESSAGE_LIMIT } from './attach'
 import { ModelPicker } from './ModelPicker'
-import { modelCommand, providerFor } from './models'
+import { liveMessage, modelCommand, providerFor } from './models'
 import { SkillMenu } from './SkillPicker'
-import { RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
+import { UsagePage, fmtTokens } from './Usage'
+import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call } from '../web/api.js'
+import { escAction } from '../web/keyboard-wire.js'
 import { mergeDraft } from '../web/task-start.js'
-import { agentState, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows } from '../web/model.js'
+import { agentState, matchPath, langOf, plural, ranCommands, shellLines, timed, toolCalls, turns, pickRows, readOpen, writeOpen } from '../web/model.js'
+import { Collapsible } from '@astryxdesign/core/Collapsible'
 import { agentCalls, Agents, Calls, Checklist, Mark, reveal, Steps, Terminal, Took } from './Steps'
 import { useOfferParallel, Working } from './Live'
-import { Actions, BranchGlyph, Pinned, useReadAloud } from './Actions'
+import { Actions, BranchGlyph, Pinned, PrGlyph, useReadAloud } from './Actions'
+import { pullRequestLinks } from '../web/tasks-list.js'
 import { ChangesView, DiffView } from './Changes'
 import { Pane, PanelBar, TAB_META, usePanelTabs } from './PanelBar'
 import { ParallelView } from './Parallel'
@@ -175,16 +183,25 @@ function TaskItem({ task, picked, menu, onPick, onRename, onMenu }) {
         e.preventDefault()
         onPick(task.id, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })
       }}
-      endContent={<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.pinned ? `Pinned · ${task.time}` : task.time}</Text>}
+      endContent={<HStack gap={1} vAlign="center">{task.pr && <span className={`fl-pr is-${task.pr.state}`} role="img" aria-label={`Pull request: ${task.pr.state}`} title={`Pull request: ${task.pr.state}`}><PrGlyph width={12} height={12} /></span>}<Text type="supporting" color={task.waiting ? 'primary' : 'secondary'}>{task.waiting ? 'Needs you' : task.pinned ? `Pinned · ${task.time}` : task.time}</Text></HStack>}
     />
     </ContextMenu>
   )
 }
 
-function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
+function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onUsage, usagePage, onLeavePage, onConvert, scheduled, routineCount, onRename, onDelete, handleRef }) {
   const toast = useToast()
   const [archived, setArchived] = useState(false)
-  const groups = groupByProject(agent.tasks.filter((t) => t.archived === archived).map((t) => ({ ...t, project: agent.rawTasks.find((r) => String(r.id) === t.id)?.project })), agent.status.project)
+  // The search box: after a pause the server is asked which tasks hold the words in their name or messages.
+  const [query, setQuery] = useState('')
+  const [found, setFound] = useState<{ q: string; ids: string[] } | null>(null)
+  useEffect(() => {
+    const q = query.trim()
+    if (!q || agent.demo) { setFound(null); return }
+    const timer = setTimeout(() => searchTasks(fetch, q).then((ids) => setFound({ q, ids }), () => setFound(null)), 250)
+    return () => clearTimeout(timer)
+  }, [query, agent.demo])
+  const groups = groupByProject(agent.tasks.filter((t) => t.archived === archived && (!query.trim() || (found && found.q === query.trim() ? found.ids.includes(t.id) : t.title.toLowerCase().includes(query.trim().toLowerCase())))).map((t) => ({ ...t, project: agent.rawTasks.find((r) => String(r.id) === t.id)?.project })), agent.status.project)
   // Rows picked with Shift or Cmd. The menu on one of them acts on all of them.
   const [picked, setPicked] = useState([])
   const anchor = useRef(null)
@@ -244,9 +261,11 @@ function Rail({ agent, onNewTask, onOpenKey, onSkills, onScheduled, onLeavePage,
         <SideNavItem label="Open Workspace" icon={FolderPlusIcon} href="#" onClick={(e) => { e.preventDefault(); toast({ body: 'Open Workspace is not available yet', uniqueID: 'ws' }) }} />
         <SideNavItem label="Skills" icon={WandIcon} href="#" onClick={(e) => { e.preventDefault(); onSkills() }} />
         <SideNavItem label="Scheduled" icon={CalendarIcon} href="#" isSelected={scheduled} endContent={routineCount > 0 ? <Text type="supporting" color="secondary">{routineCount}</Text> : undefined} onClick={(e) => { e.preventDefault(); onScheduled() }} />
+        <SideNavItem label="Usage" icon={ChartBarIcon} href="#" isSelected={usagePage} onClick={(e) => { e.preventDefault(); onUsage() }} />
       </SideNavSection>
       <SideNavSection title={archived ? 'Archived' : 'Tasks'} endContent={<Button label={archived ? 'Show current tasks' : 'Show archived tasks'} variant={archived ? 'secondary' : 'ghost'} size="sm" isIconOnly icon={<Icon icon={ArchiveBoxIcon} size="sm" />} onClick={() => setArchived((v) => !v)} />}>
-        {groups.length === 0 && <Text type="supporting" color="secondary">{archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
+        <TextInput label="Search tasks" isLabelHidden size="sm" value={query} onChange={setQuery} placeholder="Search tasks" startIcon={MagnifyingGlassIcon} hasClear autoComplete="off" />
+        {groups.length === 0 && <Text type="supporting" color="secondary">{query.trim() ? 'No task matches.' : archived ? 'No archived tasks.' : 'No tasks yet. Start one with New Task.'}</Text>}
         {groups.map(([name, items]) => (
           <SideNavItem key={name} label={name} icon={FolderIcon} collapsible={{ defaultIsCollapsed: false }}>
             <VStack gap={0.5}>
@@ -419,14 +438,57 @@ function threadRows(rows) {
   return out
 }
 
+// What is open in a changed-files list, remembered per task. Key "" is the list itself, a path is one file's diff.
+function useOpen(id, where) {
+  const task = `${id}/${where}`
+  const [open, setOpen] = useState(() => readOpen(task))
+  const [seen, setSeen] = useState(task)
+  if (seen !== task) {
+    setSeen(task)
+    setOpen(readOpen(task))
+  }
+  return [open, (key) => setOpen((o) => {
+    const next = { ...o, [key]: !o[key] }
+    writeOpen(task, next)
+    return next
+  })]
+}
+
 // The server only has the diff of files this task changed, so only those rows offer one.
 const diffsOf = (agent) => (path) => {
   const hit = agent.changes?.files.find((f) => f.path === matchPath(agent.changes.files.map((x) => x.path), path))
   return hit && <Diff agent={agent} path={hit.path} stat={hit.stat} />
 }
 
+// What a screen reader hears: the turn starting and ending, an error, a request waiting for the person.
+// Focus that was on Stop or Send now (gone once pressed or the turn ends) goes back to the composer.
+function Announcer({ agent }) {
+  const running = !agent.demo && !agent.lost && !!(agent.running || agent.active?.canStop)
+  const waiting = agent.approvals.find((a) => !a.expired)?.title
+  const [done, setDone] = useState('')
+  const was = useRef(false)
+  const queued = agent.queue?.items?.length ?? 0
+  const items = useRef(queued)
+  useEffect(() => {
+    const ended = was.current && !running
+    const sentNow = queued < items.current
+    setDone(ended ? 'Turn finished' : '')
+    was.current = running
+    items.current = queued
+    if (ended || sentNow) requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) document.querySelector('.fl-chat [contenteditable="true"], .fl-chat textarea')?.focus() })
+  }, [running, queued])
+  const m = liveMessage({ running, notice: agent.notice, waiting, title: agent.active?.title })
+  return (
+    <>
+      <div className="fl-sr" role="status" aria-live="polite" aria-atomic="true">{m.urgent ? '' : m.text || done}</div>
+      <div className="fl-sr" role="alert" aria-live="assertive" aria-atomic="true">{m.urgent ? m.text : ''}</div>
+    </>
+  )
+}
+
 function Thread({ agent, onOpen, onPaste }) {
   const { reading, toggle } = useReadAloud(agent.activeId)
+  const [opened, flip] = useOpen(agent.activeId, 'thread')
   if (!agent.activeId) return null
   const waiting = agent.approvals.find((a) => !a.expired)
   const busy = !agent.demo && !agent.lost && agent.active?.state === 'running'
@@ -497,12 +559,21 @@ function Thread({ agent, onOpen, onPaste }) {
           <Card variant="muted" padding={0} width="100%" className="fl-changes">
             <Item
               density="compact"
-              label={<HStack gap={2} vAlign="center"><Text type="label" weight="semibold">{agent.changes.title}</Text><Delta added={agent.changes.stat.split(' ')[0]} removed={agent.changes.stat.split(' ')[1]} /></HStack>}
-              endContent={<Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={() => agent.onUndo()} />}
+              label={<HStack gap={2} vAlign="center"><Icon icon={opened[''] ? ChevronDownIcon : ChevronRightIcon} size="sm" /><Text type="label" weight="semibold">{agent.changes.title}</Text><Delta added={agent.changes.stat.split(' ')[0]} removed={agent.changes.stat.split(' ')[1]} /></HStack>}
+              onClick={() => flip('')}
+              endContent={<Button label="Undo" variant="ghost" size="sm" className="fl-undo" endContent={<Icon icon={ArrowUturnLeftIcon} size="sm" />} onClick={(e) => { e?.stopPropagation?.(); agent.onUndo() }} />}
             />
-            <Divider />
-            {agent.changes.files.map((f) => (
-              <Item key={f.path} density="compact" startContent={<FileMark path={f.path} />} label={<span title={f.path}>{f.path.startsWith('/') ? `…/${f.path.split('/').slice(-3).join('/')}` : f.path}</span>} endContent={<Delta added={`+${f.added}`} removed={`-${f.removed}`} />} onClick={() => onOpen('files', f.path)} />
+            {opened[''] && <Divider />}
+            {opened[''] && agent.changes.files.map((f) => (
+              <Collapsible key={f.path} className="fl-step" isOpen={opened[f.path] === true} onOpenChange={() => flip(f.path)} trigger={
+                <span className="fl-line" title={f.path}>
+                  <FileMark path={f.path} />
+                  <span className="fl-line-text">{f.path.startsWith('/') ? `…/${f.path.split('/').slice(-3).join('/')}` : f.path}</span>
+                  <Delta added={`+${f.added}`} removed={`-${f.removed}`} />
+                </span>
+              }>
+                {opened[f.path] === true && <VStack gap={1} hAlign="stretch"><Diff agent={agent} path={f.path} stat={f.stat} /><HStack><Button label="Open file" variant="ghost" size="sm" onClick={() => onOpen('files', f.path)} /></HStack></VStack>}
+              </Collapsible>
             ))}
           </Card>
         </ChatMessage>
@@ -512,7 +583,7 @@ function Thread({ agent, onOpen, onPaste }) {
           <Checklist items={agent.goal.checklist} busy={busy} />
         </Card>
       )}
-      {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}</ChatSystemMessage>}
+      {agent.undo && <ChatSystemMessage>{agent.undo.title}{agent.undo.reason ? `: ${agent.undo.reason}` : ''}{(agent.undo.skipped ?? []).slice(0, 20).map((k) => ` ${k.path} (${k.reason}).`)}</ChatSystemMessage>}
       {waiting ? (
         <VStack gap={1} hAlign="stretch">
           <ChatSystemMessage>Waiting for you: {waiting.title} Decide on the approvals page {openApprovals ? '(⇧⌘A).' : '(link in your terminal).'}</ChatSystemMessage>
@@ -837,6 +908,8 @@ function EnvironmentPopover({ agent }) {
     { icon: HandRaisedIcon, label: `Mode: ${agent.mode === 'autopilot' ? 'Autopilot' : 'Co-pilot'}` },
   ]
   const tokens = agent.demo ? DEMO_CONTEXT.used : agent.goal?.tokens ?? null
+  const u = agent.active?.usage
+  const used = u && u.input + u.output > 0 ? u : null
   return (
     <>
       <Popover placement="bottom" alignment="end" width={340} label="Environment" content={
@@ -860,7 +933,7 @@ function EnvironmentPopover({ agent }) {
               </VStack>
             </>
           ) : (
-            <Text color="secondary">{tokens ? `${fmtK(tokens)} tokens used by this goal.` : 'Context usage is not reported for this agent.'}</Text>
+            <Text color="secondary">{used ? `This task: ${fmtTokens(used.input)} in / ${fmtTokens(used.output)} out, as the provider reported.` : tokens ? `${fmtK(tokens)} tokens used by this goal.` : 'No token usage reported for this task yet.'}</Text>
           )}
         </VStack>
       }>
@@ -905,18 +978,32 @@ function Preview({ agent, view, focus, sub, picked, files, changed, onOpen, onPa
 
 function Details({ agent, onOpen }) {
   const { git, goal, approvals } = agent
-  const [open, setOpen] = useState(false)
+  const [opened, flip] = useOpen(agent.activeId, 'details')
+  const open = opened[''] === true
   // What git has not committed. The Changes tab shows the whole branch.
   const loose = git && !git.error ? git.rows : []
+  const prs = pullRequestLinks(agent.rawTasks.find((t) => String(t.id) === String(agent.activeId)))
+  const prState = (url) => agent.rawTasks.find((t) => String(t.id) === String(agent.activeId))?.pullRequests?.find((p) => p?.url === url)?.state
   return (
     <VStack gap={0} className="fl-details">
       <VStack gap={1} className="fl-card">
         <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
-        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label="Changes" onClick={() => setOpen((v) => !v)} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
+        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label="Changes" onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
         <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? git.error : git?.branchLabel || 'no branch'} onClick={() => onOpen('changes')} />
+        {prs.map((pr) => (
+          <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
+        ))}
         {open && <Text type="supporting" color="secondary">{loose.length ? 'Not committed yet' : 'Nothing uncommitted'}</Text>}
-        {open && loose.map((r) => (
-          <Item key={r.key} density="compact" startContent={<FileMark path={r.path} />} label={r.path} endContent={<Text type="supporting" color="secondary">{r.statusLabel}</Text>} onClick={() => onOpen('changes', r.path)} />
+        {open && loose.some((r) => r.conflicted) && <Text type="supporting" color="secondary">Conflicted</Text>}
+        {open && loose.map((r, i) => (
+          <Fragment key={r.key}>
+            {i > 0 && loose[i - 1].conflicted && !r.conflicted && <Text type="supporting" color="secondary">Other changes</Text>}
+          <Collapsible className="fl-step" isOpen={opened[r.path] === true} onOpenChange={() => flip(r.path)} trigger={
+            <span className="fl-line" title={r.path}><FileMark path={r.path} /><span className="fl-line-text">{r.path}</span><span className="fl-took">{r.statusLabel}</span></span>
+          }>
+            {opened[r.path] === true && <VStack gap={1} hAlign="stretch">{diffsOf(agent)(r.path)}<HStack><Button label="Open in Changes" variant="ghost" size="sm" onClick={() => onOpen('changes', r.path)} /></HStack></VStack>}
+          </Collapsible>
+          </Fragment>
         ))}
         {approvals.map((a) => (
           <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(link in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
@@ -995,7 +1082,9 @@ function ProviderPanel({ status, setStatus, onSaved }) {
     setMessage('')
     try {
       if (keyValue.trim() !== '') {
-        const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab }) })
+        // Replacing a saved key: the usage account follows only if the person says the new key is the same account.
+        const sameAccount = !!current?.hasKey && window.confirm('Is this a new key for the same account? OK keeps its token usage together. Cancel counts it as a different account.')
+        const r = await call(keyFetch, '/api/key', { method: 'PUT', body: JSON.stringify({ key: keyValue, provider: tab, sameAccount }) })
         if (!r?.ok) { setMessage('That does not look like a valid key. Check for missing or extra characters.'); return }
         setKeyValue('')
       }
@@ -1012,6 +1101,13 @@ function ProviderPanel({ status, setStatus, onSaved }) {
 
   const modelOptions = (models[tab] && models[tab].length ? models[tab] : []).concat(draft.model && !(models[tab] ?? []).includes(draft.model) ? [draft.model] : [])
   const isActive = status?.active === tab
+  const removeKey = async () => {
+    if (!window.confirm(`Remove the saved ${current.label} key? Tasks already running on it will stop being able to call it.`)) return
+    const r = await call(keyFetch, `/api/key?provider=${encodeURIComponent(tab)}`, { method: 'DELETE' }).catch(() => null)
+    if (!r?.ok) { setMessage('Could not remove the key. Try again.'); return }
+    setModels((m) => ({ ...m, [tab]: undefined }))
+    onSaved()
+  }
   const turnOff = async () => {
     const r = await call(keyFetch, '/api/ai-login', { method: 'DELETE' }).catch(() => null)
     if (!r?.ok) { setMessage('Could not turn it off. Try again.'); return }
@@ -1055,6 +1151,7 @@ function ProviderPanel({ status, setStatus, onSaved }) {
       </Card>
       {message && <Text color="secondary">{message}</Text>}
       <HStack gap={2} hAlign="end">
+        {!current?.agent && current?.hasKey && <Button label="Remove key" variant="ghost" onClick={removeKey} />}
         {current?.canTurnOff && <Button label={`Turn off ${current.label}`} variant="ghost" onClick={turnOff} />}
         <Button label="Save" variant="primary" isDisabled={busy || !!current?.off} isLoading={busy} onClick={save} />
       </HStack>
@@ -1150,7 +1247,11 @@ export function App() {
   const routines = useRoutines()
   const repeat = useRepeat(agent.rawTasks, routines.routines, routines.dismissed)
   useEffect(() => { if (agent.activeId) setPage(null) }, [agent.activeId])
-  const convert = (task) => setConverting({ name: task.title, prompt: agent.rawTasks.find((t) => String(t.id) === String(task.id))?.goal?.text ?? task.title })
+  // The dialog opens with the first real message of the task, read from its transcript (attachments cut off).
+  const convert = async (task) => {
+    const raw = agent.rawTasks.find((t) => String(t.id) === String(task.id)) ?? task
+    setConverting(await draftFor(raw))
+  }
   const openPanel = (id, path) => {
     setPreviewOpen(true)
     if (id === 'files' && path) {
@@ -1243,10 +1344,12 @@ export function App() {
   }
   useEffect(() => {
     const onKey = (e) => {
-      // Esc stops the running turn, unless something else (a menu, the model list) already took the key.
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !agent.lost && agent.active?.canStop && !document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) {
+      // Esc stops the running turn, but not while typing; a run that changed files asks first.
+      const act = escAction(e, { canStop: !agent.lost && agent.active?.canStop, changed: agent.changes && !agent.changes.empty, menuOpen: !!document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]') })
+      if (act) {
         e.preventDefault()
-        agent.stop()
+        if (act === 'stop') agent.stop()
+        else confirm.show({ title: 'Stop this task?', description: 'It already changed files. They stay as they are; Undo is still there afterwards.', actionLabel: 'Stop', onAction: () => { confirm.hide(); agent.stop() } })
         return
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
@@ -1256,13 +1359,14 @@ export function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [agent.select, agent.stop, agent.active?.canStop, agent.lost])
+  }, [agent.select, agent.stop, agent.active?.canStop, agent.lost, agent.changes])
 
   return (
-    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
-      {page === 'scheduled' ? <ScheduledPage routines={routines} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
+    <Card variant="transparent" padding={0} className="fl-window"><AppShell contentPadding={0} sideNav={<Rail agent={agent} handleRef={railRef} onNewTask={newTask} onOpenKey={() => setKeyOpen(true)} onSkills={() => setSkillsOpen(true)} onScheduled={() => { setPage('scheduled'); routines.load() }} onUsage={() => setPage('usage')} usagePage={page === 'usage'} onLeavePage={() => setPage(null)} onConvert={convert} scheduled={page === 'scheduled'} routineCount={routines.routines.length} onRename={(task) => !agent.demo && setRenaming(task)} onDelete={deleteTasks} />}>
+      {page === 'usage' ? <UsagePage /> : page === 'scheduled' ? <ScheduledPage routines={routines} onNew={() => setConverting({ name: '', prompt: '' })} onDelete={deleteRoutine} /> : (
       <HStack className={wide && previewOpen ? 'fl-main is-wide' : 'fl-main'} style={{ minWidth: 0, height: '100%' }}>
         <VStack className="fl-chat" style={{ flex: 1, minWidth: 0, height: '100%' }}>
+        <Announcer agent={agent} />
         <Toolbar
           label="Task"
           dividers={['bottom']}
@@ -1298,8 +1402,8 @@ export function App() {
             </HStack>
           }
         />
-          {!agent.demo && <RepeatHint repeat={repeat} onConvert={(x) => setConverting({ name: '', prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} />}
-          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<Composer agent={agent} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} />}>
+          {agent.activeId && <Find taskId={agent.activeId} />}
+          <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<>{!agent.demo && <RepeatHint repeat={repeat} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} />}<Composer agent={agent} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} /></>}>
             {agent.activeId ? <Thread agent={agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
           </ChatLayout>
         </VStack>

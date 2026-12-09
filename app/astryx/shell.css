@@ -404,3 +404,19 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-changes > :not(:first-child), .fl-changes > :not(:first-child) * { font-size: 12px !important; font-weight: 400 !important; }
 .fl-changes > :first-child, .fl-changes > :first-child * { font-weight: 500 !important; }
 .fl-term-actions .astryx-button { font-size: 12px !important; font-weight: 400 !important; color: var(--color-text-secondary) !important; }
+
+/* Usage page (ADR-145) */
+.fl-usage-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fl-usage-table th, .fl-usage-table td { text-align: right; padding: 4px 8px; }
+.fl-usage-table th:first-child, .fl-usage-table td:first-child { text-align: left; padding-left: 0; }
+.fl-usage-table th { font-weight: 500; opacity: 0.7; }
+
+.fl-pr { display: inline-flex; flex: none; color: var(--color-text-secondary); }
+.fl-pr.is-open { color: #1a7f37; }
+.fl-pr.is-merged { color: #8250df; }
+.fl-pr.is-closed { color: #cf222e; }
+.fl-find { padding: 4px 12px; justify-content: flex-end; }
+::highlight(fl-find) { background: rgba(255, 213, 0, 0.45); }
+::highlight(fl-find-now) { background: rgba(255, 140, 0, 0.7); }
+/* Read by screen readers only. */
+.fl-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

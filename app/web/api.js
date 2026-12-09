@@ -40,7 +40,9 @@ export function toTask(summary) {
     ...(summary?.waiting === true ? { waiting: true } : {}),
     ...(summary?.archived === true ? { archived: true } : {}),
     ...(summary?.pinned === true ? { pinned: true } : {}),
+    ...(summary?.usage && typeof summary.usage === 'object' ? { usage: summary.usage } : {}),
     ...(summary?.ended ? { ended: String(summary.ended) } : {}),
+    ...(Array.isArray(summary?.pullRequests) && summary.pullRequests.length ? { pullRequests: summary.pullRequests } : {}),
     ...(summary?.cancelled === true ? { cancelled: true } : {}),
   }
 }
@@ -85,14 +87,26 @@ export function listTasks(fetchImpl) {
   return call(fetchImpl, '/api/tasks').then((r) => (must(r).tasks ?? []).map(toTask))
 }
 
+// The ids of the tasks whose name, goal or messages hold `q`.
+export function searchTasks(fetchImpl, q) {
+  return call(fetchImpl, `/api/tasks?q=${encodeURIComponent(q)}`).then((r) => must(r).matches ?? [])
+}
+
 export function createTask(fetchImpl, { text, mode, effort }) {
   const body = { goal: { text, budget: GOAL_BUDGET }, mode, ...(effort === undefined ? {} : { effort }) }
   return call(fetchImpl, '/api/tasks', { method: 'POST', body: JSON.stringify(body) }).then(must)
 }
 
-export function listMessages(fetchImpl, taskId) {
-  const url = `/api/tasks/${encodeURIComponent(taskId)}/messages`
-  return call(fetchImpl, url).then((r) => must(r).messages ?? [])
+// `have` is the transcript already held: only messages after its second-to-last are asked for (one overlap, so a
+// message still being finished is refreshed), and the reply is merged onto it. A shrunk transcript comes back whole.
+export function listMessages(fetchImpl, taskId, have = []) {
+  const since = Math.max(0, have.length - 1)
+  const url = `/api/tasks/${encodeURIComponent(taskId)}/messages${since > 0 ? `?since=${since}` : ''}`
+  return call(fetchImpl, url).then((r) => {
+    const b = must(r)
+    const got = b.messages ?? []
+    return b.from > 0 && b.from <= have.length ? [...have.slice(0, b.from), ...got] : got
+  })
 }
 
 // effort is optional ('low' | 'medium' | 'high'). The server passes it to Claude.
@@ -210,6 +224,12 @@ export const runRoutine = (fetchImpl, id) => routes(fetchImpl, `/api/routines/${
 // "Do not offer this again." The key is the normalized prompt from findRepeat.
 export const dismissRepeat = (fetchImpl, key) => routes(fetchImpl, '/api/routines/dismiss', json('POST', { key }))
 
+// Token usage (ADR-145): { rows, totals, limits } for range 'today' | 'week' | 'all'.
+export const getUsage = (fetchImpl, range) => call(fetchImpl, `/api/usage?range=${encodeURIComponent(range)}`).then((r) => {
+  if (outdated(r)) throw new ApiError('Restart Flisk Code to see Usage.', 404)
+  return must(r)
+})
+
 // Lists pending approvals for a task. Decisions are made on the approval origin, never here.
 export function listApprovals(fetchImpl, taskId) {
   const url = `/api/approvals?task=${encodeURIComponent(taskId)}`
@@ -235,6 +255,8 @@ export async function undoTask(fetchImpl, taskId) {
 export function describeTurnError(err) {
   if (err?.name !== 'ApiError' || err.status !== 502 || err.detail?.agent === true) return err?.message ?? String(err)
   const s = err.detail?.status
+  // The server names the cause of a provider failure itself (explainInference).
+  if (err.detail?.kind && s !== 402 && s !== 413) return err.message
   if (s === 402) return 'The model provider refused the request (402: out of credits). Check your key balance.'
   if (s === 413) return 'The request was too large for the model (413). Try a smaller question or start a new task.'
   if (s === 429) return '429: rate limit or daily quota used up, try again later.'

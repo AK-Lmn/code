@@ -65,11 +65,11 @@ A turn stops after 6 model steps by default (`app/server/agent-runtime.ts`, `max
 
 ### Output size
 
-Tool output is truncated to a byte cap. `run_command` keeps up to 1 MB per stream. `web_fetch` defaults to 512 KB.
+Tool output is truncated to a byte cap. `run_command` keeps up to 1 MB per stream. It stops after 120 seconds (the whole process group), and git, gh and ssh get no terminal prompt, so a missing sign-in fails at once instead of hanging. `web_fetch` defaults to 512 KB.
 
 ### Skills, MCP, subagents, hooks
 
-Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). A local skill's own folder is readable for the rest of the task, so its `references/` and `scripts/` can be used; the rest of the home folder is not (ADR-140). A remote skill has no folder. Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, or with a `workflow` script (ADR-137, ADR-138). Both run read-only agents: up to 16 tasks per `subagents` call, up to 100 agents per workflow, 5 at a time. A workflow script runs in the app, so its call is an approval card. Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
+Typing `/name` loads that skill's text from the project's `.claude/skills`, then `~/.claude/skills`, then `flisk-sh/flisk-skills` at one pinned commit (ADR-129). A local skill's own folder is readable for the rest of the task, so its `references/` and `scripts/` can be used; the rest of the home folder is not (ADR-140). A remote skill has no folder. Claude (this computer) starts subagents with its own tool (ADR-130); every other provider can fan out with the `subagents` tool, or with a `workflow` script (ADR-137, ADR-138). Both run read-only agents: up to 16 tasks per `subagents` call, up to 100 agents per workflow, 5 at a time. A workflow script runs in a Worker thread (a never-ending loop is terminated at the 10-minute limit or on Stop, and its sub-agents are aborted with it), and its call is always an approval card, even in Autopilot. The Worker keeps the app responsive; it is not a security sandbox, which is why a person must approve every script. Claude is asked to end commits and pull requests with Flisk Code attribution; this is an instruction, not a check, and not a cryptographic signature. There is no MCP client and no user-facing hook or custom slash-command system. Connectors are deferred to M5 (ADR-108), and the app holds no connector tokens.
 
 ### Modes
 
@@ -78,22 +78,24 @@ Two modes. **Co-pilot** (the default) shows an approval card for every change an
 In Autopilot:
 
 - **A shell command is not sandboxed and nobody reads it first.** It can read and send anything your account can: keys, other projects, the network. This holds for Claude's `Bash` above all, and for `run_command`. Text in a file or a web page can talk the model into it.
-- **Another folder still asks** (ADR-135). After you allow it, changes there run without asking too.
+- **Another folder still asks** (ADR-135), and so does everything after it: once another folder, a web page or a skill from outside entered the task, Autopilot stops answering for you in that task and every change and command shows a card.
 - **Refusals cover the file tools, not commands.** A command can write outside the project, into `.git` or `.claude`, or read secret files.
 - **Build files are not special.** `package.json`, a `Makefile` or a script can be changed, and run later by you.
 - **Only file edits can be undone**, and the decision log shows what ran (`auto: true`) only if no command altered the log.
 - **A command can reach Flisk Code itself.** It runs as you, so it can read the app's data folder.
 - **One confirmation covers the launch.** After it, the main page can switch any task to Autopilot without asking again.
 - `web_fetch` still asks.
-- **Stop** exists for Claude (this computer). A turn of a hosted model has no Stop button; it ends after 6 steps, and switching to Co-pilot makes its next call ask.
+- **Stop** works for every model. For a hosted model it aborts the request in flight; a tool call already running is not interrupted. **Esc** also stops, but not while the cursor is in a text field, and a run that already changed files asks first. Undo waits until the turn has stopped.
 
 ### Model and provider
 
 One hosted provider by default, flisk-inference, with one default model, `flisk-wolf-chat`. There is no silent fallback to another model (ADR-120). Replies may be capped at 8192 output tokens (`MAX_TOKENS_CAP`).
 
+A task keeps the provider and model it had at its first message; switching the active provider only affects new tasks. The provider's saved key and base URL are still read live, so removing a key stops its running tasks (there is no fallback). A task made before this change is pinned at its next message. Pasting a new key over a saved one asks whether it is the same account: yes keeps the usage account, no starts a new one. Older rotations are not merged afterwards. A usage account can be removed from the Usage page unless a saved key still counts into it.
+
 ### Undo scope
 
-Undo covers file writes that the journal recorded for a task. It does not reverse shell commands, web fetches, or changes made outside the agent. It refuses with `409` when it cannot restore cleanly.
+Undo covers file writes that the journal recorded for a task. It does not reverse shell commands, web fetches, or changes made outside the agent. A file edited by hand since the write is skipped and listed with the reason, and the other files are still restored (`partial`, HTTP 200). When no file can be restored it refuses with `409` and the same list.
 
 ### Git
 
@@ -119,3 +121,10 @@ What is recorded is which subagents one reply started (Claude's own, or a provid
 - **Reporting.** [SECURITY.md](../SECURITY.md) asks reporters not to open a public issue. Its private reporting channel is still an owner placeholder.
 - **Stop and hosted models.** Stop ends a running command and starts nothing new. A model request already sent is left to end, and its answer is dropped. A `web_fetch` already running ends on its own.
 - **Allowed commands** (ADR-132) match the command line, not what it runs. A shell command that fetches from the network does not count as outside content.
+
+**Pull request icons** come from `gh pr list --head` for the project's current branch (not on `main` or `master`) and from pull request links the task printed, read with `gh pr view`. A task has no branch of its own, so every task of the project shows the checkout's current branch's pull requests. Answers are cached for a minute and filled in the background, so an icon can take a few seconds to appear. Without `gh`, or logged out, printed links show with no state and nothing else is said.
+- **Incremental transcript poll.** The page asks only for messages after its second-to-last one. If the server truncates the transcript and it regrows past the held length between two polls, the page keeps its old copy of the overlapping tail until the next full fetch.
+
+### Screen readers and logs
+
+The Astryx page announces a running turn, a finished turn, errors and waiting approvals through hidden live regions; this was not tried with VoiceOver. Prettify exists only in the older page (app/web), not in Astryx. The server writes `~/.flisk-code/flisk-code.log` (1 MB, one old file, keys cut out); the Mac app also keeps stdout and stderr in `~/.flisk-code/server.log` (last run in `.1`, link lines left out). The Mac change was only syntax-checked, not run.

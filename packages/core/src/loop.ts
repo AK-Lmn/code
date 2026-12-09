@@ -5,7 +5,7 @@
 import { decideCall, afterResult, schemasFor, CLEAN, TOOLS, type TaintState, type ToolDef } from './modes'
 import { textChars, type Msg, type Reply, type ToolCall, type ToolSpec } from './provider'
 
-export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[] }) => Promise<Reply>
+export type ChatFn = (req: { messages: Msg[]; tools: ToolSpec[]; signal?: AbortSignal }) => Promise<Reply>
 export type Executor = (call: ToolCall) => Promise<string>
 // `{ note }` is a refusal that says what to do instead; the note goes back to the model.
 export type Approve = (call: ToolCall) => Promise<boolean | { note: string }>
@@ -129,7 +129,7 @@ export async function runAgent(o: AgentOpts): Promise<AgentResult> {
     if (stopped()) return { text, stopReason: 'stopped', steps: step - 1, messages, taint }
     let reply: Reply | null
     try {
-      reply = await untilStopped(o.chat({ messages: fitToBudget(messages, o.tokenBudget ?? DEFAULT_TOKEN_BUDGET), tools: specs }), o.signal)
+      reply = await untilStopped(o.chat({ messages: fitToBudget(messages, o.tokenBudget ?? DEFAULT_TOKEN_BUDGET), tools: specs, ...(o.signal ? { signal: o.signal } : {}) }), o.signal)
     } catch (e) {
       // A half-written tool call is never run (ADR-107), and what earlier steps did is kept.
       if (!(e as { truncated?: boolean }).truncated) throw e

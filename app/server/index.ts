@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { chat, MAX_TOKENS_CAP, type Msg } from '../../packages/core/src/provider'
 import type { ChatFn } from '../../packages/core/src/loop'
 import { withTextTools } from '../../packages/core/src/text-tools'
+import { createFileLog } from './filelog'
 import { loadKey, redact, saveKey } from '../../packages/core/src/keystore'
 import { createGoal, start as startGoal } from '../../packages/core/src/goal'
 import { guard, type GuardOpts } from './guard'
@@ -14,7 +15,9 @@ import { AgentError, createClaudeAgent } from './claude-agent'
 import claudeLocal from '../connectors/claude-local.json'
 import { createAgentRoutes } from './routes-agent'
 import { enhancePrompt } from './enhance'
+import { createPullRequests } from './pull-requests'
 import { createRoutines } from './routines'
+import { createUsage, keyAccount } from './usage'
 import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } from './skills'
 import { startTerminal } from './terminal'
 import { serveFile, staticFor } from './static'
@@ -35,6 +38,8 @@ export interface Deps {
   /** Overrides for tests: the program to run, where PATH and HOME come from, and the run time limit. */
   claude?: { bin?: string; env?: Record<string, string | undefined>; timeoutMs?: number }
   approvalTtlMs?: number
+  /** Overrides for tests: the gh program that finds pull requests. */
+  gh?: string
   /** Project folder the agent may read and write. Defaults to the working directory. */
   projectRoot?: string
   /** Port for the approval origin; 0 picks a free one. */
@@ -96,13 +101,25 @@ export function start(port = 0, deps: Deps = {}) {
   const claudeOn = () => byFlag || approval.aiLogin.state() === 'on'
   const offered = (p: (typeof PRESETS)[number]) => !p.agent || claudeOn()
   const approvalsLink = `${approval.url}/#${approvalSecret}`
-  const chatFn: ChatFn = withTextTools(({ messages, tools }) => {
-    const p = activeProvider()
+  // Token usage per provider, account and model (ADR-145). Every call of a keyed provider is counted here.
+  const filelog = createFileLog(dataDir, (line) => savedKeys().reduce((out, k) => redact(out, k), line))
+  const usage = createUsage(dataDir)
+  const counted = <T extends { model: string; usage?: { input: number; output: number; cached?: number } }>(p: { id: string; label: string; model: string }, key: string, r: T): T => {
+    const u = r.usage
+    usage.record({ provider: p.id, account: keyAccount(key, p.label), model: r.model || p.model, tokens: u ? { input: u.input, output: u.output, cacheRead: u.cached ?? 0, cacheWrite: 0 } : null })
+    return r
+  }
+  // The provider and model a task starts with; it keeps them when the active provider is switched later.
+  const pinNow = () => ({ provider: settings.active, model: settings.providers[settings.active].model })
+  const chatFor = (pin?: { provider: string; model: string }): ChatFn => withTextTools(async ({ messages, tools, signal }) => {
+    const preset = pin ? presetOf(pin.provider) : null
+    const p = preset && pin ? { id: preset.id, label: preset.label, keyPath: keyPathFor(preset.keyFile), ...settings.providers[preset.id], model: pin.model || settings.providers[preset.id].model } : activeProvider()
     const key = loadKey(p.keyPath)
-    if (!key) return Promise.reject(Object.assign(new Error('no key'), { code: 'no-key' }))
-    if (!p.model) return Promise.reject(new Error('choose a model'))
-    return chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000 })
+    if (!key) throw Object.assign(new Error('no key'), { code: 'no-key' })
+    if (!p.model) throw new Error('choose a model')
+    return counted(p, key, await chat({ baseUrl: p.baseUrl, key, model: p.model, messages, tools, fetch: deps.fetch, maxTokens: MAX_TOKENS_CAP, timeoutMs: 180_000, signal }))
   })
+  const chatFn = chatFor()
   // Claude (this computer) is not a chat backend: the person's own claude runs the whole turn (ADR-125).
   let started: ReturnType<typeof createClaudeAgent> | undefined
   const claude = () => (started ??= createClaudeAgent({
@@ -114,6 +131,7 @@ export function start(port = 0, deps: Deps = {}) {
     bin: deps.claude?.bin,
     timeoutMs: deps.claude?.timeoutMs,
     knownKeys: () => savedKeys(),
+    usage,
   }))
   // The project's own skills first, then the person's; ADR-129 only reads SKILL.md text from either.
   const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
@@ -133,9 +151,11 @@ export function start(port = 0, deps: Deps = {}) {
     keepThreads: deps.keepThreads,
     approvalTtlMs: deps.approvalTtlMs,
     pollMs: deps.approvalPollMs,
-    external: () => {
-      if (settings.active !== 'claude-local') return null
-      const model = settings.providers['claude-local'].model
+    pinNow,
+    chatFor,
+    external: (pin) => {
+      if ((pin?.provider ?? settings.active) !== 'claude-local') return null
+      const model = pin?.model || settings.providers['claude-local'].model
       // No silent fallback to another provider (ADR-120): a saved choice that is turned off says so.
       if (!claudeOn()) return () => Promise.reject(new AgentError('Claude (this computer) is turned off. Turn it on in the model picker, or choose another model.'))
       return (turn) => claude().run(model, turn)
@@ -153,9 +173,14 @@ export function start(port = 0, deps: Deps = {}) {
     knownKeys: () => savedKeys(),
     projectRoot: deps.projectRoot ?? process.cwd(),
     runTurn: runtime.runTurn,
+    pullRequests: createPullRequests({ repo: deps.projectRoot ?? process.cwd(), gh: deps.gh }).for,
     // Claude on this computer has no plain chat call here, so Prettify needs a model with a key.
     enhance: (text) => (settings.active === 'claude-local' ? Promise.reject(Object.assign(new Error('Prettify needs a model with a key; Claude on this computer is not used for it.'), { code: 'enhance-unavailable' })) : enhancePrompt(chatFn, text)),
-    log: (line) => console.error(savedKeys().reduce((out, k) => redact(out, k), line)),
+    log: (line) => {
+      const clean = savedKeys().reduce((out, k) => redact(out, k), line)
+      console.error(clean)
+      filelog.write(clean)
+    },
   })
 
   // A routine starts a normal task through the same routes the page uses, always in Co-pilot (ADR-144).
@@ -166,16 +191,21 @@ export function start(port = 0, deps: Deps = {}) {
   const routines = createRoutines({
     dataDir,
     timer: deps.keepThreads === true,
+    projectRoot: deps.projectRoot ?? process.cwd(),
     fire: async (r) => {
       const made = await ask('POST', '/api/tasks', { goal: { text: r.prompt, budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask' })
       if (!made.ok || !made.body.id) return { error: made.body.error ?? 'The task could not be created.' }
       const id = made.body.id
       await ask('POST', `/api/tasks/${id}`, { title: `${r.name} (scheduled)`.slice(0, 200) })
       // The turn can run for a long time and wait for approvals; its end is not this routine's business.
-      void ask('POST', `/api/tasks/${id}/messages`, { content: r.prompt }).then((sent) => {
-        if (!sent.ok) console.error(`scheduled routine ${r.id}: its task did not run: ${sent.body.error ?? 'failed'}`)
+      const done = ask('POST', `/api/tasks/${id}/messages`, { content: r.prompt }).then((sent) => {
+        if (sent.ok) return {}
+        const m = `scheduled routine ${r.id}: its task did not run: ${sent.body.error ?? 'failed'}`
+        console.error(m)
+        filelog.write(m)
+        return { error: sent.body.error ?? 'The task was made but its message was not sent.' }
       })
-      return { task: id }
+      return { task: id, done }
     },
   })
 
@@ -207,6 +237,8 @@ export function start(port = 0, deps: Deps = {}) {
       if (routed) return routed
       const scheduled = await routines.handle(req)
       if (scheduled) return scheduled
+      const used = await usage.handle(req, () => PRESETS.filter((x) => !x.agent).flatMap((x) => { try { const k = loadKey(keyPathFor(x.keyFile)); return k ? [keyAccount(k, x.label).id] : [] } catch { return [] } }))
+      if (used) return used
       try {
         if (pathname === '/api/skills' && req.method === 'GET') {
           const own = listSkills(skillsDir).map((s) => ({ ...s, source: 'local' }))
@@ -240,12 +272,23 @@ export function start(port = 0, deps: Deps = {}) {
           const preset = presetOf(body.provider ?? settings.active)
           if (!preset) return json({ error: 'unknown provider' }, 400)
           if (preset.agent) return json({ error: 'this provider uses your own Claude Code sign-in; there is no key to enter here' }, 400)
+          const file = keyPathFor(preset.keyFile)
+          const old = (() => { try { return loadKey(file) } catch { return null } })()
+          const fresh = String(body.key ?? '').trim()
           try {
-            saveKey(keyPathFor(preset.keyFile), String(body.key ?? '').trim()) // saveKey checks the key format
+            saveKey(file, fresh) // saveKey checks the key format
           } catch {
             return json({ error: 'invalid key' }, 400)
           }
-          return json({ ok: true }) // never echo the key
+          // A rotated key is a new fingerprint, so a new usage account, unless the person says it is the same one.
+          const same = body.sameAccount === true && !!old && old !== fresh && usage.alias(keyAccount(fresh, preset.label).id, keyAccount(old, preset.label).id)
+          return json({ ok: true, ...(same ? { sameAccount: true } : {}) }) // never echo the key
+        }
+        if (pathname === '/api/key' && req.method === 'DELETE') {
+          const preset = presetOf(new URL(req.url).searchParams.get('provider'))
+          if (!preset || preset.agent) return json({ error: 'unknown provider' }, 400)
+          rmSync(keyPathFor(preset.keyFile), { force: true })
+          return json({ ok: true })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
           const body = (await jsonObject(req)) as { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
@@ -286,7 +329,7 @@ export function start(port = 0, deps: Deps = {}) {
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           if (!Array.isArray(body.messages) || body.messages.length === 0) return json({ error: 'messages required' }, 400)
           if (!a.model) return json({ error: 'choose a model' }, 400)
-          const r = await chat({ baseUrl: a.baseUrl, key, model: a.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch })
+          const r = counted(a, key, await chat({ baseUrl: a.baseUrl, key, model: a.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch }))
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
         if (pathname === '/api/git') return handleGit(req, opts, { repo: deps.projectRoot ?? process.cwd() })
@@ -312,7 +355,7 @@ export function start(port = 0, deps: Deps = {}) {
     /** The link goes to the launcher's terminal only, like the approvals link. */
     terminal,
     /** Stops any claude process and shell this server started. */
-    shutdown: async () => { routines.stop(); terminal?.server.stop(true); await started?.shutdown() },
+    shutdown: async () => { routines.stop(); usage.flush(); terminal?.server.stop(true); await started?.shutdown() },
   }
 }
 

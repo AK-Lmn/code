@@ -23,6 +23,8 @@ describe('state and shape adapters', () => {
     const goal = { text: 'x', state: 'running' }
     expect(toTask({ id: 't', mode: 'ask', working: false, goal })).toMatchObject({ mode: 'ask', state: 'idle' })
     expect(toTask({ id: 't', mode: 'autopilot', working: true, goal })).toMatchObject({ mode: 'autopilot', state: 'running' })
+    expect(toTask({ id: 't', goal, pullRequests: [{ url: 'https://github.com/o/r/pull/1', state: 'open' }] }).pullRequests).toHaveLength(1)
+    expect(toTask({ id: 't', goal, pullRequests: [] })).not.toHaveProperty('pullRequests')
     expect(toTask({ id: 't', goal })).not.toHaveProperty('mode')
   })
 
@@ -67,6 +69,16 @@ describe('requests', () => {
     await listApprovals(impl, 'a/b c')
     expect(seen[0].url).toBe('/api/tasks/a%2Fb%20c/messages')
     expect(seen[1].url).toBe('/api/approvals?task=a%2Fb%20c')
+  })
+
+  test('listMessages asks only for what came after and merges it onto the held transcript', async () => {
+    const held = [{ content: 'a' }, { content: 'b' }, { content: 'c' }]
+    const { impl, seen } = fakeFetch(() => ({ body: { messages: [{ content: 'c' }, { content: 'd' }], from: 2, total: 4 } }))
+    const merged = await listMessages(impl, 't', held)
+    expect(seen[0].url).toBe('/api/tasks/t/messages?since=2')
+    expect(merged.map((m: { content: string }) => m.content)).toEqual(['a', 'b', 'c', 'd'])
+    const whole = fakeFetch(() => ({ body: { messages: [{ content: 'x' }], from: 0, total: 1 } }))
+    expect(await listMessages(whole.impl, 't', held)).toEqual([{ content: 'x' }])
   })
 
   test('keeps only pending approvals', async () => {
@@ -408,6 +420,7 @@ describe('describeTurnError', () => {
     expect(describeTurnError(e(429))).toContain('429')
     expect(describeTurnError(new ApiError('x', 502))).toBe('The model request failed, try again.')
     expect(describeTurnError(new Error('boom'))).toBe('boom')
+    expect(describeTurnError(new ApiError('The model provider rejected the API key (401).', 502, { status: 401, kind: 'auth' }))).toContain('API key')
   })
 })
 

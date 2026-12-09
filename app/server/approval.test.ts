@@ -261,7 +261,7 @@ describe('cookie exchange (ADR-121 D3)', () => {
     const first = await ex.exchange(req(token))
     expect(first.status).toBe(200)
     const cookie = first.headers.get('set-cookie') ?? ''
-    expect(cookie).toMatch(/^fc_session=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/)
+    expect(cookie).toMatch(/^fc_session_\d+=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/$/)
     expect(cookie).not.toContain(token)
     expect((await ex.exchange(req(token))).status).toBe(403)
     expect((await ex.exchange(req(token, 'http://evil.test'))).status).toBe(403)
@@ -276,8 +276,19 @@ describe('cookie exchange (ADR-121 D3)', () => {
     }))
     const value = (res.headers.get('set-cookie') ?? '').split(';')[0]
     expect(ex.verify(new Request(origin, { headers: { cookie: value } }))).toBe(true)
-    expect(ex.verify(new Request(origin, { headers: { cookie: 'fc_session=' + '0'.repeat(64) } }))).toBe(false)
+    expect(ex.verify(new Request(origin, { headers: { cookie: `fc_session_${port}=` + '0'.repeat(64) } }))).toBe(false)
     expect(ex.verify(new Request(origin))).toBe(false)
+  })
+
+  test('the cookie name carries the port, so a second instance does not log the first out', async () => {
+    const a = freePort(), b = freePort()
+    const names = await Promise.all([a, b].map(async (port) => {
+      const ex = cookieExchange(port)
+      const origin = `http://127.0.0.1:${port}`
+      const res = await ex.exchange(new Request(`${origin}/session`, { method: 'POST', headers: { origin, host: `127.0.0.1:${port}` }, body: JSON.stringify({ token: ex.launchToken }) }))
+      return (res.headers.get('set-cookie') ?? '').split('=')[0]
+    }))
+    expect(names).toEqual([`fc_session_${a}`, `fc_session_${b}`])
   })
 })
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { ACTIONS, buildKeymap, canonicalCombo, combosFor, DEFAULT_BINDINGS, eventCombo, findConflicts, KEYMAP, parseCombo, resolve, ShortcutError } from './shortcuts.js'
-import { FOCUS_TARGETS, focusById, handleKey, wireKeyboard } from './keyboard-wire.js'
+import { escAction, FOCUS_TARGETS, focusById, handleKey, wireKeyboard } from './keyboard-wire.js'
 
 const ev = (key: string, extra: Record<string, boolean> = {}) => ({
   key,
@@ -463,5 +463,18 @@ describe('zoom shortcuts', () => {
     press(ev('0', { metaKey: true }))
     expect(doc.documentElement.style.zoom).toBe('1')
     expect(store['flisk.zoom']).toBe('1')
+  })
+})
+
+describe('escAction', () => {
+  const on = { canStop: true, changed: false, menuOpen: false }
+  const esc = (target: object = {}) => ({ key: 'Escape', target })
+  test('stops a running task, asks first when files changed, ignores fields and menus', () => {
+    expect(escAction(esc(), on)).toBe('stop')
+    expect(escAction(esc(), { ...on, changed: true })).toBe('confirm')
+    expect(escAction(esc({ tagName: 'TEXTAREA' }), on)).toBeNull()
+    expect(escAction(esc({ isContentEditable: true }), on)).toBeNull()
+    expect(escAction(esc(), { ...on, menuOpen: true })).toBeNull()
+    expect(escAction(esc(), { ...on, canStop: false })).toBeNull()
   })
 })
