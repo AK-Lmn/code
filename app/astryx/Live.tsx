@@ -1,9 +1,9 @@
 // @ts-nocheck
-// How a working task is going: the line at the end of the thread, and when the Background tasks tab offers itself.
+// How a working task is going: the header line of its turn, and when the Background tasks tab offers itself.
 import { useEffect, useRef, useState } from 'react'
 import { Spinner } from '@astryxdesign/core/Spinner'
-import { duration, KEEP_COMMAND_MS, liveWork } from '../web/model.js'
-import { CommandLine, Mark } from './Steps'
+import { attention, duration, KEEP_COMMAND_MS, liveLine, liveWork, marks } from '../web/model.js'
+import { Mark, Marks } from './Steps'
 
 function useNow() {
   const [now, setNow] = useState(Date.now())
@@ -14,84 +14,49 @@ function useNow() {
   return now
 }
 
-// The end of the chain: "Now" is the action that runs, on the theme's subtle surface, with what it is for and its own
-// time. The command's raw line sits under it. After a quiet half minute "Last activity" says how long it has been and
-// the action that finished last follows in words (it is the last row of the chain above, so it is not drawn twice), so a long wait does not look stuck. A time that was never
-// written down is left out. Only the Now row is announced when it changes.
-export function Working({ rows }) {
+// A value that changes at most once in `ms`: the newest one waits its turn. So a line is read before it is replaced.
+function useHold(value, ms) {
+  const [shown, setShown] = useState(value)
+  const at = useRef(Date.now())
+  useEffect(() => {
+    if (value === shown) return
+    const t = setTimeout(() => { at.current = Date.now(); setShown(value) }, Math.max(0, at.current + ms - Date.now()))
+    return () => clearTimeout(t)
+  }, [value, shown, ms])
+  return shown
+}
+
+// The header of a turn, closed or open. While it works: the model's own words for what it does now (what the command
+// is for, "Reading a.js", the first clause of what it just said, else "Thinking"), the marks of what needs the person,
+// and the time since the question. Its accessible name stays "Working, expand" / "Worked for 3m 50s, expand": the
+// phrase is drawn, not read, here, because a live region inside a button is not announced. WorkSay reads it, outside.
+// Once it ends: "Worked for 3m 50s" with the same marks. `parts` are the turn's calls and subagents.
+export function WorkLine({ rows, parts, ask, alive, lost, busy, ms }) {
   const now = useNow()
+  const { text } = liveLine(rows, now)
+  const shown = useHold(text, 1500)
+  const { running, activeAt } = liveWork(rows)
   const since = rows.findLast((r) => r.role === 'user')?.at
-  const { running, last, activeAt } = liveWork(rows)
-  const [step] = running
-  const agent = step?.name.startsWith('Agent: ')
-  const words = !step ? 'Working' : agent ? step.name : step.about ?? 'Running a command'
+  const quiet = busy && !ask && !running.length && activeAt && now - activeAt > 60_000 ? now - activeAt : 0
+  const list = marks(attention(parts, { ask, alive, lost, quiet }), true)
+  const worked = ms ? `Worked for ${duration(ms)}` : 'Worked'
   return (
-    <div className="fl-working">
-      <div className="fl-now">
-        <div className="fl-act-row">
-          <span className="fl-act-mark"><Spinner size="sm" label="Working" isLabelHidden /></span>
-          <span className="fl-act-body">
-            <span className="fl-line">
-              <b className="fl-now-tag">Now</b>
-              <span className="fl-act-label" role="status" aria-live="polite" aria-atomic="true">{words}</span>
-              {step?.startedAt && <span className="fl-took">{duration(now - step.startedAt)}</span>}
-            </span>
-            {step && !agent && <CommandLine text={step.name} />}
-          </span>
-        </div>
-        {/* Actions that run side by side with it are rows too, so none of them is out of sight. */}
-        {running.length > 1 && (
-          <ul className="fl-chain fl-now-more" aria-label="Also running">
-            {running.slice(1, 6).map((r, n) => (
-              <li key={n} className="fl-act-item">
-                <span className="fl-act-row">
-                  <span className="fl-act-mark"><Mark state="running" /></span>
-                  <span className="fl-act-body">
-                    <span className="fl-line">
-                      <span className="fl-act-label">{r.name.startsWith('Agent: ') ? r.name : r.about ?? 'Running a command'}</span>
-                      {r.startedAt && <span className="fl-took">{duration(now - r.startedAt)}</span>}
-                    </span>
-                    {!r.name.startsWith('Agent: ') && <CommandLine text={r.name} />}
-                  </span>
-                </span>
-              </li>
-            ))}
-            {running.length > 6 && <li className="fl-elapsed">+{running.length - 6} more running</li>}
-          </ul>
-        )}
-        {since && <span className="fl-line fl-now-meta"><span className="fl-took">{duration(now - since)} total</span></span>}
-      </div>
-      {activeAt > 0 && now - activeAt > 30_000 && (
-        <div className="fl-quiet">
-          <span className="fl-elapsed">Last activity {duration(now - activeAt)} ago</span>
-          {last && (
-            <span className="fl-line fl-quiet-last">
-              <Mark state={last.failed ? 'failed' : 'done'} />
-              <span className="fl-act-label">{last.failed ? 'Failed last' : 'Finished last'}: {last.command !== undefined ? last.about ?? 'Ran a command' : last.name}</span>
-              {last.ms !== undefined && <span className="fl-took">{duration(last.ms)}</span>}
-            </span>
-          )}
-        </div>
-      )}
-    </div>
+    <span className="fl-line">
+      <span aria-hidden="true">{busy ? <Spinner size="sm" label="In progress" isLabelHidden /> : <Mark state="done" />}</span>
+      <span className="fl-sr">{busy ? 'Working, expand' : `${worked}, expand`}</span>
+      <span className="fl-label" title={busy ? text : undefined} aria-hidden="true">{busy ? shown.slice(0, 120) : worked}</span>
+      <Marks list={list} />
+      {busy && since && <span className="fl-time" aria-hidden="true">{duration(now - since)}</span>}
+    </span>
   )
 }
 
-// The one line a working turn folds into, in words that follow what happens: Thinking when nothing runs, what the action
-// is for (or "Running a command") when one does, the agent's name, "Running N actions" when several do. With its time.
-export function WorkLine({ rows }) {
+// What a screen reader hears of the live phrase, outside the header button: the phrase at most every 5 seconds, and the
+// last one after the rest if it changed meanwhile (a value held for 5s, then let through). Polite, always.
+export function WorkSay({ rows, busy }) {
   const now = useNow()
-  const { running } = liveWork(rows)
-  const [step] = running
-  const words = !step ? 'Thinking' : running.length > 1 ? `Running ${running.length} actions` : step.name.startsWith('Agent: ') ? step.name : step.about ?? 'Running a command'
-  const since = rows.findLast((r) => r.role === 'user')?.at
-  return (
-    <span className="fl-line">
-      <Spinner size="sm" label="Working" isLabelHidden />
-      <span className="fl-line-text" role="status" aria-live="polite" aria-atomic="true">{words}</span>
-      {since && <span className="fl-took">{duration(now - since)}</span>}
-    </span>
-  )
+  const spoken = useHold(useHold(liveLine(rows, now).text, 1500), 5000)
+  return <span className="fl-sr" role="status" aria-live="polite" aria-atomic="true">{busy ? spoken.slice(0, 120) : ''}</span>
 }
 
 // The Background tasks tab appears when a run starts agents, or a command has run for a while, without taking the
