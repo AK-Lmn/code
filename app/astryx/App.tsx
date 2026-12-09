@@ -116,7 +116,7 @@ import { liveMessage, modelCommand, providerFor } from './models'
 import { taskMatches } from './match'
 import { SkillMenu } from './SkillPicker'
 import { UsagePage, fmtTokens } from './Usage'
-import { hintIdle } from '../web/routines.js'
+import { hintIdle, normalizePrompt, similar, stripAttachments } from '../web/routines.js'
 import { draftFor, RepeatHint, ScheduleDialog, ScheduledPage, useRepeat, useRoutines } from './Scheduled'
 import { createKeyScreen } from '../web/key-screen.js'
 import { call, enhancePrompt } from '../web/api.js'
@@ -617,7 +617,7 @@ function Thread({ agent, onOpen, onPaste }) {
         </ChatMessage>
       )}
       {/* Thread tail, always in this order: actions, files changed, plan, undo notice, then waiting or working. */}
-      {all.length > 0 && agent.goal?.checklist.length > 0 && (
+      {busy && all.length > 0 && agent.goal?.checklist.length > 0 && (
         <Card variant="muted" padding={3} width="100%" className="fl-plan s20-files-plan">
           <Checklist items={agent.goal.checklist} busy={busy} counts={links.counts} />
         </Card>
@@ -1542,7 +1542,7 @@ export function App() {
           {agent.activeId && <Find taskId={agent.activeId} />}
           <ChatLayout density="spacious" style={{ flex: 1, minHeight: 0 }} composer={<><LimitsBanner limits={limits} /><Composer agent={agent} value={value} setValue={setValue} onOpenSettings={() => setKeyOpen(true)} skillsOpen={skillsOpen} setSkillsOpen={setSkillsOpen} limits={limits} onUsage={() => setPage('usage')} /></>}>
             {agent.activeId ? <Thread agent={agent} onOpen={openPanel} onPaste={agent.status.terminal ? paste : undefined} /> : <Landing onPick={setValue} />}
-            {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
+            {!agent.demo && <div className="s20-hint-row"><RepeatHint repeat={repeat && similar(repeat.key, normalizePrompt(stripAttachments(agent.goal?.text))) ? repeat : null} idle={hintIdle(agent)} onConvert={(x) => setConverting({ name: x.prompt.slice(0, 60), prompt: x.prompt })} onNever={async (x) => { const failed = await routines.dismiss(x.key); if (failed) toast({ body: failed, uniqueID: 'routine' }) }} /></div>}
           </ChatLayout>
         </VStack>
         {(previewOpen || shellUsed) && (

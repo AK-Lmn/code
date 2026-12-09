@@ -4680,7 +4680,7 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .s20-waiting-hint { white-space: normal; overflow-wrap: anywhere; }
 .s20-waiting-cmd { min-width: 0; max-height: 160px; overflow: auto; font-family: var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
 /* The repeat hint is a row of the thread, not part of the sticky composer dock: it scrolls with the thread and never covers it. */
-.s20-hint-row { position: static; z-index: auto; padding: 0 16px 12px; margin-top: 40px; } /* the message list above has margin-bottom: -40px */
+.s20-hint-row { position: static; z-index: auto; padding: 0 16px 12px; }
 .s20-hint-row:empty { display: none; }
 /* s20-command: a raw command wraps, keeps its line breaks, is capped in height, and its copy button has its own column. */
 .s20-command-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: start; min-width: 0; }
