@@ -28,11 +28,16 @@ if (args[0] === 'auth') {
   process.exit(0)
 }
 
-const prompt = await new Response(Bun.stdin.stream()).text()
+const stdin = await new Response(Bun.stdin.stream()).text()
+// --input-format stream-json: one user line; the text block is the prompt and the image blocks are only counted.
+const json = flag('--input-format') === 'stream-json'
+const content = json ? JSON.parse(stdin).message.content : []
+const prompt = json ? content.filter((b) => b.type === 'text').map((b) => b.text).join('\n') : stdin
+const images = content.filter((b) => b.type === 'image').map((b) => ({ type: b.source.media_type, data: b.source.data }))
 const settings = JSON.parse(readFileSync(flag('--settings'), 'utf8'))
 const session = flag('--session-id') ?? flag('--resume')
 const mode = flag('--permission-mode') === 'manual' ? 'default' : flag('--permission-mode')
-appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify({ args, env: Object.keys(process.env).sort(), prompt, pid: process.pid })}\n`)
+appendFileSync(join(dir, 'calls.jsonl'), `${JSON.stringify({ args, env: Object.keys(process.env).sort(), prompt, cwd: process.cwd(), ...(json ? { json, images } : {}), pid: process.pid })}\n`)
 
 // Returns null when the hook failed: with onFailure "block" the call is then refused.
 async function hook(event, body) {

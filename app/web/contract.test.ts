@@ -68,4 +68,23 @@ describe('markup contract', () => {
       expect(src).not.toMatch(/setAttribute\(\s*['"]style['"]/)
     }
   })
+  test('Astryx pages use only hAlign values the Stack knows, and Usage says "not reported" for a wholly unreported account or period', () => {
+    // hAlign="space-between" is not a value: it silently left the Scheduled and Usage headers unspread.
+    const astryx = join(dir, '..', 'astryx')
+    for (const f of ['Scheduled.tsx', 'Usage.tsx']) {
+      const src = readFileSync(join(astryx, f), 'utf8')
+      const used = [...src.matchAll(/hAlign="([^"]+)"/g)].map((m) => m[1])
+      expect(used.length).toBeGreaterThan(0)
+      expect(used.filter((v) => !['start', 'center', 'end', 'between', 'stretch'].includes(v))).toEqual([])
+    }
+    const usage = readFileSync(join(astryx, 'Usage.tsx'), 'utf8')
+    expect(usage).toContain("acct.rows.every((r) => r.turns > 0 && r.unreported === r.turns)")
+    expect(usage).toContain("t.unreported === t.turns ? 'Tokens not reported'")
+  })
+})
+
+test('the native approval card leaves room under the last thread row', () => {
+  const src = (f: string) => readFileSync(join(dir, '..', 'astryx', f), 'utf8')
+  expect(src('App.tsx')).toContain('s20-approval-room')
+  expect(src('shell.css')).toMatch(/\.s20-approval-room\s*\{[^}]*height:/)
 })

@@ -134,7 +134,7 @@ test('astryx.html serves the React UI: external script and css only, style-src l
   const page = await fetch(`${st.url}/astryx.html`)
   expect(page.status).toBe(200)
   const csp = page.headers.get('content-security-policy') ?? ''
-  expect(csp.startsWith(CSP)).toBe(true)
+  expect(csp.startsWith(CSP.replace("img-src 'none'", "img-src 'self' blob:"))).toBe(true)
   expect(csp).toMatch(/style-src 'self' ('sha256-[A-Za-z0-9+/=]+' ?)+$/)
   expect(csp).not.toContain('unsafe-inline')
   const html = await page.text()

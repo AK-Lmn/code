@@ -77,7 +77,8 @@ export function resolveInProject(root: string, target: string, appDataDir?: stri
   const realRoot = realpathSync(resolve(root))
   const real = realpathOfExisting(resolve(realRoot, target), target)
   if (!isInside(realRoot, real)) throw new PathError('escape', `path escapes project root: ${target}`)
-  if (appDataDir && isInside(realpathOfExisting(appDataDir), real)) {
+  // A task's worktree lives in <appDataDir>/worktrees (ADR-146): a root there reads and writes its own files.
+  if (appDataDir && isInside(realpathOfExisting(appDataDir), real) && !isInside(join(realpathOfExisting(appDataDir), 'worktrees'), realRoot)) {
     throw new PathError('app-data', `path is inside the app data dir: ${target}`)
   }
   if (isSecretPath(real)) throw new PathError('secret', `path is on the secret deny list: ${target}`)

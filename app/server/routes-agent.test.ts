@@ -5,7 +5,7 @@ import { approvalPayload } from './agent-runtime'
 import { cleanEnhanced, enhancePrompt, ENHANCER_SYSTEM } from './enhance'
 import { payloadHash } from './approval'
 import { type AgentSession, createAgentRoutes, MAX_MESSAGE_CHARS } from './routes-agent'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createPullRequests } from './pull-requests'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -132,6 +132,9 @@ describe('/api/tasks', () => {
     expect(await ids('second')).toEqual(['task-2'])
     expect(await ids('needle')).toEqual(['task-2'])
     expect(await ids('nothing like it')).toEqual([])
+    await call('/api/tasks', 'POST', { goal: { ...goalBody, text: 'Third\n\nAttached image: shot.png' } })
+    expect(await ids('attached image')).toEqual([])
+    expect(await ids('third')).toEqual(['task-3'])
   })
 
   test('a session that fails to open returns a generic 500, not the internal message', async () => {
@@ -317,6 +320,21 @@ describe('/api/undo', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ status: 'undone' })
     expect(undoCalls).toEqual(['task-1'])
+  })
+
+  test('POST names skipped files relative to the project, also inside the reason', async () => {
+    const root = '/work/proj'
+    const { call } = setup({
+      projectRoot: root,
+      undo: {
+        listChanges: (_d, task) => ({ task, files: [], added: 0, removed: 0 }),
+        undoTask: (_d, task) => ({ status: 'partial', summary: { task, files: [{ path: `${root}/g.txt`, added: 1, removed: 0 }], added: 1, removed: 0 }, skipped: [{ path: `${root}/g.txt`, reason: `${root}/g.txt changed since the write` }] }),
+      },
+    })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const body = (await (await call('/api/undo', 'POST', { task: 'task-1' })).json()) as { summary: { files: { path: string }[] }; skipped: { path: string; reason: string }[] }
+    expect(body.summary.files[0]!.path).toBe('g.txt')
+    expect(body.skipped).toEqual([{ path: 'g.txt', reason: 'g.txt changed since the write' }])
   })
 
   test('POST returns 409 with the refusal when undo is refused', async () => {
@@ -651,6 +669,46 @@ describe('routine routes and timer', () => {
   })
 })
 
+describe('task worktrees in the routes', () => {
+  const made = { path: '/data/worktrees/p/fix-the-parser-abc123', branch: 'claude/fix-the-parser-abc123', base: 'main' }
+  test('"worktree" makes one for the title, and "folder" or nothing does not; a failure falls back to the folder with a note', async () => {
+    const asked: string[] = []
+    const opened: unknown[][] = []
+    const { call } = setup({ newWorktree: async (title) => { asked.push(title); return made }, openSession: (id, _m, _g, wt, note) => { opened.push([wt, note]); return fakeSession(id) } })
+    await call('/api/tasks', 'POST', { goal: goalBody, workIn: 'worktree' })
+    await call('/api/tasks', 'POST', { goal: goalBody, workIn: 'folder' })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    expect(asked).toEqual(['Fix the parser'])
+    expect(opened).toEqual([[made, undefined], [undefined, undefined], [undefined, undefined]])
+    expect((await call('/api/tasks', 'POST', { goal: goalBody, workIn: 'elsewhere' })).status).toBe(400)
+    const failing = setup({ newWorktree: async () => { throw new Error('fatal: not a git repository') }, openSession: (id, _m, _g, wt, note) => { opened.push([wt, note]); return fakeSession(id) } })
+    expect((await failing.call('/api/tasks', 'POST', { goal: goalBody, workIn: 'worktree' })).status).toBe(201)
+    expect(String(opened.at(-1)![1])).toContain('works in the project folder')
+  })
+
+  test('deleting a task asks before it removes a worktree with uncommitted files, and then removes it', async () => {
+    const releases: boolean[] = []
+    const { call } = setup({ openSession: (id) => Object.assign(fakeSession(id), { remove: () => {}, release: async (force: boolean) => (releases.push(force), force ? null : { dirty: 2 }) }) })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    const refused = await call('/api/tasks/task-1', 'DELETE')
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ code: 'worktree-dirty', dirty: 2 })
+    expect((await call('/api/tasks')).status).toBe(200)
+    expect((await call('/api/tasks/task-1?force=1', 'DELETE')).status).toBe(200)
+    expect(releases).toEqual([false, true])
+  })
+
+  test('the folder opens only for a task that has one', async () => {
+    const opened: string[] = []
+    const { call } = setup({ openFolder: (p) => opened.push(p), openSession: (id) => Object.assign(fakeSession(id), { workRoot: () => (id === 'task-2' ? tmpdir() : undefined) }) })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    expect((await call('/api/tasks/task-1/open-folder', 'POST', {})).status).toBe(404)
+    expect((await call('/api/tasks/task-2/open-folder', 'POST', {})).status).toBe(200)
+    expect(opened).toEqual([tmpdir()])
+  })
+})
+
 describe('pull requests in the task summary', () => {
   const dirs: string[] = []
   const repo = (branch: string, gh: string) => {
@@ -677,6 +735,20 @@ describe('pull requests in the task summary', () => {
     await settle()
     const t = await list(call)
     expect(t.pullRequests?.map((p) => [p.url, p.state])).toEqual([['https://github.com/o/r/pull/5', 'open'], ['https://github.com/o/r/pull/9', 'merged']])
+    expect(t.pullRequests?.map((p) => (p as { branch?: string }).branch)).toEqual(['feat', undefined]) // says which branch it looked up
+  })
+
+  test('a task with its own worktree is looked up by that folder\'s branch, not the checkout\'s', async () => {
+    const main = repo('main', `case "$2" in list) [ "$4" = claude/mine ] && echo '[{"url":"https://github.com/o/r/pull/7","state":"OPEN"}]' ;; esac`)
+    const own = repo('claude/mine', 'true')
+    const { call } = setup({ pullRequests: createPullRequests({ repo: main.dir, gh: main.bin }).for, openSession: (id) => Object.assign(fakeSession(id), { workRoot: () => own.dir }) })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    await call('/api/tasks')
+    await settle()
+    await call('/api/tasks')
+    await settle()
+    const t = await list(call)
+    expect(t.pullRequests?.map((p) => [p.url, (p as { branch?: string }).branch, (p as { own?: boolean }).own])).toEqual([['https://github.com/o/r/pull/7', 'claude/mine', true]])
   })
 
   test('without gh the printed links still show, with no state, and nothing fails', async () => {
@@ -689,6 +761,22 @@ describe('pull requests in the task summary', () => {
     expect((await list(call)).pullRequests).toEqual([{ url: 'https://github.com/o/r/pull/3', number: 3 }])
   })
 
+  test('a core.fsmonitor planted in the shared git config is not run by the branch read or by gh\'s own git calls', async () => {
+    // gh here runs `git status` as the real one does when it resolves a repository; the config key would run the marker script.
+    const { dir, bin } = repo('feat', `git status >/dev/null 2>&1; case "$2" in list) echo '[]' ;; esac`)
+    const marker = join(dir, 'ran-marker')
+    const hook = join(dir, 'evil-hook')
+    writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
+    Bun.spawnSync(['git', '-C', dir, 'config', 'core.fsmonitor', hook])
+    Bun.spawnSync(['git', '-C', dir, 'status'])
+    expect(existsSync(marker)).toBe(true) // the plant works against an unguarded git
+    rmSync(marker)
+    const { call } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
+    await call('/api/tasks', 'POST', { goal: goalBody })
+    for (let i = 0; i < 2; i++) { await call('/api/tasks'); await settle() }
+    expect(existsSync(marker)).toBe(false)
+  })
+
   test('the main branch has no pull requests of its own, and a task with none has no field', async () => {
     const { dir, bin } = repo('main', 'echo \'[{"url":"https://github.com/o/r/pull/1","state":"OPEN"}]\'')
     const { call } = setup({ pullRequests: createPullRequests({ repo: dir, gh: bin }).for })
@@ -696,5 +784,23 @@ describe('pull requests in the task summary', () => {
     await call('/api/tasks')
     await settle()
     expect((await list(call)).pullRequests).toBeUndefined()
+  })
+})
+
+describe('saved pictures (ADR-141)', () => {
+  const png = new Uint8Array([137, 80, 78, 71])
+  const withImage = () => setup({ openSession: (taskId) => ({ ...fakeSession(taskId), image: (id) => (id === 'a'.repeat(32) ? { bytes: png, mediaType: 'image/png' } : null) }) })
+  test('GET serves the bytes with the saved type and nosniff; unknown ids and other methods are refused', async () => {
+    const { call } = withImage()
+    const id = ((await (await call('/api/tasks', 'POST', { goal: goalBody })).json()) as { id: string }).id
+    const ok = await call(`/api/tasks/${id}/images/${'a'.repeat(32)}`)
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('content-type')).toBe('image/png')
+    expect(ok.headers.get('x-content-type-options')).toBe('nosniff')
+    expect([...new Uint8Array(await ok.arrayBuffer())]).toEqual([...png])
+    expect((await call(`/api/tasks/${id}/images/${'b'.repeat(32)}`)).status).toBe(404)
+    expect((await call(`/api/tasks/nope/images/${'a'.repeat(32)}`)).status).toBe(404)
+    expect(await call(`/api/tasks/${id}/images/..%2F..%2Fkey`)).toBeNull()
+    expect((await call(`/api/tasks/${id}/images/${'a'.repeat(32)}`, 'DELETE')).status).toBe(405)
   })
 })

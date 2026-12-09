@@ -4,7 +4,7 @@ import { isoOrEmpty, renderTasks } from './panels.js'
 import { ageLabel, buildTaskList, pullRequestLinks } from './tasks-list.js'
 
 import { ageLabel, buildTaskList } from './tasks-list.js'
-import { buildSchedule, describeSchedule, draftOf, findRepeat, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, scheduleFields, similar, typedText } from './routines.js'
+import { buildSchedule, describeSchedule, draftOf, findRepeat, hintIdle, hintQuote, stripAttachments, lastRunLabel, nextRunLabel, normalizePrompt, scheduleFields, similar, typedText } from './routines.js'
 import { createRoutine, dismissRepeat, listRoutines, runRoutine } from './api.js'
 
 // Fake DOM for renderTasks: panels.js reads the global document through dom.js and builds nodes with instanceof Node.
@@ -209,6 +209,8 @@ test('pullRequestLinks keeps https pull request links, labels them, and drops du
   })
   expect(links.map((l) => l.label)).toEqual(['#99', '#7', 'PR'])
   expect(links[1].title).toBe('Fix it')
+  expect(pullRequestLinks({ pullRequests: [{ url: 'https://github.com/o/r/pull/5', branch: 'feat' }, 'https://github.com/o/r/pull/6'] }).map((l) => l.branch)).toEqual(['feat', undefined])
+  expect(pullRequestLinks({ pullRequests: [{ url: 'https://github.com/o/r/pull/5', branch: 'claude/x', own: true }] })[0].own).toBe(true)
   expect(pullRequestLinks({})).toEqual([])
   expect(pullRequestLinks(undefined)).toEqual([])
 })
@@ -273,6 +275,9 @@ describe('converting a task prefills the dialog', () => {
     const task = { title: 'PR check', goal: { text: 'goal words' } }
     expect(draftOf(task, [{ role: 'assistant', content: 'hi' }, { role: 'user', content: text }])).toEqual({ name: 'PR check', prompt: 'Check the open pull requests every morning' })
     expect(draftOf({ goal: { text } }, [])).toEqual({ name: 'Check the open pull requests every morning', prompt: 'Check the open pull requests every morning' })
+    // The title of an unnamed task is its goal text, so an attachment marker must not leak into the name.
+    expect(draftOf({ title: 'Fix the login bugAttached image: shot.png', goal: { text: 'Fix the login bug\n\nAttached image: shot.png' } }, []).name).toBe('Fix the login bug')
+    expect(draftOf({ title: 'Attached image: Screenshot 1.png', goal: { text: 'Attached image: Screenshot 1.png' } }, [])).toEqual({ name: '', prompt: '' })
   })
 })
 
@@ -320,5 +325,21 @@ describe('routine calls', () => {
   })
   test('an older server that does not know the routes says to restart', async () => {
     await expect(listRoutines(reply(404, { error: 'not found' }))).rejects.toThrow('Restart Flisk Code')
+  })
+})
+
+describe('repeat hint', () => {
+  test('shows only when idle: no turn, no approval', () => {
+    expect(hintIdle({ approvals: [], active: { state: 'idle' } })).toBe(true)
+    expect(hintIdle({ approvals: [], running: true })).toBe(false)
+    expect(hintIdle({ approvals: [], active: { state: 'running' } })).toBe(false)
+    expect(hintIdle({ approvals: [{ expired: false }], active: {} })).toBe(false)
+    expect(hintIdle({ approvals: [{ expired: true }], active: {} })).toBe(true)
+  })
+  test('quote ends on a whole word', () => {
+    expect(hintQuote('short ask')).toBe('short ask')
+    const q = hintQuote('Summarize the open issues in this repo and list which ones are ready for an agent to pick up today')
+    expect(q).toBe('Summarize the open issues in this repo and list which ones are ready for an agent to pick...')
+    expect(hintQuote('x'.repeat(200))).toBe(`${'x'.repeat(90)}...`)
   })
 })

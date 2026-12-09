@@ -18,6 +18,8 @@ interface Saved {
   limits: Record<string, Limits>
   /** A rotated key's fingerprint account -> the account the person said it continues. */
   aliases?: Record<string, string>
+  /** The Claude login the last turn or refresh ran under: the one whose limits apply now. */
+  active?: string
 }
 
 export const RANGES = ['today', 'week', 'all'] as const
@@ -67,6 +69,33 @@ export function claudeLimits(ev: Record<string, any> | null): Omit<Limits, 'seen
   return fiveHour || sevenDay ? { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) } : null
 }
 
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+/**
+ * The text `claude -p /usage` prints (a local command: no turn, no tokens) as the two windows, or null when it is not
+ * that text (an API key, a changed wording, another time zone than this computer's). Whole percents. The text has minute
+ * precision, so the exact reset time from a rate_limit_event is kept when it is within two minutes of it (`prev`).
+ */
+export function parseUsage(text: string, t: number, prev?: Limits): Omit<Limits, 'seenAt'> | null {
+  const one = (head: string, old?: Window): Window | undefined => {
+    const m = text.match(new RegExp(`^${head}: (\\d{1,3})% used.*?resets (?:([A-Z][a-z]{2}) (\\d{1,2}) at )?(\\d{1,2})(?::(\\d{2}))?([ap]m) \\(([^)]+)\\)`, 'm'))
+    if (!m || m[7] !== Intl.DateTimeFormat().resolvedOptions().timeZone) return undefined
+    const d = new Date(t)
+    d.setHours((+m[4] % 12) + (m[6] === 'pm' ? 12 : 0), +(m[5] ?? 0), 0, 0)
+    if (m[2]) {
+      const mon = MONTHS.indexOf(m[2].toLowerCase())
+      if (mon < 0) return undefined
+      d.setMonth(mon, +m[3])
+      if (d.getTime() < t - 86400_000) d.setFullYear(d.getFullYear() + 1)
+    } else if (d.getTime() < t) d.setDate(d.getDate() + 1)
+    // The CLI floors a time like 22:29:59.6 to "10:29pm"; resets fall on :00 and :30, so a :29 or :59 is the next minute.
+    const at = d.getTime() / 1000 + (d.getMinutes() % 30 === 29 ? 60 : 0)
+    return { utilization: +m[1] / 100, resetsAt: old && Math.abs(old.resetsAt - at) < 120 ? old.resetsAt : at }
+  }
+  const fiveHour = one('Current session', prev?.fiveHour)
+  const sevenDay = one('Current week \\(all models\\)', prev?.sevenDay)
+  return fiveHour || sevenDay ? { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) } : null
+}
+
 // Calendar days back, not 24-hour steps: a daylight-saving change must not make a week 6 or 8 days.
 const daysAgo = (t: number, n: number) => { const d = new Date(t); d.setDate(d.getDate() - n); return d.getTime() }
 const day = (t: number) => {
@@ -112,6 +141,7 @@ export function createUsage(dataDir: string, now: () => number = Date.now) {
           for (const f of Object.keys(t) as (keyof Bucket)[]) t[f] += b[f]
         }
       }
+      if (pending.active) disk.active = pending.active
       for (const [id, l] of Object.entries(pending.limits)) if (l.seenAt >= (disk.limits[id]?.seenAt ?? 0)) disk.limits[id] = l
       fold(disk)
       writeAtomic(path, JSON.stringify(disk), 0o600)
@@ -179,6 +209,13 @@ export function createUsage(dataDir: string, now: () => number = Date.now) {
     later()
   }
 
+  /** The Claude login that is signed in now (seen when a turn or a refresh starts). Named in the limits popover. */
+  function setActive(a: Account): void {
+    saved.accounts[a.id] = pending.accounts[a.id] = { ...a, provider: 'claude-local' }
+    saved.active = pending.active = a.id
+    later()
+  }
+
   function report(range: Range) {
     const t = now()
     const first = range === 'today' ? day(t) : range === 'week' ? day(daysAgo(t, 6)) : ''
@@ -202,7 +239,9 @@ export function createUsage(dataDir: string, now: () => number = Date.now) {
       const sevenDay = fresh(l.sevenDay, l.seenAt)
       if (fiveHour || sevenDay) limits[id] = { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}), seenAt: l.seenAt }
     }
-    return { range, rows: list, totals, limits }
+    const a = saved.active ? saved.accounts[saved.active] : undefined
+    const names = Object.fromEntries(Object.keys(limits).map((id) => [id, { label: saved.accounts[id]?.label ?? id, ...(saved.accounts[id]?.plan ? { plan: saved.accounts[id].plan } : {}), provider: saved.accounts[id]?.provider ?? 'claude-local' }]))
+    return { range, rows: list, totals, limits, names, ...(a ? { active: { id: a.id, label: a.label, ...(a.plan ? { plan: a.plan } : {}) } } : {}) }
   }
 
   /** `busy`: accounts the saved keys count into now. Removing one would only bring it back at the next call. */
@@ -219,7 +258,7 @@ export function createUsage(dataDir: string, now: () => number = Date.now) {
     return Response.json(report(range as Range))
   }
 
-  return { record, limit, report, handle, alias, remove, resolve, flush: () => { if (timer) { clearTimeout(timer); flush() } } }
+  return { record, limit, setActive, previous: (id: string) => saved.limits[id], report, handle, alias, remove, resolve, flush: () => { if (timer) { clearTimeout(timer); flush() } } }
 }
 
 export type UsageStore = ReturnType<typeof createUsage>

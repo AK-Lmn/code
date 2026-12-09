@@ -78,6 +78,15 @@ function describeFolder(c) {
   c.append(el('p', '', 'It reads files there without asking (secret files stay refused) and changes them like project files: with a card in Co-pilot, without asking in Autopilot. What it reads goes to the model. This lasts until Flisk Code is restarted.'))
 }
 
+// Titled fields for a command (s20-approval-): what it wants, the command, where, and hints about what it can touch.
+const S20_LABEL = { description: 'What it wants to do', command: 'Command', cwd: 'Where' }
+const S20_RISK = [
+  [/\brm\b|\brmdir\b|\bunlink\b|\bshred\b|\bpkill\b|\bkill\b|git\s+(clean|reset\s+--hard)|\bdrop\s+(table|database)\b/i, 'Can delete files or stop programs.'],
+  [/(^|[^>])>>?\s*[^\s&]|\btee\b|\bmv\b|\bcp\b|\bsed\s+-i|\btouch\b|\bmkdir\b|git\s+(commit|push|checkout|merge|rebase)|\b(npm|bun|pnpm|yarn|pip)\s+(install|add|i)\b/i, 'Can write or change files.'],
+  [/\b(curl|wget|ssh|scp|rsync|nc|ncat)\b|git\s+(push|pull|fetch|clone)|\b(npm|bun|pnpm|yarn|pip)\s+(install|add|i|publish)\b|https?:\/\//i, 'Can use the network.'],
+]
+const s20Home = (p) => p.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
+
 function card(a) {
   const { tool, args, autopilot, aiLogin } = a.payload ?? {}
   const c = el('div', 'card')
@@ -88,21 +97,34 @@ function card(a) {
   const a2 = args && typeof args === 'object' ? args : {}
   const host = { maps: 'maps.flisk.si', weather: 'open-meteo.com' }[/^(maps|weather)_/.exec(tool)?.[1]]
   if (host) c.append(el('div', 'warn', `Sends the values below over the internet to ${host}.`))
+  if (typeof a2.command === 'string') for (const [re, hint] of S20_RISK) if (re.test(a2.command)) c.append(el('div', 'warn s20-approval-risk', hint))
   if (typeof a2.path === 'string') c.append(el('div', 'muted', `path: ${visible(a2.path).text}`))
   // Every other argument is shown in full, so nothing the person approves is hidden (a flag, a timeout, a second text).
   for (const [key, value] of Object.entries(a2)) {
     const shownAsPath = key === 'path' && typeof value === 'string'
     const v = visible(typeof value === 'string' ? value : JSON.stringify(value, null, 2))
+    const label = S20_LABEL[key] && typeof value === 'string' ? S20_LABEL[key] : visible(key).text
+    if ((key === 'description' || key === 'cwd') && typeof value === 'string') {
+      const f = el('div', 's20-approval-field')
+      f.append(el('div', 'muted', label))
+      const body = el('div', key === 'cwd' ? 's20-approval-cwd' : '', key === 'cwd' ? s20Home(v.text) : v.text)
+      if (key === 'cwd') body.title = v.text
+      f.append(body)
+      if (v.notes.length > 0) c.append(el('div', 'warn', `${label}: ${v.notes.join('; ')}`))
+      c.append(f)
+      continue
+    }
     // The path has its own line above; it still gets the warning when it carries a hidden character.
-    if (!shownAsPath) c.append(el('div', 'muted', v.lines > 1 ? `${visible(key).text} (${v.lines} lines)` : visible(key).text))
-    if (v.notes.length > 0) c.append(el('div', 'warn', `${visible(key).text}: ${v.notes.join('; ')}`))
+    if (!shownAsPath) c.append(el('div', 'muted', v.lines > 1 ? `${label} (${v.lines} lines)` : label))
+    if (v.notes.length > 0) c.append(el('div', 'warn', `${label}: ${v.notes.join('; ')}`))
     if (!shownAsPath) c.append(el('pre', '', v.text))
   }
   const row = el('div', 'row')
-  const button = (into, cls, label, path, extra) => {
+  const button = (into, cls, label, path, extra, gate) => {
     const b = el('button', cls, label)
     b.type = 'button'
     b.addEventListener('click', async () => {
+      if (gate?.()) return
       b.disabled = true
       const err = await post(path, { approvalId: a.approvalId, payloadSha256: a.payloadSha256, ...extra?.() }).catch(() => `${path} failed`)
       await refresh()
@@ -113,23 +135,49 @@ function card(a) {
       }
     })
     into.append(b)
+    return b
   }
   const labels = autopilot === true ? ['Turn on Autopilot', 'Keep Co-pilot'] : aiLogin ? ['Turn on Claude', 'Keep it off'] : tool === 'add_folder' ? ['Allow this folder', 'Do not allow'] : ['Approve', 'Deny']
   button(row, 'approve', labels[0], '/approve')
   if (a.exact) button(row, '', 'Allow this exact command for this task', '/approve', () => ({ always: true }))
-  button(row, 'deny', labels[1], '/deny')
+  const deny = button(row, 'deny', labels[1], '/deny', () => ({ note: note?.value }), () => {
+    if (!note || deny.s20Confirm) return false
+    note.hidden = false
+    deny.textContent = `Confirm: ${labels[1]}`
+    deny.s20Confirm = true
+    note.focus?.()
+    return true
+  })
+  const approve = row.children[0]
   c.append(row)
+  // One Deny. Choosing it opens the optional "what to do instead" field and the same button then confirms.
+  let note = null
   if (autopilot !== true && !aiLogin) {
-    const instead = el('div', 'row')
-    const note = el('textarea', 'note')
+    note = el('textarea', 's20-approval-note')
     note.rows = 2
     note.maxLength = 2000
-    note.placeholder = 'What should it do instead?'
+    note.hidden = true
+    note.placeholder = 'Optional: tell it what to do instead'
     note.ariaLabel = note.placeholder
-    instead.append(note)
-    button(instead, 'deny', 'Deny and say what to do instead', '/deny', () => ({ note: note.value }))
-    c.append(instead)
+    c.append(note)
   }
+  const label = labels[1]
+  const closeDeny = () => { if (note) note.hidden = true; deny.textContent = label; deny.s20Confirm = false }
+  // Keys act on the focused card only. Enter alone never approves.
+  c.tabIndex = 0
+  c.addEventListener('keydown', (e) => {
+    const cmd = e.metaKey || e.ctrlKey
+    if (e.key === 'Escape' && deny.s20Confirm) { closeDeny(); c.focus?.() }
+    else if (cmd && e.key === 'Enter') { e.preventDefault(); (deny.s20Confirm ? deny : approve).click() }
+    else if (cmd && e.key === 'Backspace') { e.preventDefault(); deny.click() }
+  })
+  const hint = el('div', 's20-approval-hint muted', note ? 'Cmd+Enter approves, Cmd+Backspace denies, Esc goes back. Enter alone does nothing.' : 'Cmd+Enter approves.')
+  c.append(hint)
+  const left = el('div', 's20-approval-left muted')
+  c.append(left)
+  c.s20Expires = Number(a.expiresAt)
+  c.s20Left = left
+  c.s20Row = [approve, deny]
   return c
 }
 
@@ -155,5 +203,17 @@ async function refresh() {
   }
 }
 
-refresh()
+// A visible countdown on every card: the approval lapses by itself and then cannot be decided.
+function countdown() {
+  for (const node of onScreen.values()) {
+    if (!(node.s20Expires > 0)) continue
+    const s = Math.ceil((node.s20Expires - Date.now()) / 1000)
+    node.s20Left.textContent = s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Expired: ask the task again.'
+    node.s20Left.className = s <= 60 ? 's20-approval-left warn' : 's20-approval-left muted'
+    if (s <= 0) for (const b of node.s20Row) b.disabled = true
+  }
+  setTimeout(countdown, 1000)
+}
+
+refresh().then(countdown)
 setInterval(refresh, 2000)

@@ -14,7 +14,7 @@ import { createAgentRuntime } from './agent-runtime'
 import { AgentError, createClaudeAgent } from './claude-agent'
 import claudeLocal from '../connectors/claude-local.json'
 import { createAgentRoutes } from './routes-agent'
-import { enhancePrompt } from './enhance'
+import { cleanEnhanced, ENHANCER_SYSTEM, enhancePrompt } from './enhance'
 import { createPullRequests } from './pull-requests'
 import { createRoutines } from './routines'
 import { createUsage, keyAccount } from './usage'
@@ -22,6 +22,7 @@ import { HIDDEN_REMOTE, listSkills, loadRemote, REMOTE_SOURCE, wantsRemote } fro
 import { startTerminal } from './terminal'
 import { serveFile, staticFor } from './static'
 import { handleChanges, handleGit } from './routes-git'
+import { createWorktree, isGitRepo, openFolder } from './worktrees'
 import { AGENT_NOTE, CLAUDE_MODELS, defaultSettings, listCatalog, listModels, loadSettings, presetOf, PRESETS, saveSettings, validateSettings, type Settings } from './provider-settings'
 
 export interface Deps {
@@ -122,6 +123,8 @@ export function start(port = 0, deps: Deps = {}) {
   const chatFn = chatFor()
   // Claude (this computer) is not a chat backend: the person's own claude runs the whole turn (ADR-125).
   let started: ReturnType<typeof createClaudeAgent> | undefined
+  let lastRefresh = 0
+  let canRefresh = false
   const claude = () => (started ??= createClaudeAgent({
     definition: claudeLocal,
     mcp: deps.mcp,
@@ -132,6 +135,7 @@ export function start(port = 0, deps: Deps = {}) {
     timeoutMs: deps.claude?.timeoutMs,
     knownKeys: () => savedKeys(),
     usage,
+    attribution: () => settings.attribution,
   }))
   // The project's own skills first, then the person's; ADR-129 only reads SKILL.md text from either.
   const skillsDir = deps.skillsDir ?? [join(deps.projectRoot ?? process.cwd(), '.claude', 'skills'), join(homedir(), '.claude', 'skills')]
@@ -173,9 +177,11 @@ export function start(port = 0, deps: Deps = {}) {
     knownKeys: () => savedKeys(),
     projectRoot: deps.projectRoot ?? process.cwd(),
     runTurn: runtime.runTurn,
+    newWorktree: isGitRepo(deps.projectRoot ?? process.cwd()) ? (title) => createWorktree(deps.projectRoot ?? process.cwd(), dataDir, title) : undefined,
+    openFolder,
     pullRequests: createPullRequests({ repo: deps.projectRoot ?? process.cwd(), gh: deps.gh }).for,
-    // Claude on this computer has no plain chat call here, so Prettify needs a model with a key.
-    enhance: (text) => (settings.active === 'claude-local' ? Promise.reject(Object.assign(new Error('Prettify needs a model with a key; Claude on this computer is not used for it.'), { code: 'enhance-unavailable' })) : enhancePrompt(chatFn, text)),
+    // Claude on this computer answers through its own program: no tools, no session.
+    enhance: async (text) => (settings.active === 'claude-local' ? cleanEnhanced(await claude().enhance(text, ENHANCER_SYSTEM)) : enhancePrompt(chatFn, text)),
     log: (line) => {
       const clean = savedKeys().reduce((out, k) => redact(out, k), line)
       console.error(clean)
@@ -237,6 +243,12 @@ export function start(port = 0, deps: Deps = {}) {
       if (routed) return routed
       const scheduled = await routines.handle(req)
       if (scheduled) return scheduled
+      if (pathname === '/api/usage/refresh' && req.method === 'POST') {
+        // Only when the person turned Claude (this computer) on; at most one a minute: each starts claude twice, none a turn.
+        // `canRefresh` is false when claude is off, missing, or its text was not readable: then only a turn updates the numbers.
+        if (claudeOn() && Date.now() - lastRefresh > 60_000) { lastRefresh = Date.now(); canRefresh = await claude().refreshLimits().catch(() => false) }
+        return json({ ...usage.report('today'), canRefresh: claudeOn() && canRefresh })
+      }
       const used = await usage.handle(req, () => PRESETS.filter((x) => !x.agent).flatMap((x) => { try { const k = loadKey(keyPathFor(x.keyFile)); return k ? [keyAccount(k, x.label).id] : [] } catch { return [] } }))
       if (used) return used
       try {
@@ -257,7 +269,7 @@ export function start(port = 0, deps: Deps = {}) {
             hasKey: preset.agent ? claude().installed() : (() => { try { return loadKey(keyPathFor(preset.keyFile)) !== null } catch { return false } })(),
             ...(preset.agent ? { agent: true, note: AGENT_NOTE, models: CLAUDE_MODELS, ...(claudeOn() ? { canTurnOff: !byFlag } : { off: true, pending: approval.aiLogin.state() === 'pending' }) } : {}),
           }))
-          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, project: basename(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
+          return json({ hasKey: presetOf(a.id)?.agent ? true : loadKey(a.keyPath) !== null, active: a.id, model: a.model, baseUrl: a.baseUrl, providers, attribution: settings.attribution, project: basename(deps.projectRoot ?? process.cwd()), gitRepo: isGitRepo(deps.projectRoot ?? process.cwd()), ...(terminal ? { terminal: terminal.url } : {}) })
         }
         // The main page may ask for it; only the approval origin turns it on. Turning it off needs no card.
         if (pathname === '/api/ai-login' && req.method === 'POST') return json({ state: byFlag ? 'on' : approval.aiLogin.request() })
@@ -291,7 +303,7 @@ export function start(port = 0, deps: Deps = {}) {
           return json({ ok: true })
         }
         if (pathname === '/api/settings' && req.method === 'PUT') {
-          const body = (await jsonObject(req)) as { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
+          const body = (await jsonObject(req)) as { active?: unknown; attribution?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> } | null
           if (!body) return json({ error: 'body must be a JSON object' }, 400)
           const named = [body.active, ...Object.keys(body.providers ?? {})]
           if (!claudeOn() && named.includes('claude-local')) return json({ error: 'unknown provider' }, 400)
@@ -332,8 +344,10 @@ export function start(port = 0, deps: Deps = {}) {
           const r = counted(a, key, await chat({ baseUrl: a.baseUrl, key, model: a.model, messages: body.messages, maxTokens: body.maxTokens, fetch: deps.fetch }))
           return json({ text: redact(r.text, key), model: r.model }) // text only: no tools run in M0
         }
-        if (pathname === '/api/git') return handleGit(req, opts, { repo: deps.projectRoot ?? process.cwd() })
-        if (pathname === '/api/changes') return handleChanges(req, opts, { repo: deps.projectRoot ?? process.cwd(), knownKeys: savedKeys })
+        // ?task=<id>: the task's own worktree, else the project (ADR-146).
+        const repo = runtime.rootOf(new URL(req.url).searchParams.get('task') ?? '') ?? deps.projectRoot ?? process.cwd()
+        if (pathname === '/api/git') return handleGit(req, opts, { repo })
+        if (pathname === '/api/changes') return handleChanges(req, opts, { repo, knownKeys: savedKeys })
         if (pathname === '/') return serveFile('astryx.html', pageHeaders)
         return json({ error: 'not found' }, 404)
       } catch (e) {

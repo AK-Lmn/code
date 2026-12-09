@@ -2,11 +2,12 @@
 // loop (loop.ts) and the provider chat into the object routes-agent.ts expects. Approvals are minted on the
 // approval origin (approval.ts, the only minter); this module only waits for the decision and reads status.
 import { fromRemote, loadSkills } from './skills'
+import { copyImages, deleteImages, readImage, saveImages, type Pic } from './images'
 import { deleteThread, loadThreads, saveThread, threadStamp, type Thread } from './threads'
 import type { ChecklistItem, Goal } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { randomUUID } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Mode } from '../../packages/core/src/gate'
 import { runAgent, type ChatFn } from '../../packages/core/src/loop'
@@ -15,12 +16,13 @@ import { pinnedFetch } from '../../packages/core/src/tools/web-fetch'
 import { appendDecision } from '../../packages/core/src/journal'
 import { loadKey } from '../../packages/core/src/keystore'
 import { redact } from '../../packages/core/src/redact'
-import { textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
+import { explainInference, textOf, type ImagePart, type Msg, type ToolCall as ProviderCall } from '../../packages/core/src/provider'
 import { TOOLS, SUBAGENT_TOOLS, CLEAN, afterResult, type TaintState } from '../../packages/core/src/modes'
 import { Session, type Message, type PendingApproval, type ToolCall as SessionCall } from '../../packages/core/src/session'
 import { createExecutor } from '../../packages/core/src/tools/executor'
 import { listChanges, taskDiff, undoTask } from '../../packages/core/src/undo'
-import { planOf, type ClaudeTurn } from './claude-agent'
+import { AgentError, planOf, type ClaudeTurn } from './claude-agent'
+import { removeWorktree, trusted, view, type Worktree } from './worktrees'
 import { CARD_MAX_CHARS } from './approval'
 import type { AgentSession } from './routes-agent'
 
@@ -31,7 +33,8 @@ export function printed(result: string): { text: string; failed: boolean } {
     if (r.ok === false) return { text: String(r.error ?? r.reason ?? result), failed: true }
     if (typeof r.stdout !== 'string') return { text: result, failed: false }
     const exit = r.timedOut ? 'timed out' : r.code === 0 ? '' : `exit ${r.code}`
-    return { text: [r.stdout, r.stderr, exit].filter(Boolean).join('\n').trimEnd(), failed: exit !== '' }
+    const both = exit !== '' && r.stdout && r.stderr
+    return { text: [both ? '[stdout]' : '', r.stdout, both ? '[stderr]' : '', r.stderr, exit].filter(Boolean).join('\n').trimEnd(), failed: exit !== '' }
   } catch {
     return { text: result, failed: result.startsWith('error:') }
   }
@@ -211,6 +214,8 @@ export class TaskAgent implements AgentSession {
   private claudeSeen = 0
   // The same in transcript messages: this is what is saved, because the history is rebuilt at a restart.
   private claudeRows = 0
+  // Pixels of a turn Claude's session never kept (stopped before it answered): they go again with the next message (ADR-141). Memory only.
+  private unkept: readonly ImagePart[] = []
   // The file this task is saved in, and the version of it this window last read or wrote.
   private fileId: string
   private stamp: string | null = null
@@ -230,6 +235,7 @@ export class TaskAgent implements AgentSession {
   private pinnedTask = false
   private startedWith: Pin | undefined
   private deleted = false
+  private static all = new WeakMap<RuntimeOpts, Set<TaskAgent>>()
   // Exact commands the person allowed for this task. In memory only: a restart forgets them.
   private readonly grants = new Set<string>()
   // Content from outside the project reached this task. Sticky, and no command is allowed by itself after it.
@@ -240,11 +246,15 @@ export class TaskAgent implements AgentSession {
   private readonly folders: string[] = []
   // Folders of local skills the person loaded in this task (ADR-140): read-only, and only their own files.
   private readonly skillFolders = new Set<string>()
+  // The task's own worktree (ADR-146): the root of every tool, when it has one. `lost` says why a saved one cannot be used.
+  private wt: Worktree | undefined
+  private lost: string | undefined
 
   constructor(o: RuntimeOpts, id: string, mode: Mode, goal?: Goal, saved?: Thread & { stamp?: string | null }) {
     this.goal = goal
     this.o = o
     this.id = id
+    TaskAgent.all.set(o, (TaskAgent.all.get(o) ?? new Set()).add(this))
     // tokenCeiling is 0: the goal budget is in steps. Real usage is counted per task in `spent`, not charged to a ceiling.
     this.session = new Session({ id, mode, tokenCeiling: 0, executor: async () => ({ output: '' }) })
     // The loop's gate is authoritative; the executor re-checks it and runs only what the loop allowed.
@@ -261,10 +271,11 @@ export class TaskAgent implements AgentSession {
     }
     const stopSignal = () => this.stopper?.signal
     const skillRoots = () => [...this.skillFolders]
+    const cwd = () => this.cwd
     this.exec = createExecutor({
       // Read when a command starts, so Stop ends it.
       env: {
-        root: o.root,
+        get root() { return cwd() },
         dataDir: o.dataDir,
         webFetch: { fetch: pinnedFetch },
         get signal() { return stopSignal() },
@@ -282,6 +293,10 @@ export class TaskAgent implements AgentSession {
     this.pinnedTask = saved.pinned === true
     this.startedWith = saved.pin
     this.outside = saved.outside === true
+    if (saved.worktree) {
+      this.wt = trusted(o.root, o.dataDir, saved.worktree) ?? undefined
+      if (!this.wt) this.lost = 'This task\'s worktree is not in a folder Flisk Code makes worktrees in, so it is not used. Delete the task, or start a new one.'
+    }
     this.spent = { input: saved.usage?.input ?? 0, output: saved.usage?.output ?? 0, cacheRead: saved.usage?.cacheRead ?? 0, cacheWrite: saved.usage?.cacheWrite ?? 0 }
     this.stamp = saved.stamp ?? null
     Object.assign(this.claudeSession, { id: saved.claude.id, started: saved.claude.started })
@@ -327,7 +342,7 @@ export class TaskAgent implements AgentSession {
       const clean = (s: string, own = false) => redact(s, keys, { guess: !own })
       const messages = this.session.messages.map((m) => ({ ...m, content: clean(m.content, m.role === 'user'), ...(m.detail ? { detail: clean(m.detail) } : {}) }))
       const goal = { ...this.goal, text: clean(this.goal.text, true), checklist: this.goal.checklist.map((i) => ({ ...i, label: clean(i.label, true) })) }
-      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, outside: this.outside, usage: this.spent, ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
+      saveThread(this.o.dataDir, { id: this.fileId, root: realpathSync(this.o.root), goal, messages, claude: { ...this.claudeSession, seen: this.claudeRows }, running: this.running, createdAt: this.createdAt, archived: this.archived, pinned: this.pinnedTask, outside: this.outside, usage: this.spent, ...(this.startedWith ? { pin: this.startedWith } : {}), ...(this.wt ? { worktree: this.wt } : {}), ...(this.title ? { title: clean(this.title, true) } : {}) })
       this.stamp = threadStamp(this.o.dataDir, this.fileId)
       this.unsaved = false
     } catch (e) {
@@ -345,7 +360,17 @@ export class TaskAgent implements AgentSession {
   append(msg: Message): void {
     // The transcript row keeps the text; image bytes stay in memory and never reach the thread on disk (ADR-141).
     const { images, ...plain } = msg
-    this.session.append(msg.role === 'user' ? { ...plain, at: Date.now() } : plain)
+    // The bytes are saved beside the thread (owner-only, capped); the row keeps only their ids (ADR-141, item 7).
+    let pics: Pic[] = []
+    if (images?.length && this.o.keepThreads) {
+      try {
+        pics = saveImages(this.o.dataDir, this.id, images)
+      } catch (e) {
+        console.error(`could not save images of task ${this.id}: ${(e as Error).message}`)
+      }
+    }
+    const row = pics.length ? { ...plain, pics } : plain
+    this.session.append(msg.role === 'user' ? { ...row, at: Date.now() } : row)
     // The transcript keeps what was typed; the model gets the skill's text (ADR-129).
     const skipped: string[] = []
     const skill = msg.role === 'user' && this.o.skillsDir ? loadSkills(msg.content, this.o.skillsDir, (name, why) => skipped.push(`Skill ${name} not loaded: ${why}`)) : null
@@ -385,9 +410,9 @@ export class TaskAgent implements AgentSession {
         }
         return finished
       } catch (err) {
-        const e = err as { code?: unknown; name?: string; hint?: unknown }
-        // With no key nothing ran, and the caller takes the message back.
-        const hint = e.name === 'AgentError' && typeof e.hint === 'string' ? ` ${e.hint}` : ''
+        const e = err as { code?: unknown; name?: string; hint?: unknown; kind?: unknown; status?: unknown }
+        // With no key nothing ran, and the caller takes the message back. The cause stays in the row: the page's notice is gone after the next message.
+        const hint = e.name === 'AgentError' && typeof e.hint === 'string' ? ` ${e.hint}` : e.name === 'InferenceError' ? ` ${explainInference(e)}` : ''
         if (e.code !== 'no-key') this.say({ role: 'assistant', content: `This turn failed. What is above is kept. Send a message to continue.${hint}` })
         throw err
       } finally {
@@ -407,14 +432,53 @@ export class TaskAgent implements AgentSession {
     this.effort = effort
   }
 
+  /** The folder the task's tools work in. */
+  private get cwd(): string {
+    return this.wt?.path ?? this.o.root
+  }
+
+  workRoot(): string | undefined {
+    return this.wt?.path ?? (this.lost ? join(this.o.dataDir, 'worktrees', 'unusable') : undefined)
+  }
+
+  // A new task's worktree, or the note that there is none. The first row of the transcript says where it works.
+  useWorktree(wt?: Worktree, note?: string): void {
+    this.wt = wt
+    const text = wt ? `Worktree ${view(wt).name}: branch ${wt.branch}, cut from ${wt.base === 'HEAD' ? "the checkout's HEAD (no default branch found)" : wt.base}. Folder: ${wt.path}` : note
+    if (text) this.say({ role: 'tool', content: text })
+  }
+
+  // Why this task cannot run in its folder, if it cannot.
+  private problem(): string | undefined {
+    if (this.lost) return this.lost
+    if (this.wt && !existsSync(this.wt.path)) return `The worktree folder of this task is gone (${this.wt.path}). Its branch ${this.wt.branch} is still in the repository: git worktree add can bring the folder back, or delete this task.`
+  }
+
+  // Takes this task's worktree away before the task is deleted. Null: nothing left, or the person agreed; else why not.
+  async release(force: boolean): Promise<{ dirty: number; ignored?: string[] } | { error: string } | null> {
+    if (!this.wt) return null
+    // Forks share the folder: only the last task that uses it takes it away.
+    for (const a of TaskAgent.all.get(this.o) ?? []) if (a !== this && !a.deleted && a.wt?.path === this.wt.path) return null
+    return removeWorktree(this.o.root, this.o.dataDir, this.wt, force)
+  }
+
+  /** The bytes of a picture this task's messages hold, with its type. Null for anything else. */
+  image(id: string): { bytes: Uint8Array; mediaType: string } | null {
+    const pic = this.session.messages.flatMap((m) => m.pics ?? []).find((p) => p.id === id)
+    const bytes = pic ? readImage(this.o.dataDir, this.id, id) : null
+    return pic && bytes ? { bytes, mediaType: pic.mediaType } : null
+  }
+
   // The thread's file goes for good, and nothing writes it again.
   remove(): void {
     this.deleted = true
     deleteThread(this.o.dataDir, this.fileId)
+    // A second copy (another window) shares the id; the file that kept the id owns the pictures.
+    if (this.fileId === this.id) deleteImages(this.o.dataDir, this.id)
   }
 
-  meta(): { title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number } } {
-    return { usage: { ...this.spent }, ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
+  meta(): { title?: string; archived: boolean; pinned?: boolean; usage: { input: number; output: number; cacheRead: number; cacheWrite: number }; worktree?: ReturnType<typeof view> } {
+    return { usage: { ...this.spent }, ...(this.wt ? { worktree: view(this.wt) } : {}), ...(this.title ? { title: this.title } : {}), archived: this.archived, ...(this.pinnedTask ? { pinned: true } : {}) }
   }
 
   // An empty title takes the name away.
@@ -442,8 +506,9 @@ export class TaskAgent implements AgentSession {
   // and Claude a session of its own. What came from outside the project came along, so those marks do too.
   forkInto(id: string, upTo: number, goal: Goal): TaskAgent {
     const messages = this.session.messages.slice(0, upTo + 1).map((m) => ({ ...m }))
-    const copy = new TaskAgent(this.o, id, 'ask', goal, { id, root: this.o.root, goal, messages, claude: { id: randomUUID(), started: false, seen: 0 }, running: false, createdAt: Date.now(), outside: this.outside })
+    const copy = new TaskAgent(this.o, id, 'ask', goal, { id, root: this.o.root, goal, messages, claude: { id: randomUUID(), started: false, seen: 0 }, running: false, createdAt: Date.now(), outside: this.outside, ...(this.wt ? { worktree: { ...this.wt, shared: true } } : {}) })
     copy.taint = this.taint
+    copyImages(this.o.dataDir, this.id, id, messages.flatMap((m) => m.pics ?? []))
     copy.keep()
     return copy
   }
@@ -485,6 +550,7 @@ export class TaskAgent implements AgentSession {
   private async runExternal(external: ExternalTurn): Promise<boolean> {
     let finished = true
     const turn = this.pendingUser.splice(0)
+    const images = [...this.unkept, ...turn.flatMap((m) => m.images ?? [])].slice(-4)
     this.stopper = new AbortController()
     // Claude's own session still believes its edits are on disk.
     const told = [...this.undonePaths]
@@ -493,17 +559,12 @@ export class TaskAgent implements AgentSession {
       const text = await external({
         taskId: this.id,
         session: this.claudeSession,
-        // Claude Code gets no images from here; say so rather than let the text promise one (ADR-141).
-        prompt: [
-          ...this.earlier(),
-          ...note,
-          ...turn.map((m) => {
-            const images = m.images?.length ?? 0
-            return images ? `${textOf(m.content)}\n\n[${images} attached image${images === 1 ? '' : 's'} not passed to this model]` : textOf(m.content)
-          }),
-        ].join('\n\n'),
+        // The words already name each image ("Attached image: name"); claude-agent sends the pixels, or says it could not (ADR-141).
+        prompt: [...this.earlier(), ...note, ...turn.map((m) => textOf(m.content))].join('\n\n'),
+        images,
         mode: this.session.mode,
         effort: this.effort,
+        root: this.cwd,
         folders: this.folders,
         say: (m) => this.say(m),
         changed: () => this.keep(),
@@ -516,10 +577,11 @@ export class TaskAgent implements AgentSession {
         halt: () => { finished = false },
         onUsage: (u) => this.spend(u),
       })
-      // Words only: an image was never passed on this path, so it must not linger on a history entry either.
+      // Words only: Claude Code keeps the pixels in its own session, so the bytes must not linger on a history entry.
       this.history.push(...turn.map((m) => ({ role: m.role, content: textOf(m.content) })), { role: 'assistant', content: text })
       this.claudeSeen = this.history.length
       this.claudeRows = this.session.messages.length
+      this.unkept = this.claudeSession.started ? [] : images
       // A turn that failed throws before this line, so the note goes with the retry.
       for (const p of told) this.undonePaths.delete(p)
       return finished
@@ -533,6 +595,8 @@ export class TaskAgent implements AgentSession {
   }
 
   private async runOnce(): Promise<boolean> {
+    const stuck = this.problem()
+    if (stuck) throw new AgentError(stuck)
     // Pinned at the first turn: switching the active provider later does not move a running task.
     if (!this.startedWith && this.o.pinNow) { this.startedWith = this.o.pinNow(); this.keep() }
     const external = this.o.external?.(this.startedWith)
@@ -682,11 +746,11 @@ export class TaskAgent implements AgentSession {
         },
       })
       const answer = result.text.trim().slice(0, 4000)
-      this.say({ role: 'tool', parent: id, done: result.stopReason === 'done' ? 'ok' : 'error', detail: answer || `stopped: ${result.stopReason}` })
+      this.say({ role: 'tool', content: '', parent: id, done: result.stopReason === 'done' ? 'ok' : 'error', detail: answer || `stopped: ${result.stopReason}` })
       return { label: task.label, answer }
     } catch (err) {
       const why = (err instanceof Error ? err.message : String(err)).slice(0, 1000)
-      this.say({ role: 'tool', parent: id, done: 'error', detail: why })
+      this.say({ role: 'tool', content: '', parent: id, done: 'error', detail: why })
       return { label: task.label, answer: `error: ${why}` }
     }
   }
@@ -777,15 +841,15 @@ export class TaskAgent implements AgentSession {
   // In Autopilot Code answers itself. The mode is read live, so switching back stops the next call of a running turn.
   // a workflow script, web_fetch, connector calls, the person's MCP server and another folder are still asked about
   // (ADR-113, ADR-128, ADR-133, ADR-135).
-  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string }> {
+  private async awaitApproval(call: ProviderCall, gone?: AbortSignal): Promise<boolean | 'auto' | { note: string; system?: true }> {
     // A tool of the person's own MCP server, or another folder, brings in content from outside the project.
     if (call.name.startsWith('mcp__') || call.name === 'add_folder') this.outside = true
     if (this.session.mode === 'autopilot' && call.name !== 'web_fetch' && call.name !== 'add_folder' && call.name !== 'workflow' && !isConnector(call.name) && !call.name.startsWith('mcp__') && !this.outside && !this.session.messages.some(fromRemote) && this.o.approvals.autopilot?.() === 'on') {
       return gone?.aborted ? false : 'auto'
     }
     // The card shows at most CARD_MAX_CHARS of a string, so a call with a longer one could be approved partly unseen.
-    if (overCard(call.args)) return false
-    const key = this.outside ? null : exactKey(call, this.o.root)
+    if (overCard(call.args)) return { note: `A value in it is over ${CARD_MAX_CHARS} characters, more than the approval card can show. Send it in smaller pieces.`, system: true }
+    const key = this.outside ? null : exactKey(call, this.cwd)
     if (key !== null && this.grants.has(key)) {
       if (gone?.aborted) return false
       // Written first: if the log cannot be written, this throws and nothing runs.
@@ -817,19 +881,22 @@ export class TaskAgent implements AgentSession {
 }
 
 export interface AgentRuntime {
-  openSession(taskId: string, mode: Mode, goal?: Goal): TaskAgent
+  openSession(taskId: string, mode: Mode, goal?: Goal, worktree?: Worktree, note?: string): TaskAgent
   /** Threads from earlier runs. Each comes back in the asking mode (ADR-126). */
   restore(): { id: string; goal: Goal; session: TaskAgent }[]
   fork(from: string, taskId: string, upTo: number, goal: Goal): TaskAgent
   runTurn(taskId: string): Promise<boolean | void>
+  /** The folder a task works in when it is not the project's: its worktree, even when that folder is gone. */
+  rootOf(taskId: string): string | undefined
   undo: { listChanges: typeof listChanges; undoTask: typeof undoTask; taskDiff: typeof taskDiff }
 }
 
 export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
   const agents = new Map<string, TaskAgent>()
   return {
-    openSession: (taskId, mode, goal) => {
+    openSession: (taskId, mode, goal, worktree, note) => {
       const agent = new TaskAgent(o, taskId, mode, goal)
+      agent.useWorktree(worktree, note)
       agents.set(taskId, agent)
       return agent
     },
@@ -845,6 +912,7 @@ export function createAgentRuntime(o: RuntimeOpts): AgentRuntime {
       return agent
     },
     runTurn: async (taskId) => agents.get(taskId)?.run(),
+    rootOf: (taskId) => agents.get(taskId)?.workRoot(),
     undo: { listChanges, undoTask, taskDiff },
   }
 }

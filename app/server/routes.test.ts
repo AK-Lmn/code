@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { saveKey } from '../../packages/core/src/keystore'
@@ -7,7 +7,7 @@ import { start } from './index'
 import type { GitRead } from '../../packages/core/src/git-panel'
 import { handleGit } from './routes-git'
 import { ASTRYX_STYLE_HASHES } from './static'
-import { claudeAccount, claudeLimits, createUsage, keyAccount } from './usage'
+import { claudeAccount, claudeLimits, createUsage, parseUsage, keyAccount } from './usage'
 
 const keyPath = join(mkdtempSync(join(tmpdir(), 'fcr-')), 'key')
 let sentAuth = ''
@@ -21,7 +21,7 @@ const call = (path: string, method: string, body?: unknown) =>
   fetch(s.url + path, { method, headers: { authorization: `Bearer ${s.token}`, 'content-type': 'application/json', origin: s.url }, body: body ? JSON.stringify(body) : undefined })
 
 test('status reports no key, chat refuses without one', async () => {
-  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), project: expect.any(String) })
+  expect(await (await call('/api/status', 'GET')).json()).toEqual({ hasKey: false, active: 'flisk', model: 'flisk-wolf-chat', baseUrl: 'https://inference.flisk.si', providers: expect.any(Array), attribution: true, project: expect.any(String), gitRepo: expect.any(Boolean) })
   expect((await call('/api/chat', 'POST', { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(400)
 })
 test('PUT key stores it without echoing; chat uses it and redacts it from output', async () => {
@@ -50,7 +50,7 @@ test('a JSON body that is not an object is a 400 with a clear message, not a raw
 test('chat route serves the exact CSP and frame headers', async () => {
   const r = await call('/', 'GET')
   expect(r.headers.get('content-security-policy')).toBe(
-    "default-src 'self'; script-src 'self'; img-src 'none'; connect-src 'self'; form-action 'none'; base-uri 'none'" +
+    "default-src 'self'; script-src 'self'; img-src 'self' blob:; connect-src 'self'; form-action 'none'; base-uri 'none'" +
       `; style-src 'self' ${ASTRYX_STYLE_HASHES.map((h) => `'${h}'`).join(' ')}`,
   )
   expect(r.headers.get('x-frame-options')).toBe('DENY')
@@ -232,6 +232,27 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     return { p, get, open, list }
   }
 
+  test('a task made with a worktree reads git and changes from that folder, and the project stays clean (ADR-146)', async () => {
+    const repo = realpathSync(temp('git-wt-'))
+    const git = gitIn(repo)
+    git('init', '-q', '-b', 'main')
+    put(repo, 'a.txt', 'one\n')
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+    const { p, get } = app(repo)
+    const post = (path: string, body: unknown) => fetch(p.url + path, { method: 'POST', headers: { authorization: `Bearer ${p.token}`, origin: p.url, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const made = (await (await post('/api/tasks', { goal: { text: 'Own folder', budget: { unit: 'steps', ceiling: 3 } }, workIn: 'worktree' })).json()) as { id: string; worktree: { path: string; branch: string } }
+    expect(made.worktree.branch).toMatch(/^claude\/own-folder-[0-9a-f]{6}$/)
+    put(made.worktree.path, 'new.txt', 'hello\n')
+    const own = await (await get(`?task=${made.id}`)).json() as any
+    expect(own.files.map((f: any) => f.path)).toEqual(['new.txt'])
+    expect(own.branch).toBe(made.worktree.branch)
+    const panel = await (await fetch(`${p.url}/api/git?task=${made.id}`, { headers: { authorization: `Bearer ${p.token}`, origin: p.url } })).json() as any
+    expect(panel.branch).toBe(made.worktree.branch)
+    expect(((await (await get()).json()) as any).files).toEqual([])
+    expect(Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: repo }).stdout.toString()).toBe('')
+  })
+
   test('lists what differs from origin/main and opens one listed file, never a secret or a link target', async () => {
     const repo = temp('git-changes-')
     const outside = join(temp('git-outside-'), 'private.txt')
@@ -351,7 +372,7 @@ describe.skipIf(process.platform === 'win32')('routes changes', () => {
     // Stops on the conflict, so its exit code is not 0.
     Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'merge', 'other'], { cwd: repo })
     const a = app(repo)
-    expect((await a.list()).files.map((f: any) => `${f.path} ${f.status}`)).toEqual(['c.txt modified'])
+    expect((await a.list()).files.map((f: any) => `${f.path} ${f.status}`)).toEqual(['c.txt conflicted'])
     expect((await a.open('c.txt')).diff).toContain('+<<<<<<< HEAD')
 
     const elsewhere = temp('git-elsewhere-')
@@ -441,6 +462,23 @@ describe('token usage store (ADR-145)', () => {
     expect(statSync(join(dir, 'usage.json')).mode & 0o777).toBe(0o600)
     expect(createUsage(dir, () => now).report('all').totals.input).toBe(16)
   })
+  test('claude -p /usage text becomes the two windows, only in this computer\'s time zone, and the active login is named', () => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const now = new Date(2026, 11, 9, 20, 0).getTime()
+    const text = `You are using your subscription\n\nCurrent session: 19% used · resets Dec 9 at 10:29pm (${tz})\nCurrent week (all models): 81% used · resets Dec 12 at 12:59pm (${tz})\nCurrent week (Fable): 2% used · resets Dec 12 at 12:59pm (${tz})\n`
+    const l = parseUsage(text, now)!
+    expect(l.fiveHour).toEqual({ utilization: 0.19, resetsAt: new Date(2026, 11, 9, 22, 30).getTime() / 1000 })
+    expect(l.sevenDay).toEqual({ utilization: 0.81, resetsAt: new Date(2026, 11, 12, 13, 0).getTime() / 1000 })
+    // The exact time already known wins over the minute-precision text.
+    const exact = new Date(2026, 11, 9, 22, 30).getTime() / 1000 + 20
+    expect(parseUsage(text, now, { fiveHour: { utilization: 0.1, resetsAt: exact }, seenAt: 1 })!.fiveHour!.resetsAt).toBe(exact)
+    expect(parseUsage(text.replaceAll(tz, 'Mars/Base'), now)).toBeNull()
+    expect(parseUsage('Using an API key', now)).toBeNull()
+    const u = createUsage(mkdtempSync(join(tmpdir(), 'fcr-usage-')), () => now)
+    u.limit('a1', l)
+    u.setActive({ id: 'a1', label: 'a@x.test', plan: 'max', kind: 'login' })
+    expect(u.report('today').active).toEqual({ id: 'a1', label: 'a@x.test', plan: 'max' })
+  })
   test('limits are shown only while the window is still open, and only when well formed', () => {
     const now = Date.now()
     const u = createUsage(mkdtempSync(join(tmpdir(), 'fcr-usage-')), () => now)
@@ -518,6 +556,17 @@ describe('token usage store (ADR-145)', () => {
     expect((await fetch(s.url + '/api/usage')).status).toBeGreaterThanOrEqual(400)
     expect((await call('/api/usage?range=today', 'GET')).status).toBe(200)
     expect((await call('/api/usage?range=bogus', 'GET')).status).toBe(400)
+  })
+  test('POST /api/usage/refresh does not start claude while Claude (this computer) is off', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fcr-refresh-'))
+    const bin = join(dir, 'claude')
+    writeFileSync(bin, `#!/bin/sh\ntouch ${join(dir, 'ran')}\n`, { mode: 0o700 })
+    const off = start(0, { dataDir: dir, claude: { bin } })
+    try {
+      const res = await fetch(off.url + '/api/usage/refresh', { method: 'POST', headers: { authorization: `Bearer ${off.token}`, 'content-type': 'application/json', origin: off.url } })
+      expect(res.status).toBe(200)
+      expect(existsSync(join(dir, 'ran'))).toBe(false)
+    } finally { off.server.stop(true) }
   })
 })
 

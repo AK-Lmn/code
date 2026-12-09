@@ -8,13 +8,18 @@ export function matchOffsets(text: string, q: string): number[] {
   return out
 }
 
-// Ranges of every case-insensitive match of `q` in the text under `root`.
+// What Cmd+F looks through: every row of the thread, and the changed-files card under the last reply.
+export const FIND_ROOTS = '[data-call], .fl-changes'
+
+// Ranges of every case-insensitive match of `q` in the text under `root`. Text that is folded away (a collapsed group,
+// a closed file) is skipped: a match nobody can see would count and scroll to nothing.
 export function findRanges(root: Node, q: string): Range[] {
   const out: Range[] = []
   const needle = q.toLowerCase()
   if (!needle) return out
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (n.parentElement?.checkVisibility?.() === false) continue
     for (const i of matchOffsets(n.nodeValue ?? '', needle)) {
       const r = new Range()
       r.setStart(n, i)
@@ -23,4 +28,13 @@ export function findRanges(root: Node, q: string): Range[] {
     }
   }
   return out
+}
+
+// The task list under the search box: the server's answer once it is for this very text; until then (and when the
+// server cannot answer) the names, so a pause in typing does not flash an empty list.
+export function taskMatches(title: string, id: string, query: string, found: { q: string; ids: string[] | null } | null): boolean {
+  const q = query.trim()
+  if (!q) return true
+  if (found && found.q === q && found.ids) return found.ids.includes(id)
+  return title.toLowerCase().includes(q.toLowerCase()) || (found?.ids?.includes(id) ?? false)
 }

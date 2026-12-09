@@ -18,7 +18,7 @@ import { TextInput } from '@astryxdesign/core/TextInput'
 import { useToast } from '@astryxdesign/core/Toast'
 import { CalendarIcon } from '@heroicons/react/24/outline'
 import { createRoutine, deleteRoutine, dismissRepeat, listMessages, listRoutines, runRoutine, updateRoutine } from '../web/api.js'
-import { buildSchedule, describeSchedule, draftOf, findRepeat, stripAttachments, lastRunLabel, nextRunLabel, scheduleFields, WEEKDAYS } from '../web/routines.js'
+import { buildSchedule, describeSchedule, draftOf, findRepeat, hintQuote, stripAttachments, lastRunLabel, nextRunLabel, scheduleFields, WEEKDAYS } from '../web/routines.js'
 import { describeError } from '../web/dom.js'
 import { DEMO } from './agent'
 
@@ -131,8 +131,8 @@ export function ScheduleDialog({ draft, onClose, onSave }) {
 function RoutineCard({ r, now, onRun, onToggle, onDelete }) {
   return (
     <Card padding={3}>
-      <VStack gap={2}>
-        <HStack gap={2} vAlign="center" hAlign="space-between">
+      <VStack gap={2} hAlign="stretch">
+        <HStack gap={2} vAlign="center" hAlign="between">
           <HStack gap={2} vAlign="center">
             <Text type="label" weight="semibold">{r.name}</Text>
             {r.running && <Badge label="Starting" />}
@@ -164,8 +164,8 @@ export function ScheduledPage({ routines, onNew, onDelete }) {
   const now = Date.now()
   const say = (failed, ok) => toast({ body: failed || ok, uniqueID: 'routine' })
   return (
-    <VStack gap={4} className="fl-scheduled" style={{ height: '100%', overflow: 'auto', padding: 24 }}>
-      <HStack gap={3} vAlign="center" hAlign="space-between">
+    <VStack gap={4} hAlign="stretch" className="fl-scheduled" style={{ height: '100%', overflow: 'auto', padding: 24 }}>
+      <HStack gap={3} vAlign="center" hAlign="between">
         <VStack gap={1}>
           <Heading level={1} type="display-2">Scheduled</Heading>
           <Text color="secondary">Routines start a new task on a schedule, while Flisk Code is open.</Text>
@@ -191,18 +191,18 @@ export function ScheduledPage({ routines, onNew, onDelete }) {
 }
 
 // A small hint that never blocks: it can be closed for now, or dismissed for good.
-export function RepeatHint({ repeat, onConvert, onNever }) {
+export function RepeatHint({ repeat, idle = true, onConvert, onNever }) {
   const [closed, setClosed] = useState(null)
-  if (!repeat || closed === repeat.key) return null
+  if (!repeat || !idle || closed === repeat.key) return null
   return (
     <Banner
       status="info"
       title="You keep asking this. Make it a Scheduled routine?"
-      description={`"${repeat.prompt.length > 90 ? `${repeat.prompt.slice(0, 90)}...` : repeat.prompt}" came up in ${repeat.count} tasks.`}
+      description={`"${hintQuote(repeat.prompt)}" came up in ${repeat.count} tasks.`}
       isDismissable
       onDismiss={() => setClosed(repeat.key)}
       endContent={
-        <HStack gap={2}>
+        <HStack gap={2} style={{ flexWrap: 'wrap' }}>
           <Button label="Make it scheduled" size="sm" variant="primary" onClick={() => onConvert(repeat)} />
           <Button label="Do not ask again" size="sm" variant="ghost" onClick={() => onNever(repeat)} />
         </HStack>

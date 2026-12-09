@@ -1,5 +1,6 @@
 // Claude (this computer): the whole server path against scripts/fake-claude.mjs. No real claude, login or model.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -196,11 +197,59 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(main.args.at(-2)).toBe('--session-id')
   })
 
+  test('pasted images reach Claude Code as image blocks on stdin, later turns send none, an old program gets a truthful note (ADR-141)', async () => {
+    const a = app()
+    const id = await a.task()
+    const png = [{ name: 'shot.png', mediaType: 'image/png', base64: 'aGVsbG8=' }]
+    const withImage = (steps: Step[]) => a.api(`/api/tasks/${id}/messages`, 'POST', { content: JSON.stringify({ steps }), images: png })
+    expect((await withImage([{ text: 'saw it' }])).status).toBe(201)
+    const main = jsonl('calls.jsonl').at(-1)
+    expect(main.args).toEqual(expect.arrayContaining(['--input-format', 'stream-json']))
+    expect(main.images).toEqual([{ type: 'image/png', data: 'aGVsbG8=' }])
+    expect(main.prompt).not.toContain('not passed')
+    // The preflight is plain text and carries no image.
+    expect(jsonl('calls.jsonl').find((c) => c.prompt === 'preflight').args).not.toContain('--input-format')
+    // The next turn is plain text; Claude Code keeps the pixels in its own session.
+    await a.send(id, [{ text: 'again' }])
+    expect(jsonl('calls.jsonl').at(-1).args).not.toContain('--input-format')
+    // The thread holds the words, never the bytes.
+    expect(JSON.stringify(await a.transcript(id))).not.toContain('aGVsbG8=')
+    // A program older than 2.1.332 cannot take the line: it gets the words and is told.
+    configure({ version: '2.1.331' })
+    const old = await a.task()
+    await a.api(`/api/tasks/${old}/messages`, 'POST', { content: JSON.stringify({ steps: [{ text: 'old' }] }), images: png })
+    const last = jsonl('calls.jsonl').at(-1)
+    expect(last.args).not.toContain('--input-format')
+    expect(last.prompt).toContain('[1 attached image not passed to this model]')
+  })
+  test('a worktree task sends its pictures from its own folder, and the image route serves them from that task (ADR-141, ADR-146)', async () => {
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: root, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } })
+    git('init', '-q', '-b', 'main')
+    writeFileSync(at('a.txt'), 'x')
+    git('add', '.')
+    git('commit', '-qm', 'one')
+    const a = app({ keepThreads: true })
+    await a.api('/api/settings', 'PUT', { active: 'claude-local' })
+    const made = (await (await a.api('/api/tasks', 'POST', { goal: { text: 'code', budget: { unit: 'steps', ceiling: 20 } }, mode: 'ask', workIn: 'worktree' })).json()) as { id: string }
+    const png = [{ name: 'shot.png', mediaType: 'image/png', base64: 'aGVsbG8=' }]
+    expect((await a.api(`/api/tasks/${made.id}/messages`, 'POST', { content: JSON.stringify({ steps: [{ text: 'saw it' }] }), images: png })).status).toBe(201)
+    const main = jsonl('calls.jsonl').at(-1)
+    expect(main.args).toEqual(expect.arrayContaining(['--input-format', 'stream-json']))
+    expect(main.images).toEqual([{ type: 'image/png', data: 'aGVsbG8=' }])
+    expect(realpathSync(main.cwd)).toContain(join(realpathSync(dataDir), 'worktrees'))
+    expect(realpathSync(main.cwd)).not.toBe(realpathSync(root))
+    const row = ((await (await a.api(`/api/tasks/${made.id}/messages`)).json()) as { messages: { pics?: { id: string }[] }[] }).messages.find((m) => m.pics)
+    const got = await a.api(`/api/tasks/${made.id}/images/${row!.pics![0]!.id}`)
+    expect(got.status).toBe(200)
+    expect(Buffer.from(await got.arrayBuffer()).toString()).toBe('hello')
+    const other = await a.task()
+    expect((await a.api(`/api/tasks/${other}/images/${row!.pics![0]!.id}`)).status).toBe(404)
+  })
   test('a denied card changes nothing', async () => {
     writeFileSync(at('a.txt'), 'blue')
     const a = app()
     const id = await a.task()
-    const turn = a.send(id, [{ tool: 'Write', input: { file_path: at('a.txt'), content: 'red' } }, { tool: 'Bash', input: { command: 'touch no.txt' } }])
+    const turn = a.send(id, [{ tool: 'Write', input: { file_path: at('a.txt'), content: 'red' } }, { tool: 'Bash', input: { command: 'touch no.txt', description: 'Make the marker file' } }])
     await a.decide(await a.nextCard(), '/deny')
     await a.decide(await a.nextCard(), '/deny')
     expect((await turn).status).toBe(201)
@@ -208,6 +257,21 @@ describe.skipIf(!posix)('a coding turn', () => {
     expect(existsSync(at('no.txt'))).toBe(false)
     const lines = (await a.transcript(id)).filter((m) => m.role === 'tool').map((m) => m.content)
     expect(lines).toEqual([expect.stringMatching(/^Not done: Write a\.txt \(.*did not approve/), expect.stringMatching(/^Not done: Bash touch no\.txt \(/)])
+    // The refused command keeps what it was for, so the thread can say it in words.
+    expect((await a.transcript(id)).find((m) => m.content.startsWith('Not done: Bash'))?.about).toBe('Make the marker file')
+  })
+
+  test('a read-only command runs without a card and is in the thread; one with a redirect still asks (docs/known-limits.md)', async () => {
+    writeFileSync(at('a.txt'), 'blue')
+    const a = app()
+    const id = await a.task()
+    const turn = a.send(id, [{ tool: 'Bash', input: { command: 'cat a.txt | cut -c1-2' } }, { tool: 'Bash', input: { command: 'cat a.txt > no.txt' } }])
+    const card = await a.nextCard()
+    expect(card.payload.args.command).toBe('cat a.txt > no.txt')
+    await a.decide(card, '/deny')
+    expect((await turn).status).toBe(201)
+    expect(existsSync(at('no.txt'))).toBe(false)
+    expect((await a.transcript(id)).filter((m: any) => m.call).map((m: any) => [m.content, m.detail])).toEqual([['Ran cat a.txt | cut -c1-2', 'bl']])
   })
 
   test('autopilot: the same command line, no card, logged as auto, undoable; switching back asks again', async () => {

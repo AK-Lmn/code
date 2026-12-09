@@ -130,6 +130,30 @@ export function wireKeyboard(doc, handlers = {}) {
   return () => doc.removeEventListener('keydown', listener)
 }
 
+// Zoom keys only (Cmd+= / Cmd+- / Cmd+0), for a page that has its own other shortcuts. Restores the saved zoom first.
+// Returns a function that removes the listener.
+export function wireZoom(doc) {
+  restoreZoom(doc)
+  const listener = (event) => {
+    if (event.defaultPrevented || event.isComposing) return
+    const action = resolve(event)
+    if (action !== 'zoomIn' && action !== 'zoomOut' && action !== 'zoomReset') return
+    runDefault(action, doc, {})
+    event.preventDefault?.()
+  }
+  doc.addEventListener('keydown', listener)
+  return () => doc.removeEventListener('keydown', listener)
+}
+
+// Whether a dialog, menu or listbox is on screen. Closed dropdowns stay in the DOM with no size, so presence alone is not enough.
+export function overlayOpen(doc) {
+  const nodes = doc?.querySelectorAll?.('[role="dialog"], [role="menu"], [role="listbox"]') ?? []
+  return Array.from(nodes).some((n) => {
+    const r = n.getBoundingClientRect?.()
+    return !!r && (r.width > 0 || r.height > 0)
+  })
+}
+
 // What Esc does while a task runs: 'stop', 'confirm' (it already changed files), or null (not ours: focus is in a field, a menu is open).
 export function escAction(e, { canStop, changed, menuOpen }) {
   if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !canStop || menuOpen) return null

@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 import { addFiles, withFiles, MESSAGE_LIMIT } from './attach'
+import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote } from './images'
 import { LOGOS } from './logos'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue, type Queues } from './queue'
-import { matchOffsets } from './match'
+import { FIND_ROOTS, matchOffsets, taskMatches } from './match'
 import { buildRows, companyOf, liveMessage, modelCommand, providerFor, searchRows, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
@@ -188,4 +189,87 @@ test('liveMessage: errors and waiting approvals are urgent, a running turn is po
   expect(liveMessage({ running: true, notice: 'Boom' })).toEqual({ text: 'Boom', urgent: true })
   expect(liveMessage({ waiting: 'Run ls' }).urgent).toBe(true)
   expect(liveMessage({ waiting: 'Run ls', notice: 'Boom' }).text).toBe('Boom')
+})
+
+test('taskMatches: the server answer decides once it is for this text; until then the names, never a flash of nothing', () => {
+  const found = { q: 'needle', ids: ['b'] }
+  expect(taskMatches('Fix login', 'a', '  ', null)).toBe(true)
+  expect(taskMatches('Fix login', 'a', 'needle', found)).toBe(false)
+  expect(taskMatches('Other', 'b', 'needle', found)).toBe(true)
+  // Waiting for the answer to "needles": a name match shows, and so does a task the last answer held.
+  expect(taskMatches('Needles', 'a', 'needles', found)).toBe(true)
+  expect(taskMatches('Other', 'b', 'needles', found)).toBe(true)
+  expect(taskMatches('Other', 'c', 'needles', found)).toBe(false)
+  // The server could not answer: names only.
+  expect(taskMatches('Fix login', 'a', 'login', { q: 'login', ids: null })).toBe(true)
+  expect(taskMatches('Fix login', 'a', 'zzz', { q: 'zzz', ids: null })).toBe(false)
+})
+test('Cmd+F looks through the changed-files card as well as the rows', () => {
+  expect(FIND_ROOTS).toContain('[data-call]')
+  expect(FIND_ROOTS).toContain('.fl-changes')
+})
+
+test('find-in-thread: matches stay readable in the dark theme, the count is announced, and closing returns focus', async () => {
+  const css = await Bun.file(new URL('./shell.css', import.meta.url)).text()
+  const lum = (c: number[]) => { const l = c.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4 }); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2] }
+  for (const name of ['fl-find', 'fl-find-now']) {
+    const m = css.match(new RegExp(`data-astryx-scheme="dark"\\]::highlight\\(${name}\\) \\{ background: rgba\\((\\d+), (\\d+), (\\d+), ([\\d.]+)\\)`))
+    expect(m).not.toBeNull()
+    const [r, g, b, a] = m!.slice(1).map(Number)
+    const bg = [r, g, b].map((v) => v * a + 22 * (1 - a)) // over the dark page, #161616
+    const ratio = (lum([237, 237, 237]) + 0.05) / (lum(bg) + 0.05) // body text is #ededed
+    expect(ratio).toBeGreaterThanOrEqual(4.5)
+  }
+  const find = await Bun.file(new URL('./Find.tsx', import.meta.url)).text()
+  expect(find).toContain('role="status"')
+  expect(find).toContain('Match ')
+  expect(find).toContain('opener.current')
+})
+
+test('a raw command wraps in a capped box with its own copy button, never a line clamp', async () => {
+  const css = await Bun.file(new URL('./shell.css', import.meta.url)).text()
+  const steps = await Bun.file(new URL('./Steps.tsx', import.meta.url)).text()
+  expect(css).toMatch(/\.s20-command-text \{[^}]*max-height[^}]*white-space: pre-wrap/)
+  expect(css).toContain('.s20-command-box { display: grid')
+  expect(steps).toContain('export function CommandLine')
+  expect(steps).toContain('aria-label="Copy command"')
+})
+
+test('task header folds Share, Report a bug, Open in, folder, branch away in that order as the chat narrows', async () => {
+  const { topbarHidden, topbarItems } = await import('./TopbarFit')
+  expect([1200, 990, 900, 800, 700, 500].map(topbarHidden)).toEqual([0, 1, 2, 3, 4, 5])
+  const labels = topbarItems(3, { share() {}, report() {}, folder: 'proj', branch: 'main' }).map((i) => i.label)
+  expect(labels).toEqual(['Share', 'Report a bug', 'Open in Finder / Terminal'])
+})
+
+test('the thread tail keeps one order: actions, files changed, plan, then waiting', async () => {
+  const app = await Bun.file(new URL('./App.tsx', import.meta.url)).text()
+  const at = (s: string) => app.indexOf(s)
+  const order = [at('threadRows(turn.work)'), at('className="fl-changes"'), at('s20-files-plan'), at('{waiting ? (')]
+  expect(order.every((n) => n > 0)).toBe(true)
+  expect(order).toEqual([...order].sort((a, b) => a - b))
+})
+
+const img = { name: 'a.png', mediaType: 'image/png', base64: 'AAAA' }
+test('a sent message splits into words and image names, and pairs them with the kept pictures', () => {
+  const text = 'look at this\n\nAttached image: a.png\n\nAttached image: b one.png'
+  expect(splitAttached(text)).toEqual({ words: 'look at this', names: ['a.png', 'b one.png'] })
+  expect(splitAttached('plain')).toEqual({ words: 'plain', names: [] })
+  expect(sentImages(text, [{ id: 'x'.repeat(32), name: 'a.png' }])).toEqual({ words: 'look at this', shown: [{ name: 'a.png', id: 'x'.repeat(32) }, { name: 'b one.png' }] })
+  expect(sentImages('plain').shown).toEqual([])
+})
+test('sizes and blob previews', () => {
+  expect(bytesOf('AAAA')).toBe(3)
+  expect(bytesOf('AAA=')).toBe(2)
+  expect(sizeLabel(500)).toBe('1 KB')
+  expect(sizeLabel(3 * 1024 * 1024)).toBe('3.0 MB')
+  expect(previewUrl(img)).toMatch(/^blob:/)
+  expect(previewUrl(img)).toBe(previewUrl(img))
+})
+test('says when the active model cannot take images', () => {
+  expect(visionNote('claude-local', 'sonnet')).toBeUndefined()
+  expect(visionNote('nexus', 'accounts/fireworks/models/qwen2p5-vl-72b')).toBeUndefined()
+  expect(visionNote('opencode-go', 'gpt-4o')).toBeUndefined()
+  expect(visionNote('flisk', 'flisk-wolf-chat')).toContain('Free Flisk models cannot take images')
+  expect(visionNote('nexus', 'deepseek-v3')).toContain('may not read images')
 })

@@ -39,6 +39,8 @@ export interface ProviderState {
 export interface Settings {
   active: string
   providers: Record<string, ProviderState>
+  /** Say Flisk Code made the commits, pull requests and issues it writes. On unless turned off. */
+  attribution: boolean
 }
 
 const MODEL_PATTERN = /^[\w./:-]{0,120}$/
@@ -53,7 +55,7 @@ export function defaultSettings(launch: { baseUrl?: string; model?: string } = {
   // The launcher's flags set the first provider only (the flisk inference default), as before.
   if (launch.baseUrl) providers.flisk = { ...providers.flisk, baseUrl: launch.baseUrl }
   if (launch.model) providers.flisk = { ...providers.flisk, model: launch.model }
-  return { active: PRESETS[0].id, providers }
+  return { active: PRESETS[0].id, providers, attribution: true }
 }
 
 /** Checks one provider's fields. Missing fields keep the current value. */
@@ -71,9 +73,11 @@ export function validateProvider(input: { baseUrl?: unknown; model?: unknown }, 
 }
 
 /** Checks a whole update: the active provider and any provider fields. */
-export function validateSettings(input: { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
+export function validateSettings(input: { active?: unknown; attribution?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }, current: Settings): { ok: true; value: Settings } | { ok: false; error: string } {
   const active = input.active === undefined ? current.active : String(input.active)
   if (!presetOf(active)) return { ok: false, error: 'unknown provider' }
+  if (input.attribution !== undefined && typeof input.attribution !== 'boolean') return { ok: false, error: 'attribution must be true or false' }
+  const attribution = input.attribution ?? current.attribution !== false
   const providers = { ...current.providers }
   for (const [id, fields] of Object.entries(input.providers ?? {})) {
     if (!presetOf(id)) return { ok: false, error: 'unknown provider' }
@@ -81,15 +85,25 @@ export function validateSettings(input: { active?: unknown; providers?: Record<s
     if (!checked.ok) return checked
     providers[id] = checked.value
   }
-  return { ok: true, value: { active, providers } }
+  return { ok: true, value: { active, providers, attribution } }
 }
 
 export function loadSettings(path: string, fallback: Settings): Settings {
   if (!existsSync(path)) return fallback
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
+    const v = JSON.parse(readFileSync(path, 'utf8')) as { active?: unknown; attribution?: unknown; providers?: Record<string, { baseUrl?: unknown; model?: unknown }> }
     const checked = validateSettings(v, fallback)
-    return checked.ok ? checked.value : fallback
+    if (checked.ok) return checked.value
+    // One bad entry (a model a newer version no longer lists, a hand edit) must not reset every provider.
+    let kept = fallback
+    for (const [id, fields] of Object.entries(v.providers ?? {})) {
+      const one = validateSettings({ providers: { [id]: fields } }, kept)
+      if (one.ok) kept = one.value
+    }
+    const active = validateSettings({ active: v.active }, kept)
+    if (active.ok) kept = active.value
+    const flag = validateSettings({ attribution: v.attribution }, kept)
+    return flag.ok ? flag.value : kept
   } catch {
     return fallback
   }

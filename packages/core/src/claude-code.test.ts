@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry } from './claude-code'
+import { attribution, COMMIT_LINE, EMOJI, GENERATED_LINE, LINK, checkInit, claudeArgs, claudeEnv, decide, DENY_RULES, hookSettings, readDefinition, toolLine, versionAtLeast, type Where, mcpEntry, userLine, imagesSupported } from './claude-code'
 import { NO_PROMPT } from './command'
 import { beginWrite, heldWrites, recover, settleWrite } from './journal'
 import { isSecretPath } from './paths'
@@ -55,8 +55,34 @@ describe('what runs', () => {
     }
     expect(JSON.stringify(hooks)).not.toMatch(/Bearer (?!\$FLISK_HOOK_TOKEN)/)
   })
+  test('stream-json input only when asked, and the user line holds the words and capped base64 image blocks (ADR-141)', () => {
+    const base = { model: 'haiku', settingsPath: 's', sessionId: 'i', resume: false }
+    expect(claudeArgs(base)).not.toContain('--input-format')
+    const args = claudeArgs({ ...base, json: true })
+    expect(args.slice(args.indexOf('--input-format'), args.indexOf('--input-format') + 2)).toEqual(['--input-format', 'stream-json'])
+    const img = (mediaType: string) => ({ mediaType, base64: 'aGk=' })
+    const line = userLine('look', [img('image/png'), img('image/svg+xml'), ...Array.from({ length: 5 }, () => img('image/gif'))])
+    expect(line.endsWith('\n')).toBe(true)
+    const m = JSON.parse(line)
+    expect(m.type).toBe('user')
+    expect(m.message.content[0]).toEqual({ type: 'text', text: 'look' })
+    expect(m.message.content.slice(1)).toHaveLength(4)
+    expect(m.message.content[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aGk=' } })
+    expect(imagesSupported('2.1.332')).toBe(true)
+    expect(imagesSupported('2.1.331')).toBe(false)
+    expect(imagesSupported(undefined)).toBe(false)
+  })
   test('commits and pull requests are labelled Flisk Code', () => {
-    expect(hookSettings(1).attribution).toEqual({ commit: 'Co-Authored-By: Flisk Code <noreply@flisk.si>', pr: 'Generated with Flisk Code' })
+    expect(hookSettings(1).attribution).toEqual({ commit: '🩷 Made with Flisk Code: https://github.com/flisk-sh/code\n\nCo-Authored-By: Flisk Code <noreply@flisk.si>', pr: '🩷 Generated with [Flisk Code](https://github.com/flisk-sh/code)' })
+  })
+  test('attribution off adds nothing, in Claude Code settings and in the instructions', () => {
+    expect(hookSettings(1, false).attribution).toEqual({ commit: '', pr: '' })
+    const off = attribution('sonnet', false)
+    expect(off).not.toContain(LINK)
+    expect(off).toContain('do not add any')
+    const said = (a: boolean) => { const args = claudeArgs({ model: 'sonnet', settingsPath: 's', sessionId: 'i', resume: false, attribution: a }); return args[args.indexOf('--append-system-prompt') + 1]! }
+    expect(said(false)).not.toContain('Co-Authored-By: Flisk')
+    expect(said(true)).toContain(COMMIT_LINE)
   })
   test('init may list EndConversation and nothing else extra', () => {
     const init = { tools: ['Read', 'Glob', 'Grep', 'EndConversation'], mcp_servers: [], permissionMode: 'default', plugins: [] }
@@ -211,4 +237,61 @@ test('claude is told to sign the commits it makes', () => {
   const said = args[args.indexOf('--append-system-prompt') + 1]!
   expect(said).toContain('Co-Authored-By: Claude Sonnet <noreply@anthropic.com>')
   expect(said).toContain('Co-Authored-By: Flisk Code <noreply@flisk.si>')
+})
+
+test('the three footers and the constants', () => {
+  expect([EMOJI, LINK]).toEqual(['🩷', 'https://github.com/flisk-sh/code'])
+  expect(COMMIT_LINE).toBe('🩷 Made with Flisk Code: https://github.com/flisk-sh/code')
+  expect(GENERATED_LINE).toBe('🩷 Generated with [Flisk Code](https://github.com/flisk-sh/code)')
+  const said = attribution('sonnet')
+  // Commit: footer line, blank line, then the trailers last.
+  expect(said).toContain(`${COMMIT_LINE}\n\nCo-Authored-By: Claude Sonnet <noreply@anthropic.com>\nCo-Authored-By: Flisk Code <noreply@flisk.si>\n`)
+  // Pull requests, issues and comments all end with the generated line.
+  for (const cmd of ['gh pr create', 'gh issue create', 'gh issue comment', 'gh pr comment', 'gh pr review']) expect(said).toContain(cmd)
+  expect(said).toContain(`: ${GENERATED_LINE}`)
+})
+
+describe('a read-only Bash line runs without a card (docs/known-limits.md)', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cc-ro-')))
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'cc-ro-out-')))
+  for (const d of ['src', '.git', 'data']) mkdirSync(join(root, d))
+  writeFileSync(join(root, 'a.txt'), 'one two one')
+  writeFileSync(join(root, '.env'), 'K=1')
+  writeFileSync(join(outside, 'o.txt'), 'x')
+  symlinkSync(outside, join(root, 'link'))
+  const w: Where = { root, dataDir: join(root, 'data'), maxChars: 3000, cwd: root }
+  const kind = (command: string, where = w) => decide('Bash', { command }, where).kind
+  const ok = (cmds: string[], where = w) => cmds.forEach((c) => expect([c, kind(c, where)]).toEqual([c, 'allow']))
+  const asks = (cmds: string[], where = w) => cmds.forEach((c) => expect([c, kind(c, where)]).toEqual([c, 'card']))
+
+  test('plain reads and the small filter set', () => {
+    ok(['cat a.txt', 'ls', 'ls -la src', 'head -n 5 a.txt', 'tail -20 a.txt', 'tail -n +2 a.txt', 'wc -l a.txt',
+      'grep -n "one" a.txt', "grep -nE 'a|b' a.txt", 'grep -i one', 'cat a.txt | cut -d , -f1',
+      'sort -k 2,2n -t , a.txt | uniq -c | sort -rn | head', `cat ${join(root, 'a.txt')}`, 'cat ./src/a.txt'])
+  })
+  test('chaining, redirection, substitution and expansion all ask', () => {
+    asks(['cat a.txt; ls', 'cat a.txt && ls', 'cat a.txt || ls', 'cat a.txt &', 'cat a.txt\nls', 'cat $(ls)', 'cat `ls`', 'cat "$(ls)"', 'cat "$HOME"', 'cat $HOME',
+      'cat a.txt > b', 'cat a.txt >> b', 'cat < a.txt', 'cat <<EOF', 'cat a.txt |& cat', 'cat a.txt | tee b', 'cat a.txt | sh', 'cat a.txt | xargs rm',
+      'ls *', 'cat a.t?t', 'cat a.[t]xt', 'cat {a.txt,b}', 'cat ~/x', 'cat =ls', 'cat a.txt #c', 'cat a.txt!', 'cat "a!"', 'cat \\a', 'ls (x)', 'ls ^a'])
+  })
+  test('programs that write, run or follow other programs ask', () => {
+    asks(['sed -i s/a/b/ a.txt', 'sed -n p a.txt', 'find . -exec rm {} +', 'find .', 'xargs ls', 'env FOO=1 ls', 'FOO=1 ls', 'tee b', 'awk 1 a.txt', 'echo hi',
+      'bash -c ls', 'cp a.txt b', 'rm a.txt', 'touch b', 'tail -f a.txt', 'tail -F a.txt', 'sort -o b a.txt', 'sort --output=b a.txt', 'sort -T x a.txt',
+      'sort --compress-program=sh a.txt', 'uniq a.txt b', 'grep -r x .', 'grep -R x .', 'grep -f a.txt a.txt', 'grep -e x a.txt', 'grep --include=x x a.txt',
+      'ls -R', 'cat -- a.txt', 'cat -', 'wc --files0-from=a.txt', 'head -n x a.txt', 'cut -f a.txt', 'ps aux', 'ps -o pid,comm -p 1', 'ps aux | grep -v grep | head -5', 'ps aux; ls', 'ps $(x)', '/bin/cat a.txt', './cat a.txt', 'CAT a.txt',
+      'cat a.txt | cat', 'cat a.txt | ls', 'cat a.txt |', '| cat', 'ls | | cat', 'toString', 'constructor', "grep 'x", 'cat "a.txt'])
+  })
+  test('paths stay in the project and out of secrets, .git and the app data folder', () => {
+    asks(['cat .env', 'cat ../x', 'cat src/../../x', 'cat /etc/passwd', `cat ${join(outside, 'o.txt')}`, 'cat link/o.txt', 'ls link', 'cat .git/config', 'ls .git', 'ls data',
+      'cat a.txt nope/../../x', "cat 'a.txt' /etc/hosts", 'grep x a.txt /etc/hosts', 'cat src/.env', 'ls ~', 'ls -la ~/Library/Logs'])
+    asks(['ls', 'cat a.txt'], { ...w, cwd: outside })
+    asks(['ls', 'cat a.txt'], { ...w, cwd: join(root, '.git') })
+    asks(['ls', 'cat a.txt'], { ...w, cwd: join(root, 'link') })
+    asks(['ls', 'cat a.txt'], { ...w, cwd: undefined })
+    asks(['ls'], { ...w, cwd: '/nonexistent/place' })
+  })
+  test('an allowed folder counts like the project, and a long line asks', () => {
+    ok(['cat o.txt', 'ls'], { ...w, cwd: outside, folders: [outside] })
+    asks([`cat ${'a'.repeat(2001)}`], { ...w, maxChars: 5000 })
+  })
 })

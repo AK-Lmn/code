@@ -104,4 +104,12 @@ describe('createPrettify', () => {
     expect(await done).toBe(false)
     expect(box.value).toBe('fix login now')
   })
+  test('undo hands focus back to the composer, since the Undo button hides itself', async () => {
+    const { box, p } = make(async () => 'Fix the login bug.')
+    let focused = 0
+    Object.assign(box, { focus: () => { focused++ } })
+    await p.run()
+    p.undo()
+    expect(focused).toBe(1)
+  })
 })

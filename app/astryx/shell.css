@@ -264,10 +264,12 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 
 /* Narrow windows: the composer row has no room for the effort arrows (the effort menu does the same) or the microphone,
    which is not available yet. Without them Send and the mode stay in view. */
-@media (max-width: 880px) { .fl-mic-wrap, .astryx-chat-composer button[aria-label="Lower effort"], .astryx-chat-composer button[aria-label="Raise effort"] { display: none; } }
+/* One row at every width: the disabled microphone and the effort arrows (the effort menu and Option+T do the same) are hidden, so the footer fits one line. */
+.fl-mic-wrap, .astryx-chat-composer button[aria-label="Lower effort"], .astryx-chat-composer button[aria-label="Raise effort"] { display: none; }
 /* A narrow composer, as at 960px with the panel open: the right-hand controls take a line of their own rather than
    squeeze +, Skills and Mode to nothing under the spinner. Astryx names no class for the footer or its two halves. */
-.astryx-chat-composer div:has(> div > .fl-plus-btn) { flex-wrap: wrap; row-gap: 4px; }
+.astryx-chat-composer div:has(> div > .fl-plus-btn) { flex-wrap: nowrap; row-gap: 4px; gap: 4px; }
+@media (max-width: 760px) { .astryx-chat-composer div:has(> div > .fl-plus-btn) { flex-wrap: wrap; } }
 .astryx-chat-composer div:has(> div > .fl-plus-btn) > div:last-child { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 
 /* Mode picker (ADR-126). Autopilot is warm wherever it shows, so it is never on unnoticed. */
@@ -308,8 +310,13 @@ button.fl-mode-btn.fl-mode-autopilot * { color: #fbbf24 !important; }
 .fl-when { margin-inline-start: 6px; font-size: 12px; color: var(--color-text-secondary); white-space: nowrap; }
 .fl-asked .fl-actions:not(.is-held) { opacity: 0; }
 .fl-asked:hover .fl-actions, .fl-asked:focus-within .fl-actions { opacity: 1 !important; }
+/* Under a reply: shown on hover or keyboard focus, always where there is no hover (touch). */
+.s20-message-has-row .fl-actions:not(.is-held) { opacity: 0; transition: opacity 0.12s; }
+.s20-message-has-row:hover .fl-actions, .s20-message-has-row:focus-within .fl-actions { opacity: 1 !important; }
+@media (hover: none) { .s20-message-has-row .fl-actions { opacity: 1 !important; } }
 .fl-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--color-text-secondary); }
 .fl-line b { color: var(--color-text-primary); font-weight: 600; flex: none; }
+.fl-summary .fl-line-text { white-space: normal; overflow-wrap: anywhere; }
 .fl-line-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .fl-nest { margin: 2px 0 6px 6px; padding-left: 14px; border-left: 1px solid var(--color-border); }
 /* A finished command's mark and name line up with the finished runs above and below it. */
@@ -318,7 +325,30 @@ button.fl-mode-btn.fl-mode-autopilot * { color: #fbbf24 !important; }
 .fl-agents-body { flex: 1; min-width: 0; }
 .fl-elapsed { flex: none; font-size: 12px; white-space: nowrap; }
 .fl-dots { display: inline-flex; gap: 3px; flex: none; }
-.fl-working { padding: 4px 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fl-working { padding: 4px 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* The chain: one row for each action. A mark, its words and time, and the raw command under it in mono, wrapped. */
+.fl-chain { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.fl-act-item { min-width: 0; }
+.fl-act-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; flex: 1; text-align: start; }
+.fl-act-mark { flex: none; display: inline-flex; align-items: center; height: 20px; }
+.fl-act-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.fl-act-body > .fl-line { align-items: baseline; flex-wrap: wrap; row-gap: 0; }
+.fl-act-label { min-width: 0; overflow-wrap: anywhere; flex: 0 1 auto; color: var(--color-text-primary); }
+.fl-act-body > .fl-line > .s20-ran-end { flex: none; font-size: 12px; color: var(--color-text-warning, var(--color-text-secondary)); }
+.fl-took { margin-inline-start: auto; }
+.fl-plantag { padding: 0 6px; border: 1px solid var(--color-border); border-radius: 8px; }
+.fl-cmd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; min-width: 0; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--color-text-secondary); overflow-wrap: anywhere; white-space: pre-wrap; }
+/* Now: the action running, on the theme's subtle surface (never an accent fill, which reads as a text selection). */
+.fl-now { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--color-border); background: color-mix(in srgb, var(--color-text-primary) 6%, transparent); min-width: 0;
+  /* Secondary text on the lifted fill would fall under 4.5:1 in the dark theme, so it is lifted with it. */
+  --color-text-secondary: color-mix(in srgb, var(--color-text-primary) 74%, var(--color-background-surface)); }
+.fl-now .fl-line { font-size: 13px; }
+.fl-now-tag { flex: none; font-size: 11px; font-weight: 600 !important; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-secondary) !important; }
+.fl-now-meta { padding-inline-start: 24px; font-size: 12px; }
+.fl-quiet { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; overflow-wrap: anywhere; white-space: normal; }
+.fl-quiet .fl-elapsed { white-space: normal; }
+.fl-quiet-last { align-items: flex-start; flex-wrap: wrap; row-gap: 0; }
+.fl-todo-n { margin-inline-start: auto; }
 
 /* The plan: one row per step, an icon then its words. */
 .fl-todo { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }
@@ -404,6 +434,8 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-changes > :not(:first-child), .fl-changes > :not(:first-child) * { font-size: 12px !important; font-weight: 400 !important; }
 .fl-changes > :first-child, .fl-changes > :first-child * { font-weight: 500 !important; }
 .fl-term-actions .astryx-button { font-size: 12px !important; font-weight: 400 !important; color: var(--color-text-secondary) !important; }
+.fl-term-actions .s20-command-btn { color: var(--color-text-primary) !important; }
+.fl-term-actions .s20-command-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
 /* Usage page (ADR-145) */
 .fl-usage-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -418,5 +450,65 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-find { padding: 4px 12px; justify-content: flex-end; }
 ::highlight(fl-find) { background: rgba(255, 213, 0, 0.45); }
 ::highlight(fl-find-now) { background: rgba(255, 140, 0, 0.7); }
+/* Light text on those fills was 3.5:1; a thinner tint keeps 4.5:1 in the dark theme. */
+:root[data-astryx-scheme="dark"]::highlight(fl-find) { background: rgba(255, 213, 0, 0.3); }
+:root[data-astryx-scheme="dark"]::highlight(fl-find-now) { background: rgba(255, 140, 0, 0.5); }
 /* Read by screen readers only. */
 .fl-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* Narrow window (the Mac window may be 720 wide): the labels of Report a bug and Share leave the row to the icon, so the task title keeps room. */
+@media (max-width: 900px) { .fl-textbtn > span:first-child > span:nth-child(2) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+.fl-prettify-status { min-height: 0; padding: 0 var(--space-2, 8px); font-size: 12px; color: var(--text-secondary, inherit); }
+.fl-prettify-status:empty { display: none; }
+
+.fl-now-more { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+
+/* The native approval card sits over the bottom of the thread: this gap lets the last rows scroll above it. */
+.s20-approval-room { height: 340px; flex: none; }
+/* Waiting row: the title and hint wrap on their own lines; the raw command sits in its own scrolling mono block below. */
+.s20-waiting { flex: none; min-width: 0; position: relative; }
+.s20-waiting-row { flex: none; }
+.s20-waiting-row .fl-act-label { white-space: normal; overflow-wrap: anywhere; }
+.s20-waiting-hint { white-space: normal; overflow-wrap: anywhere; }
+.s20-waiting-cmd { min-width: 0; max-height: 160px; overflow: auto; font-family: var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
+/* The repeat hint is a row of the thread, not part of the sticky composer dock: it scrolls with the thread and never covers it. */
+.s20-hint-row { position: static; z-index: auto; padding: 0 16px 12px; margin-top: 40px; } /* the message list above has margin-bottom: -40px */
+.s20-hint-row:empty { display: none; }
+/* s20-command: a raw command wraps, keeps its line breaks, is capped in height, and its copy button has its own column. */
+.s20-command-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: start; min-width: 0; }
+.s20-command-text { display: block; -webkit-line-clamp: unset; max-height: 7.8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.s20-command-text.is-open { max-height: 40vh; }
+.s20-command-btn { grid-column: 2; font: 11px/1.4 system-ui, sans-serif; color: var(--color-text-secondary); background: none; border: 0; padding: 0 2px; cursor: pointer; white-space: nowrap; min-width: 4.5em; text-align: right; }
+.s20-command-more { grid-column: 1 / -1; justify-self: start; text-align: left; }
+/* s20-topbar: the title never goes below a readable width; the folder and branch chips cut their names instead of pushing. */
+.fl-topleft > .fl-title { min-width: 120px; flex-shrink: 1; }
+.fl-topleft > .astryx-badge { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
+.s20-interrupted-notice { background: var(--ds-surface-muted, rgba(127,127,127,.12)); border-radius: 8px; padding: 6px 10px; display: flex; gap: 6px; align-items: center; opacity: .9 }
+.s20-interrupted-resolved { opacity: .55 }
+.s20-failed-block { padding: 8px 10px; border: 1px solid var(--color-border-secondary, #2a2c33); border-radius: 8px; }
+/* Composer while a turn runs. The dock under the composer is a blur layer: thread text scrolled behind it showed
+   through below the box. An opaque dock hides it. */
+.fl-chat .astryx-chat-layout > :has(.astryx-chat-composer) { background: var(--color-background-surface); }
+.s20-composer-queue { border-radius: 999px; }
+
+/* Plan limits: ring in the composer footer, popover rows, banner above the composer. */
+.fl-lim-track { fill: none; stroke: currentColor; stroke-opacity: .25; stroke-width: 2.5 }
+.fl-lim-arc { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round }
+.fl-lim-btn.is-near { color: #f59e0b !important }
+.fl-lim-btn.is-full { color: #ef4444 !important }
+.fl-lim-pop { padding: 12px }
+.fl-lim-row { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+.fl-lim-banner { margin: 0 0 8px }
+/* Task worktrees (ADR-146). */
+.wt-chip { display: inline-flex; cursor: pointer; border-radius: 999px; }
+.wt-chip:focus-visible { outline: 2px solid var(--color-border-focus, currentColor); outline-offset: 1px; }
+.wt-chip.is-gone, .wt-branch.is-gone { cursor: default; opacity: 0.7; }
+.wt-branch { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The chips shrink (with an ellipsis, full text in the tooltip) before the branch is folded into the ... menu. */
+.fl-topleft > .wt-chip, .fl-topleft > .wt-branch { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; }
+.fl-topleft > .wt-chip .astryx-badge, .fl-topleft > .wt-branch .astryx-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wt-workin { white-space: nowrap; }
+/* Attached images (ADR-141): composer thumbnails and the images under a sent message. */
+.fl-thumb { width: 88px; }
+.fl-thumb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.fl-sent-images { margin-top: 8px; }
+.fl-attach-note { display: block; }

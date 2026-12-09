@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { ACTIONS, buildKeymap, canonicalCombo, combosFor, DEFAULT_BINDINGS, eventCombo, findConflicts, KEYMAP, parseCombo, resolve, ShortcutError } from './shortcuts.js'
-import { escAction, FOCUS_TARGETS, focusById, handleKey, wireKeyboard } from './keyboard-wire.js'
+import { escAction, overlayOpen, wireZoom, FOCUS_TARGETS, focusById, handleKey, wireKeyboard } from './keyboard-wire.js'
 
 const ev = (key: string, extra: Record<string, boolean> = {}) => ({
   key,
@@ -476,5 +476,55 @@ describe('escAction', () => {
     expect(escAction(esc({ isContentEditable: true }), on)).toBeNull()
     expect(escAction(esc(), { ...on, menuOpen: true })).toBeNull()
     expect(escAction(esc(), { ...on, canStop: false })).toBeNull()
+  })
+})
+
+describe('overlayOpen', () => {
+  const box = (width: number, height: number) => ({ getBoundingClientRect: () => ({ width, height }) })
+  test('ignores closed menus that stay in the page with no size, so Esc can still stop a task', () => {
+    expect(overlayOpen({ querySelectorAll: () => [box(0, 0), box(0, 0)] })).toBe(false)
+    expect(overlayOpen({ querySelectorAll: () => [] })).toBe(false)
+    expect(overlayOpen({ querySelectorAll: () => [box(0, 0), box(180, 120)] })).toBe(true)
+  })
+})
+
+describe('wireZoom', () => {
+  const fakeDoc = () => {
+    let listener: ((e: any) => void) | undefined
+    const store = new Map<string, string>()
+    const doc: any = {
+      documentElement: { style: {} as Record<string, string> },
+      defaultView: { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } },
+      addEventListener: (_: string, fn: any) => { listener = fn },
+      removeEventListener: () => { listener = undefined },
+    }
+    return { doc, press: (e: any) => listener?.(e), store }
+  }
+  const key = (k: string, extra = {}) => ({ key: k, metaKey: true, preventDefault() { (this as any).defaultPrevented = true }, defaultPrevented: false, ...extra }) as any
+  test('zooms with Cmd+= and Cmd+-, resets with Cmd+0, and leaves Esc and other keys alone', () => {
+    const { doc, press, store } = fakeDoc()
+    wireZoom(doc)
+    const up = key('=')
+    press(up)
+    expect(doc.documentElement.style.zoom).toBe('1.1')
+    expect(up.defaultPrevented).toBe(true)
+    expect(store.get('flisk.zoom')).toBe('1.1')
+    press(key('-'))
+    press(key('-'))
+    expect(doc.documentElement.style.zoom).toBe('0.9')
+    press(key('0'))
+    expect(doc.documentElement.style.zoom).toBe('1')
+    const esc = key('Escape', { metaKey: false })
+    press(esc)
+    expect(esc.defaultPrevented).toBe(false)
+    const enter = key('Enter')
+    press(enter)
+    expect(enter.defaultPrevented).toBe(false)
+  })
+  test('restores the saved zoom at startup', () => {
+    const { doc, store } = fakeDoc()
+    store.set('flisk.zoom', '1.3')
+    wireZoom(doc)
+    expect(doc.documentElement.style.zoom).toBe('1.3')
   })
 })

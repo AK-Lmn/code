@@ -30,10 +30,15 @@ const SUBS: Record<string, SubSpec> = {
 const REFUSED = new Set(['-c', '-C', '--config-env', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--output', '--ext-diff', '--textconv'])
 // Forced on every call (G1). -c keys are set by the wrapper, never by the model.
 // gpg.* and log/show showSignature run the configured gpg program on signed commits (repo code).
-const GUARD = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.untrackedCache=false', '-c', 'diff.external=',
+export const GUARD = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat', '-c', 'core.untrackedCache=false', '-c', 'diff.external=',
   '-c', 'log.showSignature=false', '-c', 'show.showSignature=false', '-c', 'gpg.program=', '-c', 'gpg.openpgp.program=', '-c', 'gpg.x509.program=', '-c', 'gpg.ssh.program=']
 const DIFFLIKE = new Set(['diff', 'show', 'log'])
 const GIT_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
+// The same hardening as an environment, for programs that run git themselves (gh): config keys by number, no prompts, no locks.
+export const GUARD_ENV: Record<string, string> = (() => {
+  const kv = GUARD.filter((_, i) => i % 2).map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])
+  return { ...GIT_ENV, GIT_CONFIG_COUNT: String(kv.length), ...Object.fromEntries(kv.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]])) }
+})()
 const REV = /^[\w./~^@{}:-]{1,200}$/
 const CORE_BAD = new Set(['fsmonitor', 'sshcommand', 'hookspath'])
 const MAX_OUTPUT = 2_000_000
@@ -206,7 +211,7 @@ export function scanRepo(repo: string): Scan {
   return { refuse, sensitive }
 }
 
-function runGit(cwd: string, argv: string[], timeoutMs: number): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
+export function runGit(cwd: string, argv: string[], timeoutMs: number): Promise<{ ok: true; stdout: string } | { ok: false; reason: string }> {
   return new Promise((resolve) => {
     const child = spawn('git', argv, { cwd, env: { ...childEnv(process.env), ...GIT_ENV }, stdio: ['ignore', 'pipe', 'pipe'] })
     const chunks: Buffer[] = []

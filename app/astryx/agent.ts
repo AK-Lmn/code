@@ -2,7 +2,7 @@
 // Data layer for the Astryx UI: one hook that polls the same API the vanilla UI used (api.js, model.js,
 // git-panel-view.js) and exposes state plus actions. No rendering here.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, pinMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
+import { autopilotState, call, createTask, describeTurnError, forkTask, getBranchChanges, getBranchDiff, getFileText, getChanges, gitUrl, getDiff, listApprovals, listMessages, listTasks, lostServer, lostServerMessage, openTaskFolder, pinMessage, resetModes, sendMessage, setTaskMode, stopTask, undoTask, updateTask, deleteTask } from '../web/api.js'
 import { approvalCards, changeSummaryCard, goalCard, parallelRuns, sidebarTasks, transcriptRows, undoCard } from '../web/model.js'
 import { groupSteps } from '../web/step-groups.js'
 import { buildGitPanelView } from '../web/git-panel-view.js'
@@ -87,6 +87,9 @@ export function useAgent() {
   const tasksRef = useRef([])
   const postRef = useRef(null)
   const queueKey = useRef(0)
+  // "Work in" for the next new task (ADR-146): a worktree of its own, or the project folder. Remembered.
+  const [workIn, setWorkIn] = useState(() => { try { return localStorage.getItem('fl-work-in') === 'folder' ? 'folder' : 'worktree' } catch { return 'worktree' } })
+  const pickWorkIn = useCallback((v) => { setWorkIn(v); try { localStorage.setItem('fl-work-in', v) } catch { /* not remembered */ } }, [])
   // The mode for the next new task. A task that exists shows the mode the server holds for it.
   const [newMode, setNewMode] = useState(DEMO ? DEMO_COMPOSER.mode : 'ask')
   // Set while an Autopilot pick waits for its confirmation on the approvals page: { id } of the task, or null for a new one.
@@ -142,7 +145,7 @@ export function useAgent() {
           else setNewMode('autopilot')
         }
       }
-      const gitRes = await call(fetchImpl, '/api/git')
+      const gitRes = await call(fetchImpl, gitUrl(activeRef.current))
       commit('git', buildGitPanelView(gitRes.ok ? gitRes.body : { ok: false, reason: gitRes.body?.error }), setGit)
       const before = activeRef.current
       const asked = epoch.current
@@ -203,7 +206,7 @@ export function useAgent() {
     ;(async () => {
       try {
         const r = await call(fetchImpl, '/api/status')
-        if (r?.ok) setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? '') })
+        if (r?.ok) setStatus({ project: String(r.body?.project ?? ''), model: String(r.body?.model ?? ''), provider: String(r.body?.active ?? ''), hasKey: r.body?.hasKey !== false, terminal: String(r.body?.terminal ?? ''), gitRepo: r.body?.gitRepo === true })
       } catch {
         /* keep defaults */
       }
@@ -299,7 +302,7 @@ export function useAgent() {
       let made = null
       return startNewTask(text, {
         // Autopilot is picked per task, never carried to the next one.
-        create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode, effort }).then((t) => {
+        create: (goal) => createTask(fetchImpl, { text: goal, mode: newMode, effort, workIn: status.gitRepo ? workIn : undefined }).then((t) => {
           made = String(t.id)
           setNewMode('ask')
           setNotice('', null)
@@ -316,7 +319,7 @@ export function useAgent() {
         onFailed: (text, id) => setRetry((r) => ({ ...r, [String(id)]: text })),
       })
     },
-    [effort, newMode, refresh, select, postToTask],
+    [effort, newMode, refresh, select, postToTask, workIn, status.gitRepo],
   )
 
   // One message into a task that is idle. `queued` says it came out of the queue, so a failure puts it back there.
@@ -463,21 +466,25 @@ export function useAgent() {
     [refresh, select],
   )
   // One at a time, so one that is refused (still working) does not stop the others.
-  const remove = useCallback(async (ids) => {
-    if (DEMO) return
+  // Returns the tasks whose worktree holds uncommitted files: they stay until the person agrees (`force`).
+  const remove = useCallback(async (ids, force = false) => {
+    if (DEMO) return []
     let failed
+    const held = []
     for (const id of ids) {
       try {
-        await deleteTask(fetchImpl, id)
+        await deleteTask(fetchImpl, id, force)
         const { [id]: _gone, ...rest } = queuesRef.current
         setQueue(rest)
         if (activeRef.current === id) select(null)
       } catch (err) {
-        failed = err
+        if (err?.code === 'worktree-dirty') held.push({ id, message: err.message })
+        else failed = err
       }
     }
     await refresh()
     if (failed) setNotice(describeError(failed))
+    return held
   }, [refresh, select])
   // Fork opens the new task; Pin shows with the next poll. `index` is the message's place in the transcript.
   const mark = useCallback(async (change) => {
@@ -495,10 +502,10 @@ export function useAgent() {
   const pin = useCallback((index, on) => mark(async (id) => { await pinMessage(fetchImpl, id, index, on); await refresh() }), [mark, refresh])
   const fileDiff = useCallback((path) => (DEMO || !activeRef.current ? Promise.resolve('') : getDiff(fetchImpl, activeRef.current, path)), [])
   // Everything the branch changed, for the Changes tab. The demo page never asks the server.
-  const branchChanges = useCallback(() => (DEMO ? Promise.resolve({ ok: false, reason: 'The demo has no repository to compare.' }) : getBranchChanges(fetchImpl)), [])
-  const branchDiff = useCallback((path) => (DEMO ? Promise.resolve({ path, note: '' }) : getBranchDiff(fetchImpl, path)), [])
+  const branchChanges = useCallback(() => (DEMO ? Promise.resolve({ ok: false, reason: 'The demo has no repository to compare.' }) : getBranchChanges(fetchImpl, activeRef.current)), [])
+  const branchDiff = useCallback((path) => (DEMO ? Promise.resolve({ path, note: '' }) : getBranchDiff(fetchImpl, path, activeRef.current)), [])
 
-  const fileText = useCallback((path) => (DEMO ? Promise.resolve({ path, note: 'The demo has no files to read.' }) : getFileText(fetchImpl, path)), [])
+  const fileText = useCallback((path) => (DEMO ? Promise.resolve({ path, note: 'The demo has no files to read.' }) : getFileText(fetchImpl, path, activeRef.current)), [])
 
   const clearNotice = useCallback(() => setNotice(''), [])
   const clearRetry = useCallback((id) => setRetry((r) => { const { [id]: _gone, ...rest } = r; return rest }), [])
@@ -580,6 +587,9 @@ export function useAgent() {
       effort,
       setEffort,
       branch,
+      workIn,
+      setWorkIn: pickWorkIn,
+      openFolder: () => activeRef.current && openTaskFolder(fetchImpl, activeRef.current).catch((err) => setNotice(describeError(err), activeRef.current)),
       modelLabel,
       select,
       startTask,
@@ -595,6 +605,6 @@ export function useAgent() {
       fileText,
       clearNotice,
     }),
-    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
+    [sidebar, tasks, active, activeId, rows, working, parallel, otherRunning, approvals, changesCard, goal, git, undo, doc, status, notices, lost, here, fork, pin, retry, clearRetry, sending, occupied, queue, willQueue, sendQueued, removeQueued, mode, confirming, setMode, refreshStatus, effort, branch, workIn, pickWorkIn, modelLabel, select, startTask, send, undoAll, stop, stopThread, update, remove, fileDiff, branchChanges, branchDiff, fileText, clearNotice],
   )
 }

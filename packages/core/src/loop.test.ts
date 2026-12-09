@@ -59,6 +59,20 @@ test('ask carded call is not executed when the user declines', async () => {
   expect(seen[1].messages.find((m) => m.role === 'tool')!.content).toContain('declined')
 })
 
+test('a refusal Flisk Code made itself does not claim the person declined', async () => {
+  const { chat, seen } = scripted([reply('', [call('run_command')]), reply('fin')])
+  await runAgent({
+    ...base, chat,
+    execute: async () => '',
+    approve: async () => ({ note: 'Send it in smaller pieces.', system: true }),
+    maxSteps: 3,
+  })
+  const tool = seen[1].messages.find((m) => m.role === 'tool')!.content as string
+  expect(tool).toContain('the person was not asked')
+  expect(tool).toContain('smaller pieces')
+  expect(tool).not.toContain('the user did not approve')
+})
+
 test('card with no approve() injected is not executed', async () => {
   let executed = 0
   const { chat } = scripted([reply('', [call('web_fetch')]), reply('fin')])

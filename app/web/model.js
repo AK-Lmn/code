@@ -1,3 +1,4 @@
+import { stripAttachments } from './routines.js'
 // Pure UI view-model (backlog 7, part 1). Maps task, message, approval, change-summary and goal data
 // (shapes from packages/core/src/session.ts, undo.ts and goal.ts) into render-ready plain objects.
 // No DOM access and no HTML strings: every field is text or data for the renderer to place.
@@ -24,6 +25,27 @@ export function truncate(text, max = PREVIEW_MAX) {
   const s = String(text ?? '')
   if (max <= 0) return ''
   return s.length <= max ? s : `${s.slice(0, max - 1)}…`
+}
+
+// A task name from the first prompt: attachments dropped, the first sentence or line, cut at a word, never mid-word.
+export function readableTitle(text, max = 60) {
+  const all = stripAttachments(text).replace(/[ \t]+/g, ' ')
+  if (all.length <= max && !all.includes('\n')) return all
+  const s = all.split('\n').find((l) => l.trim())?.trim() ?? ''
+  if (s.length <= max) return s
+  const sentence = s.match(/^.*?[.!?](?=\s)/)?.[0] ?? s
+  if (sentence.length <= max) return sentence
+  const cut = sentence.slice(0, max - 1)
+  const at = cut.lastIndexOf(' ')
+  return `${(at > max / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-]+$/, '')}…`
+}
+
+// The plan step a running task is on: the one Claude marked in progress, else the first not finished. A model that
+// forgets to mark a step must not leave the list all dotted circles after 16 actions. Idle tasks show none.
+export function planNow(items, busy) {
+  if (!busy) return -1
+  const marked = items.findIndex((i) => i.active && !i.done)
+  return marked >= 0 ? marked : items.findIndex((i) => !i.done)
 }
 
 export function plural(n, word) {
@@ -57,7 +79,7 @@ export function sidebarTasks(tasks = [], activeId = null, now = Date.now()) {
       const updatedAt = Number(t.updatedAt) || 0
       return {
         id: String(t.id),
-        title: truncate(t.title || t.goal?.text || 'Untitled task', 60),
+        title: readableTitle(t.title || t.goal?.text) || 'Untitled task',
         state,
         stateLabel: TASK_LABEL[state],
         active: t.id === activeId,
@@ -139,7 +161,7 @@ export function transcriptRows(messages = []) {
       return
     }
     steps = null
-    rows.push({ kind: 'message', key: `m-${i}`, role: m.role, label: ROLE_LABEL[m.role] ?? String(m.role), text, ...(m.at ? { at: m.at } : {}), ...(m.pinned ? { pinned: true } : {}) })
+    rows.push({ kind: 'message', key: `m-${i}`, role: m.role, label: ROLE_LABEL[m.role] ?? String(m.role), text, ...(m.at ? { at: m.at } : {}), ...(m.pinned ? { pinned: true } : {}), ...(Array.isArray(m.pics) && m.pics.length ? { pics: m.pics } : {}) })
   })
   for (const r of rows) {
     if (r.role === 'assistant' && SESSION_NOTICE.test(r.text)) r.role = 'notice'
@@ -148,7 +170,7 @@ export function transcriptRows(messages = []) {
   return rows
 }
 
-const LINE_VERB = /^(Not done|Ran|Wrote|Updated|Explored|Edited|Read|Skill|Allowed)\b:?\s*/
+const LINE_VERB = /^(Not done|Worktree|Ran|Wrote|Updated|Explored|Edited|Read|Skill|Allowed)\b:?\s*/
 
 // One tool line, taken apart for the renderer. `failed` is true however the line is then drawn, and a call that
 // never ran ("Not done: ...") keeps those words instead of a file chip.
@@ -172,7 +194,10 @@ export function toolCalls(items = [], fallback = 'Other') {
     return {
       key: it.key,
       ...(it.detail ? { data: stripAnsi(it.detail) } : {}),
-      ...(it.running ? { running: true, call: it.call, ...(it.about ? { about: it.about } : {}), ...(it.at ? { startedAt: it.at } : {}) } : {}),
+      ...(it.running ? { running: true, call: it.call, ...(it.at ? { startedAt: it.at } : {}) } : {}),
+      // What a command is for, and how long it took: only a command's own start and end are real times.
+      ...(it.about ? { about: it.about } : {}),
+      ...(it.call ? timed(it.at, it.endedAt) : {}),
       name: verb,
       target: files.length > 0 ? files.join(', ') : rest,
       status: failed || refused ? 'error' : 'complete',
@@ -181,6 +206,28 @@ export function toolCalls(items = [], fallback = 'Other') {
       ...(refused ? { errorMessage: rest } : failed ? { errorMessage: 'Failed' } : {}),
     }
   })
+}
+
+// What a failed command printed: its exit code with a plain cause, and stdout and stderr apart.
+// Reads "Exit code N" above, "exit N" or "timed out" below, and [stdout] / [stderr] marker lines.
+const EXIT_CAUSE = { 1: 'the command reported an error', 2: 'the command was used wrongly', 124: 'it timed out', 126: 'the command could not be run', 127: 'the command was not found', 130: 'it was interrupted', 137: 'it was killed, often for lack of memory', 139: 'it crashed', 143: 'it was stopped' }
+export function commandFailure(output = '') {
+  const lines = String(output).split('\n')
+  let code
+  const head = /^Exit code (\d+)$/.exec(lines[0] ?? '')
+  if (head) (code = Number(head[1]), lines.shift())
+  const tail = /^(?:exit (\d+)|timed out)$/.exec(lines.at(-1) ?? '')
+  if (tail) (code = tail[1] === undefined ? 124 : Number(tail[1]), lines.pop())
+  if (code === undefined) return null
+  const out = { stdout: [], stderr: [] }
+  let into = 'stdout'
+  for (const l of lines) {
+    const mark = /^\[(stdout|stderr)\]$/.exec(l)
+    if (mark) into = mark[1]
+    else out[into].push(l)
+  }
+  const text = (a) => a.join('\n').replace(/^\n+|\s+$/g, '')
+  return { code, cause: EXIT_CAUSE[code] ?? `the command exited with code ${code}`, stdout: text(out.stdout), stderr: text(out.stderr) }
 }
 
 // One plain line and nothing that could press a key: no Enter, escape, tab, line separator or text-direction mark.
@@ -369,8 +416,15 @@ export function goalCard(goal, taskState = null) {
 }
 
 export function duration(ms) {
+  if (ms < 1000) return '<1s'
   const s = Math.max(0, Math.round(ms / 1000))
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
+}
+
+// How a command ended when it did not just finish: killed on time, or stopped from outside (130 Ctrl-C, 137 KILL, 143 TERM).
+export const endedOf = (data) => {
+  const last = /(?:^|\n)(exit \d+|timed out)\s*$/.exec(String(data ?? ''))?.[1]
+  return last === 'timed out' || last === 'exit 124' ? 'timed-out' : /^exit (130|137|143)$/.test(last ?? '') ? 'interrupted' : undefined
 }
 
 // Neighbouring calls of one kind become a group. Reading and searching are both exploring.
@@ -393,6 +447,26 @@ export function stepGroups(calls) {
       : plural(n, 'step')
   }
   return out
+}
+
+// The live chain of a working turn: one row for each action, in the order they ran. Only a run of `min` or more
+// finished neighbours of one kind, older than the last `keep` actions, folds under one row with a count. A failed,
+// refused or running action never folds, so a fold cannot hide what needs the person.
+export function chainRows(calls, keep = 6, min = 8) {
+  const cut = calls.length - keep
+  const out = []
+  calls.forEach((c, i) => {
+    const verb = c.name === 'Read' ? 'Explored' : c.name
+    const last = out.at(-1)
+    if (i >= cut || !folds(c)) out.push({ key: c.key, calls: [c] })
+    else if (last?.fold && last.verb === verb) last.calls.push(c)
+    else out.push({ key: c.key, fold: true, verb, calls: [c] })
+  })
+  return out.flatMap((r) => {
+    if (!r.fold) return [r]
+    if (r.calls.length < min) return r.calls.map((c) => ({ key: c.key, calls: [c] }))
+    return [{ ...r, summary: `${r.verb} ${stepGroups(r.calls)[0].summary}` }]
+  })
 }
 
 // Finished steps fold into one muted line. What the person should see stays out of it: a failed or refused call, one
@@ -552,8 +626,8 @@ export function liveWork(rows = []) {
   let last
   let activeAt = 0
   const seen = (...times) => (activeAt = Math.max(activeAt, ...times.filter(Boolean)))
-  const finished = (name, failed, startedAt, endedAt) => {
-    if (endedAt && endedAt >= (last?.endedAt ?? 0)) last = { name, failed, endedAt, ...(startedAt ? timed(startedAt, endedAt) : {}) }
+  const finished = (name, failed, startedAt, endedAt, more = {}) => {
+    if (endedAt && endedAt >= (last?.endedAt ?? 0)) last = { name, failed, endedAt, ...more, ...(startedAt ? timed(startedAt, endedAt) : {}) }
   }
   for (const row of rows.slice(Math.max(0, rows.findLastIndex((r) => r.role === 'user')))) {
     seen(row.at, row.startedAt, row.endedAt)
@@ -566,7 +640,7 @@ export function liveWork(rows = []) {
       seen(it.at, it.endedAt)
       const { verb, rest, failed, refused } = toolLineView(it.text)
       if (it.running) running.push({ name: rest, startedAt: it.at, ...(it.about ? { about: it.about } : {}) })
-      else if (verb !== 'Allowed') finished(it.text.replace(/\s*Failed$/, ''), failed || refused, it.endedAt ? it.at : undefined, it.endedAt ?? it.at)
+      else if (verb !== 'Allowed') finished(it.text.replace(/\s*Failed$/, ''), failed || refused, it.endedAt ? it.at : undefined, it.endedAt ?? it.at, verb === 'Ran' ? { command: rest, ...(it.about ? { about: it.about } : {}) } : {})
     }
   }
   running.sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity))
@@ -631,4 +705,12 @@ export function writeOpen(task, open, store = globalThis.localStorage) {
     if (Object.keys(keep).length) store.setItem(OPEN_KEY + task, JSON.stringify(keep))
     else store.removeItem(OPEN_KEY + task)
   } catch {}
+}
+
+// On en-US: "Resets Sat, Dec 12, 1:00 PM". Other locales keep the browser's own order.
+export const resetsLong = (sec) => {
+  const t = new Date(sec * 1000)
+  const day = { weekday: 'short', month: 'short', day: 'numeric' }
+  const text = new Intl.DateTimeFormat().resolvedOptions().locale === 'en-US' ? `${t.toLocaleDateString([], day)}, ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : t.toLocaleString([], { ...day, hour: 'numeric', minute: '2-digit' })
+  return `Resets ${text.replace(/[\u202f\u00a0]/g, ' ')}`
 }

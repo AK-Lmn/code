@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { checkInit, claudeArgs, claudeEnv, decide, hookSettings, INIT_MODE, mcpEntry, readDefinition, toolLine, versionAtLeast, type Where } from '../../packages/core/src/claude-code'
+import { checkInit, claudeArgs, claudeEnv, decide, hookSettings, imagesSupported, INIT_MODE, mcpEntry, readDefinition, toolLine, userLine, versionAtLeast, type Where } from '../../packages/core/src/claude-code'
 import { appendDecision, beginWrite, heldWrites, settleWrite } from '../../packages/core/src/journal'
 import { isInside, realpathOfExisting } from '../../packages/core/src/paths'
 import type { ToolCall } from '../../packages/core/src/provider'
@@ -17,7 +17,7 @@ import type { ChecklistItem } from '../../packages/core/src/goal'
 import type { Effort } from '../../packages/core/src/policy'
 import { startHookServer, type HookDecision, type HookServer } from './agent-hook'
 import { CARD_MAX_CHARS } from './approval'
-import { claudeAccount, claudeLimits, claudeUsage, type Account, type Tokens, type UsageStore } from './usage'
+import { claudeAccount, claudeLimits, parseUsage, claudeUsage, type Account, type Tokens, type UsageStore } from './usage'
 
 // A tool_result carries a string or a list of text blocks.
 const resultText = (content: unknown): string =>
@@ -58,8 +58,12 @@ export interface ClaudeTurn {
   /** Claude Code's session for this task. `started` turns true once Claude has answered in it. */
   session: { id: string; started: boolean }
   prompt: string
+  /** Pasted screenshots of this turn (ADR-141). Sent as image blocks when Claude Code can take them; never logged. */
+  images?: readonly { name: string; mediaType: string; base64: string }[]
   mode: Mode
   effort?: Effort
+  /** The folder this task works in: its own worktree (ADR-146). Absent: the project root. */
+  root?: string
   /** Real paths of other folders the person allowed for this task (ADR-135). In memory only. */
   folders: string[]
   say(message: Message): void
@@ -92,12 +96,15 @@ export interface ClaudeOpts {
   mcp?: string
   /** Where tokens and limits are counted per account (ADR-145). */
   usage?: UsageStore
+  /** Read at each turn, so a change in Settings applies to the next turn. Default on. */
+  attribution?: () => boolean
 }
 
 type Event = Record<string, any>
 
 export function createClaudeAgent(o: ClaudeOpts) {
   // Plan mode changes nothing, and Flisk cannot tell a server's reads from its writes, so it gets no server there.
+  const attributed = () => o.attribution?.() !== false
   const mcpFor = (t: ClaudeTurn) => (t.mode === 'autopilot' ? undefined : o.mcp)
   const mcpArgs = (t: ClaudeTurn, settingsPath: string) => (mcpFor(t) ? { mcpConfig: `${settingsPath}.mcp` } : {})
   const definition = readDefinition(o.definition)
@@ -224,8 +231,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
     return { version, auth: /^[\w. -]{1,40}$/.test(method) ? method : 'unknown', account: claudeAccount(status) }
   }
 
-  function checkRoot(): void {
-    const root = realpathSync(o.root)
+  function checkRoot(at: string): void {
+    const root = realpathSync(at)
     if ([home, homedir()].some((h) => isInside(root, safeReal(h)))) {
       throw new AgentError('Claude (this computer) does not run with your home folder, or a folder above it, as the project. Choose a project folder.')
     }
@@ -246,7 +253,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       pre: async () => ({ decision: 'deny', reason: 'preflight' }),
     })
     try {
-      const args = claudeArgs({ model, settingsPath, sessionId: randomUUID(), resume: false, version, addDirs: t.folders, ...mcpArgs(t, settingsPath) })
+      const args = claudeArgs({ model, settingsPath, sessionId: randomUUID(), resume: false, version, addDirs: t.folders, attribution: attributed(), ...mcpArgs(t, settingsPath) })
       const r = await launch(bin, args, claudeEnv(o.env, searchPath(), token), 'preflight', (line) => {
         const ev = eventOf(line)
         if (ev?.type === 'assistant' && !hooked) return NO_HOOKS
@@ -254,7 +261,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
         if (ev?.type !== 'system' || ev.subtype !== 'init') return null
         checked = true
         return hooked ? checkInit(ev, mcpFor(t)) : NO_HOOKS
-      }, t.signal, PREFLIGHT_TIMEOUT_MS)
+      }, t.signal, PREFLIGHT_TIMEOUT_MS, t.root)
       if (t.signal.aborted) return
       if (r.failure !== null) throw new AgentError(`${r.failure}.`)
       if (!hooked || !checked) throw new AgentError(`${NO_HOOKS}.`)
@@ -265,7 +272,8 @@ export function createClaudeAgent(o: ClaudeOpts) {
 
   /** One claude process. Null means the person allowed another folder, and the session must be started again with it. */
   async function work(bin: string, server: HookServer, settingsPath: string, model: string, t: ClaudeTurn, info: { version: string; auth: string; account: Account | null }, done: { ran: boolean; acted: boolean }): Promise<string | null> {
-    const where: Where = { root: o.root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders] }
+    const root = t.root ?? o.root
+    const where: Where = { root, dataDir: o.dataDir, maxChars: CARD_MAX_CHARS, mcp: mcpFor(t), folders: [...t.folders] }
     const asking = new Map<string, ReturnType<ClaudeTurn['approve']>>()
     const reopening = new Set<string>()
     const clean = (s: string) => redact(s, o.knownKeys?.() ?? [])
@@ -319,7 +327,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (body.session_id !== sessionId || body.permission_mode !== INIT_MODE) return no('this request is not from the run that was started')
       if (!/^[\w-]{1,128}$/.test(id) || seen.has(id)) return no('missing or repeated tool call id')
       seen.add(id)
-      let v = decide(tool, body.tool_input, where)
+      let v = decide(tool, body.tool_input, { ...where, cwd: typeof body.cwd === 'string' ? body.cwd : undefined })
       if (v.kind === 'deny') return no(v.reason)
       if (v.kind === 'folder') {
         const { dir, target } = v
@@ -344,7 +352,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       let auto = false
       if (v.kind === 'card') {
         const left = AbortSignal.any([gone, over.signal, t.signal])
-        const args = tool === 'Bash' ? { ...v.args, cwd: String(body.cwd ?? o.root) } : v.args
+        const args = tool === 'Bash' ? { ...v.args, cwd: String(body.cwd ?? root) } : v.args
         const yes = await t.approve({ id, name: tool, args }, left)
         if (left.aborted) return no('nobody is waiting for this call any more')
         if (typeof yes === 'object') return no(`the person did not approve it. They said what to do instead: ${yes.note}`)
@@ -372,7 +380,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (tool === 'Bash') {
         const parent = uses.get(id)?.parent
         const about = clean(String((body.tool_input as { description?: unknown })?.description ?? '')).slice(0, 200)
-        const row: Message = { role: 'tool', content: clean(toolLine(tool, body.tool_input, o.root)), call: id, ...(about ? { about } : {}), ...(parent ? { parent } : {}) }
+        const row: Message = { role: 'tool', content: clean(toolLine(tool, body.tool_input, root)), call: id, ...(about ? { about } : {}), ...(parent ? { parent } : {}) }
         commands.set(id, row)
         t.say(row)
       }
@@ -430,7 +438,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
               const asked = clean(String(block.input?.prompt ?? '')).slice(0, 8000)
               // Agents started by one reply share its id, so the page can show them as one group.
               const batch = typeof ev.message.id === 'string' ? { batch: ev.message.id } : {}
-              t.say({ role: 'tool', content: clean(toolLine('Agent', block.input, o.root)), spawn: id, ...(asked ? { detail: asked } : {}), ...batch })
+              t.say({ role: 'tool', content: clean(toolLine('Agent', block.input, root)), spawn: id, ...(asked ? { detail: asked } : {}), ...batch })
             }
           }
         } else if (block.type === 'tool_result') {
@@ -462,7 +470,9 @@ export function createClaudeAgent(o: ClaudeOpts) {
           // Command output and error text only: file contents are not copied into the transcript.
           const printed = use?.name === 'Bash' || !ran ? clean(resultText(block.content)).slice(0, 8000) : ''
           if (!use || use.name === 'EndConversation') continue
-          const row = { content: clean(toolLine(use.name, use.input, o.root, refused)) + failed, ...(parent ? { parent } : {}) }
+          // A command that was refused keeps what it was for, so the row says it in plain words.
+          const about = refused !== undefined && use.name === 'Bash' ? clean(String((use.input as { description?: unknown })?.description ?? '')).slice(0, 200) : ''
+          const row = { content: clean(toolLine(use.name, use.input, root, refused)) + failed, ...(about ? { about } : {}), ...(parent ? { parent } : {}) }
           if (commands.has(id)) ended(id, { ...row, detail: printed })
           else t.say({ role: 'tool', ...row, ...(printed ? { detail: printed } : {}) })
         }
@@ -480,8 +490,12 @@ export function createClaudeAgent(o: ClaudeOpts) {
     })
     let end: { code: number | null; failure: string | null }
     try {
-      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: where.folders, ...mcpArgs(t, settingsPath) })
-      end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), t.prompt, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS)
+      // Images ride on one stream-json line; Claude Code keeps them in its own session for later turns. Older programs get the words and are told.
+      const n = t.images?.length ?? 0
+      const json = n > 0 && imagesSupported(info.version)
+      const args = claudeArgs({ model, settingsPath, sessionId, resume: resumed, effort: t.effort, version: info.version, addDirs: where.folders, attribution: attributed(), json, ...mcpArgs(t, settingsPath) })
+      const input = json ? userLine(t.prompt, t.images!) : n ? `${t.prompt}\n\n[${n} attached image${n === 1 ? '' : 's'} not passed to this model]` : t.prompt
+      end = await launch(bin, args, claudeEnv(o.env, searchPath(), token), input, onLine, t.signal, o.timeoutMs ?? RUN_TIMEOUT_MS, root)
     } finally {
       over.abort()
       off()
@@ -524,7 +538,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
   async function run(model: string, t: ClaudeTurn): Promise<string> {
     if (process.platform === 'win32') throw new AgentError('Claude (this computer) runs on macOS and Linux only.')
     if (!definition.models.includes(model)) throw new AgentError(`Choose one of: ${definition.models.join(', ')}.`)
-    checkRoot()
+    checkRoot(t.root ?? o.root)
     const bin = locate()
     if (!bin) throw new AgentError(`Claude Code is not installed on this computer. Install it, run ${definition.signIn}, then try again.`)
     const stopped = () => {
@@ -538,9 +552,10 @@ export function createClaudeAgent(o: ClaudeOpts) {
       throw e
     })
     if (!info) return stopped()
+    if (info.account) o.usage?.setActive(info.account)
     hooks ??= startHookServer()
     const settingsPath = join(settingsDir, `${randomUUID()}.json`)
-    writeFileSync(settingsPath, JSON.stringify(hookSettings(hooks.port)), { mode: 0o600 })
+    writeFileSync(settingsPath, JSON.stringify(hookSettings(hooks.port, attributed())), { mode: 0o600 })
     try {
       const mcp = mcpFor(t)
       if (mcp) {
@@ -558,7 +573,7 @@ export function createClaudeAgent(o: ClaudeOpts) {
       if (t.signal.aborted) return stopped()
       // Every further round needs another folder allowed by the person. What ran counts for the whole turn.
       const done = { ran: false, acted: false }
-      for (let turn = t; ; turn = { ...t, prompt: reopened(t.folders) }) {
+      for (let turn = t; ; turn = { ...t, images: undefined, prompt: reopened(t.folders) }) {
         const answer = await work(bin, hooks, settingsPath, model, turn, info, done)
         if (answer !== null) return answer
       }
@@ -577,6 +592,40 @@ export function createClaudeAgent(o: ClaudeOpts) {
     models: definition.models,
     installed: () => locate() !== null,
     run,
+    /**
+     * Refreshes the plan limits without a turn: `claude -p /usage` is a local command (no model call, no tokens). Only
+     * its text is read; nothing is sent to anything but claude itself. False when it is not installed or not readable.
+     */
+    async refreshLimits(): Promise<boolean> {
+      const bin = process.platform === 'win32' ? null : locate()
+      if (!bin || !o.usage) return false
+      const dir = join(o.dataDir, 'claude-agent')
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      const ctl = new AbortController()
+      const info = await checkProgram(bin, dir, ctl.signal).catch(() => null)
+      if (!info?.account) return false
+      o.usage.setActive(info.account)
+      const lines: string[] = []
+      await launch(bin, ['-p', '/usage', '--no-session-persistence'], claudeEnv(o.env, searchPath()), '', (l) => (lines.push(l), null), ctl.signal, PREFLIGHT_TIMEOUT_MS, dir)
+      const l = parseUsage(lines.join('\n'), Date.now(), o.usage.previous(info.account.id))
+      if (l) o.usage.limit(info.account.id, l)
+      return l !== null
+    },
+    /**
+     * One plain rewrite for Prettify: no tools, no session, run in an empty folder, the text on stdin. Rejects when claude
+     * is missing or answers nothing, so the composer can say so.
+     */
+    async enhance(text: string, system: string): Promise<string> {
+      const bin = process.platform === 'win32' ? null : locate()
+      if (!bin) throw Object.assign(new Error('Claude Code is not installed on this computer.'), { code: 'enhance-unavailable' })
+      const dir = join(o.dataDir, 'claude-agent')
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      const lines: string[] = []
+      await launch(bin, ['-p', '--tools', '', '--system-prompt', system, '--model', 'haiku', '--no-session-persistence'], claudeEnv(o.env, searchPath()), text, (l) => (lines.push(l), null), new AbortController().signal, PREFLIGHT_TIMEOUT_MS, dir)
+      const out = lines.join('\n').trim()
+      if (out === '') throw Object.assign(new Error('Claude Code gave no answer. Try again.'), { code: 'enhance-unavailable' })
+      return out
+    },
     /** Stops every claude process this server started, then the hook listener. */
     async shutdown(): Promise<void> {
       closing = true

@@ -305,3 +305,9 @@ test('bootSummary reports a failed restore in one line', () => {
   expect(bootSummary({ sessions: [], quarantinedCount: 0, failed: true })).toContain('skipped')
 })
 })
+
+test('checkMessages keeps a saved picture only with a well-formed id and an image type', () => {
+  const id = 'a'.repeat(32)
+  const rows = [{ role: 'user', content: 'x', pics: [{ id, name: 'a.png', mediaType: 'image/png' }, { id, name: 'b', mediaType: 'text/html' }, { id: '../x', name: 'c', mediaType: 'image/png' }] }]
+  expect(checkMessages(rows)![0]!.pics).toEqual([{ id, name: 'a.png', mediaType: 'image/png' }])
+})

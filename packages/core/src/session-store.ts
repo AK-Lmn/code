@@ -4,6 +4,7 @@
 // This module does not touch pin state (tasks-meta.ts), so it stays file-disjoint from that work.
 import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
+import { IMAGE_TYPES } from './claude-code'
 import { writeAtomic } from './journal'
 import type { Message } from './session'
 import { openTaskStore, type Task } from './tasks'
@@ -21,15 +22,21 @@ function transcriptFile(appDataDir: string, taskId: string): string {
   return join(transcriptDir(appDataDir), `${taskId}.json`)
 }
 
+// Only well-formed image references survive; bytes are never in a thread. The type is served back as-is, so it must be an image type.
+const picsOf = (v: unknown[]) => v.flatMap((p) => {
+  const o = (typeof p === 'object' && p !== null ? p : {}) as Record<string, unknown>
+  return typeof o.id === 'string' && /^[a-f0-9]{32}$/.test(o.id) && typeof o.name === 'string' && typeof o.mediaType === 'string' && IMAGE_TYPES.has(o.mediaType) ? [{ id: o.id, name: o.name.slice(0, 120), mediaType: o.mediaType }] : []
+}).slice(0, 4)
+
 // Returns a clean copy of the messages, or null when v does not match the Message type.
 export function checkMessages(v: unknown): Message[] | null {
   if (!Array.isArray(v)) return null
   const out: Message[] = []
   for (const item of v) {
     if (typeof item !== 'object' || item === null) return null
-    const { role, content, detail, call, spawn, parent, done, at, endedAt, batch, pinned } = item as Record<string, unknown>
+    const { role, content, detail, call, spawn, parent, done, at, endedAt, batch, pinned, pics } = item as Record<string, unknown>
     if (typeof role !== 'string' || !ROLES.has(role) || typeof content !== 'string') return null
-    out.push({ role: role as Message['role'], content, ...(typeof detail === 'string' ? { detail } : {}), ...(typeof call === 'string' ? { call } : {}), ...(typeof spawn === 'string' ? { spawn } : {}), ...(typeof parent === 'string' ? { parent } : {}), ...(done === 'ok' || done === 'error' ? { done } : {}), ...(typeof at === 'number' ? { at } : {}), ...(typeof endedAt === 'number' ? { endedAt } : {}), ...(typeof batch === 'string' ? { batch } : {}), ...(pinned === true ? { pinned } : {}) })
+    out.push({ role: role as Message['role'], content, ...(typeof detail === 'string' ? { detail } : {}), ...(typeof call === 'string' ? { call } : {}), ...(typeof spawn === 'string' ? { spawn } : {}), ...(typeof parent === 'string' ? { parent } : {}), ...(done === 'ok' || done === 'error' ? { done } : {}), ...(typeof at === 'number' ? { at } : {}), ...(typeof endedAt === 'number' ? { endedAt } : {}), ...(typeof batch === 'string' ? { batch } : {}), ...(pinned === true ? { pinned } : {}), ...(Array.isArray(pics) && pics.length ? { pics: picsOf(pics) } : {}) })
   }
   return out
 }

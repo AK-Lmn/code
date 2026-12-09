@@ -47,6 +47,7 @@ export function createPrettify({ box, enhance, onStatus, onBusy, onUndoChange })
       box.value = before
       setBefore(null)
       onStatus('')
+      box.focus?.() // the Undo button hides itself, which would drop keyboard focus to the page
       return true
     },
     // Sending or typing makes the saved text stale.

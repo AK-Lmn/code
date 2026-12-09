@@ -942,9 +942,10 @@ body:not(.demo) .sidebar {
   margin-left: 3px;
 }
 
-/* Backend warning and composer status are not part of the reference row */
+/* The backend warning is not part of the reference row. The composer status shows only while it has a message
+   (Prettify progress, "Type a prompt first.", send errors), so the reference row is unchanged when it is empty. */
 #backend-badge,
-#composer-status {
+#composer-status:empty {
   display: none;
 }
 

@@ -28,6 +28,8 @@ export interface Message {
   readonly content: string
   // Pasted images (ADR-141). In memory only: the transcript row keeps the text, and a thread on disk keeps no bytes.
   readonly images?: readonly ImagePart[]
+  // The same images once saved on disk: only ids, so the thread can show them again (ADR-141, item 7).
+  readonly pics?: readonly { id: string; name: string; mediaType: string }[]
   // What a tool call printed, for the person to open in the thread. Never sent to a model.
   readonly detail?: string
   // A shell command's row appears when it starts; `detail` is added to the same row when it ends.

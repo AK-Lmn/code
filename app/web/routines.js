@@ -22,7 +22,7 @@ export const stripAttachments = (text) => String(text ?? '').split(/\n*Attached 
 export function draftOf(task, messages = []) {
   const first = messages.find((m) => m?.role === 'user' && stripAttachments(m.content) !== '')
   const prompt = stripAttachments(first?.content) || stripAttachments(task?.goal?.text) || stripAttachments(task?.title)
-  return { name: String(task?.title ?? '').trim() || prompt.slice(0, 60), prompt }
+  return { name: stripAttachments(task?.title) || prompt.slice(0, 60), prompt }
 }
 
 const words = (norm) => (norm === '' ? [] : norm.split(' '))
@@ -38,6 +38,16 @@ export function typedText(text) {
 }
 
 // Same normalized text, or at least 80% of the words in common (words shared / words in either).
+// The hint shows only when nothing is going on: no turn running, no approval waiting.
+export const hintIdle = (a) => !a.demo && !a.running && !a.active?.canStop && a.active?.state !== 'running' && !(a.approvals ?? []).some((x) => !x.expired)
+// A quote that ends on a whole word, never a clipped fragment.
+export function hintQuote(prompt, max = 90) {
+  const t = String(prompt ?? '').replace(/\s+/g, ' ').trim()
+  if (t.length <= max) return t
+  const cut = t.slice(0, max)
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : max).replace(/[\s,.;:!?-]+$/, '')}...`
+}
+
 export function similar(a, b) {
   if (a === b) return true
   const x = new Set(words(a))

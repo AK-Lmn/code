@@ -34,6 +34,7 @@ export const FILES: ReadonlyMap<string, string> = new Map([
   ['/mode-control.js', 'mode-control.js'],
   ['/mode-state.js', 'mode-state.js'],
   ['/prettify.js', 'prettify.js'],
+  ['/routines.js', 'routines.js'],
   ['/shortcuts.js', 'shortcuts.js'],
   ['/step-groups.js', 'step-groups.js'],
   ['/tasks-list.js', 'tasks-list.js'],
@@ -66,6 +67,8 @@ export async function serveFile(name: string, headers: Record<string, string>): 
   const type = TYPES[name.slice(name.lastIndexOf('.') + 1)] ?? 'application/octet-stream'
   const out: Record<string, string> = { ...headers, 'content-type': type }
   if (name === 'astryx.html' && out['content-security-policy']) {
+    // Screenshots come from this origin (the image route) or from a blob: the page made itself for a composer preview. No data:, no other host (ADR-141).
+    out['content-security-policy'] = out['content-security-policy'].replace("img-src 'none'", "img-src 'self' blob:")
     out['content-security-policy'] += `; style-src 'self' ${ASTRYX_STYLE_HASHES.map((h) => `'${h}'`).join(' ')}`
   }
   return new Response(file, { headers: out })

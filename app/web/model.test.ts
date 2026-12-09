@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, foldRuns, stepSummary, ago, plainText } from './model.js'
+import { PREVIEW_MAX, approvalCards, argsSummary, changeSummaryCard, gitPanel, goalCard, plural, sidebarTasks, pickRows, taskListKey, toolLineView, transcriptKey, liveWork, transcriptRows, truncate, undoCard, relativeTime, toolCalls, duration, endedOf, stepGroups, turns, ranCommands, matchPath, parallelRuns, diffSegments, langOf, foldRuns, chainRows, stepSummary, ago, plainText, readableTitle, planNow, commandFailure, resetsLong } from './model.js'
 
 describe('truncate and plural', () => {
   test('cuts with an ellipsis only when longer than max', () => {
@@ -35,6 +35,8 @@ describe('sidebarTasks', () => {
   test('falls back to Untitled and tolerates no input', () => {
     expect(sidebarTasks([{ id: 'x' }])[0].title).toBe('Untitled task')
     expect(sidebarTasks()).toEqual([])
+    expect(sidebarTasks([{ id: 'x', title: 'Fix the login bug\n\nAttached image: shot.png' }])[0].title).toBe('Fix the login bug')
+    expect(sidebarTasks([{ id: 'x', goal: { text: 'Attached image: shot.png' } }])[0].title).toBe('Untitled task')
   })
 
   test('truncates very long titles', () => {
@@ -45,6 +47,7 @@ describe('sidebarTasks', () => {
 
 describe('toolLineView', () => {
   test('a failed or refused call never reads like a success', () => {
+    expect(toolLineView('Worktree fix-ab12cd: branch claude/fix-ab12cd, cut from main. Folder: /x')).toMatchObject({ verb: 'Worktree', rest: 'fix-ab12cd: branch claude/fix-ab12cd, cut from main. Folder: /x' })
     expect(toolLineView('Updated src/math.js Failed')).toMatchObject({ verb: 'Updated', files: ['src/math.js'], failed: true, refused: false })
     expect(toolLineView('Not done: Write NEW.md (not approved)')).toMatchObject({ verb: 'Not done', rest: 'Write NEW.md (not approved)', files: [], refused: true })
     expect(toolLineView('Wrote NEW.md')).toMatchObject({ verb: 'Wrote', files: ['NEW.md'], failed: false, refused: false })
@@ -611,4 +614,83 @@ describe('changed-files open state', () => {
     expect(m.size).toBe(0)
     expect(readOpen('t1', { getItem: () => '{bad' })).toEqual({})
   })
+})
+
+test('the live chain: one row per action in order; only a long old run of one kind folds, never a failure', () => {
+  const ran = (i: number, text = `Ran echo ${i}`) => ({ key: `m-${i}`, text, call: `c${i}`, at: 1000 * i, endedAt: 1000 * i + 500, about: `Print ${i}` })
+  const calls = toolCalls(Array.from({ length: 20 }, (_, i) => ran(i)))
+  expect(calls[3]).toMatchObject({ about: 'Print 3', startedAt: 3000, ms: 500 })
+  const rows = chainRows(calls) as any[]
+  // 14 old finished commands fold under one count; the last 6 keep their own rows.
+  expect(rows.map((r) => r.calls.length)).toEqual([14, 1, 1, 1, 1, 1, 1])
+  expect(rows[0]).toMatchObject({ fold: true, summary: 'Ran 14 commands' })
+  const broken = toolCalls([...Array.from({ length: 20 }, (_, i) => ran(i)), { key: 'm-x', text: 'Ran bad Failed', call: 'cx' }]).map((c, i) => (i === 9 ? { ...c, status: 'error' } : c))
+  const split = chainRows(broken) as any[]
+  expect(split.some((r) => r.fold && r.calls.some((c: any) => c.status === 'error'))).toBe(false)
+  expect(split.find((r) => r.calls[0].key === broken[9].key).fold).toBeUndefined()
+  // A short run stays as rows, and a running action is never folded.
+  expect((chainRows(calls.slice(0, 9)) as any[]).every((r) => !r.fold)).toBe(true)
+})
+
+test('the last finished command keeps what it was for and its raw line', () => {
+  const rows = transcriptRows([
+    { role: 'user', content: 'go', at: 1 },
+    { role: 'tool', content: 'Ran sed -i x', call: 'a', about: 'Edit the seed', detail: 'ok', at: 10, endedAt: 4000 },
+  ])
+  expect(liveWork(rows).last).toMatchObject({ command: 'sed -i x', about: 'Edit the seed', ms: 3990 })
+})
+
+test('the chain at scale and on old threads: 500 actions fold or list in linear time, and no field is required', () => {
+  const same = toolCalls(Array.from({ length: 500 }, (_, i) => ({ key: `m-${i}`, text: `Ran echo ${i}`, call: `c${i}` })))
+  const start = performance.now()
+  const rows = chainRows(same) as any[]
+  expect(rows.map((r) => r.calls.length)).toEqual([494, 1, 1, 1, 1, 1, 1])
+  // Alternating kinds never fold: every action keeps its own row, in order.
+  const mixed = toolCalls(Array.from({ length: 500 }, (_, i) => ({ key: `m-${i}`, text: i % 2 ? `Ran echo ${i}` : `Read /a/${i}`, call: `c${i}` })))
+  const flat = chainRows(mixed) as any[]
+  expect(flat.map((r) => r.calls[0].key)).toEqual(mixed.map((c) => c.key))
+  expect(performance.now() - start).toBeLessThan(200)
+  // An old saved call has no `about` and no end time: it is still a plain row with no made-up time.
+  expect(same[0].about).toBeUndefined()
+  expect(same[0].ms).toBeUndefined()
+  expect(chainRows([])).toEqual([])
+})
+
+test('every command that runs side by side is listed, longest first', () => {
+  const rows = transcriptRows([
+    { role: 'user', content: 'go', at: 1 },
+    { role: 'tool', content: 'Ran sleep 2', call: 'b', about: 'Second', running: true, at: 20 },
+    { role: 'tool', content: 'Ran sleep 1', call: 'a', about: 'First', running: true, at: 10 },
+  ])
+  expect(liveWork(rows).running.map((r: any) => r.about)).toEqual(['First', 'Second'])
+})
+
+describe('readableTitle', () => {
+  test('cuts at a word, first sentence, no attachments', () => {
+    const long = 'write adr for this maybe export to ship repo, or like keep it here in the code repo for now'
+    expect(readableTitle(long)).toBe('write adr for this maybe export to ship repo, or like keep…')
+    expect(readableTitle('Fix the login. Then also update every doc we have in the whole repo please')).toBe('Fix the login.')
+    expect(readableTitle('short one')).toBe('short one')
+    expect(readableTitle('line one\nline two')).toBe('line one')
+    expect(readableTitle('Do it\n\nAttached file: a.txt\nx')).toBe('Do it')
+  })
+})
+
+test('planNow: marked step, else first unfinished, none when idle', () => {
+  const a = [{ done: true }, { done: false }, { done: false }]
+  expect(planNow(a, true)).toBe(1)
+  expect(planNow([{ done: false }, { done: false, active: true }], true)).toBe(1)
+  expect(planNow([{ done: true }], true)).toBe(-1)
+  expect(planNow(a, false)).toBe(-1)
+})
+
+test('duration shows <1s for sub-second and endedOf tells a timeout or kill from a plain end', () => {
+  expect([duration(0), duration(400), duration(280000)]).toEqual(['<1s', '<1s', '4m 40s'])
+  expect([endedOf('x\ntimed out'), endedOf('x\nexit 124'), endedOf('exit 143'), endedOf('exit 1'), endedOf('ok')]).toEqual(['timed-out', 'timed-out', 'interrupted', undefined, undefined])
+})
+
+test('the banner reset time reads Sat, Dec 12, 1:00 PM in an en-US browser', () => {
+  const at = new Date(2026, 11, 12, 13, 0).getTime() / 1000
+  if (new Intl.DateTimeFormat().resolvedOptions().locale === 'en-US') expect(resetsLong(at)).toBe('Resets Sat, Dec 12, 1:00 PM')
+  else expect(resetsLong(at)).toMatch(/^Resets /)
 })

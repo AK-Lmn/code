@@ -126,7 +126,7 @@ export function buildCommitDraft(files: FileChange[]): string {
 
 export type BranchFile = {
   path: string
-  status: 'modified' | 'added' | 'deleted' | 'type changed' | 'untracked'
+  status: 'modified' | 'added' | 'deleted' | 'type changed' | 'untracked' | 'conflicted'
   added: number | null // null: not counted (a binary file, a link, or an untracked file the server did not read)
   deleted: number | null
   binary: boolean
@@ -177,10 +177,12 @@ export async function loadBranchChanges(read: GitRead): Promise<BranchChanges> {
     run({ sub: 'diff', flags: [...flags, '--numstat'], revs: [base] }),
     run({ sub: 'diff', flags: [...flags, '--name-status'], revs: [base] }),
   ])
-  let [[numstat, names], branch, others] = await Promise.all([
+  let [[numstat, names], branch, others, state] = await Promise.all([
     compare(),
     run({ sub: 'branch', flags: ['--show-current'] }),
     run({ sub: 'ls-files', flags: ['--others', '--exclude-standard', '-z'] }),
+    // A diff against the base lists an unmerged path as added or modified. Only status says it is a conflict.
+    run({ sub: 'status', flags: ['-s', '--untracked-files=no'] }),
   ])
   // A partial clone has to download the base's files to compare, and that can fail. HEAD is checked out already.
   if (base !== 'HEAD' && !(numstat.ok && names.ok)) {
@@ -194,6 +196,7 @@ export async function loadBranchChanges(read: GitRead): Promise<BranchChanges> {
   if (!others.ok && others.reason !== 'output too large') return { ok: false, reason: `ls-files: ${others.reason}` }
 
   const counts = parseNumstat(numstat.stdout)
+  const conflicted = new Set(state.ok ? parseStatus(state.stdout).entries.filter((e) => e.status === 'conflicted').map((e) => e.path) : [])
   const files = new Map<string, BranchFile>()
   for (const line of names.stdout.split('\n')) {
     const tab = line.indexOf('\t')
@@ -201,7 +204,7 @@ export async function loadBranchChanges(read: GitRead): Promise<BranchChanges> {
     const path = unquotePath(line.slice(tab + 1))
     const n = counts.get(path)
     const counted = n && !n.binary ? n : null
-    files.set(path, { path, status: BRANCH_STATUS[line[0]!] ?? 'modified', added: counted?.added ?? null, deleted: counted?.deleted ?? null, binary: n?.binary ?? false })
+    files.set(path, { path, status: conflicted.has(path) ? 'conflicted' : (BRANCH_STATUS[line[0]!] ?? 'modified'), added: counted?.added ?? null, deleted: counted?.deleted ?? null, binary: n?.binary ?? false })
   }
   // A file dropped from the index but still on disk is in both lists; it stays listed once.
   for (const path of others.ok ? others.stdout.split('\0') : []) {
