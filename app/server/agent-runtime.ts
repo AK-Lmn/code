@@ -704,7 +704,7 @@ export class TaskAgent implements AgentSession {
   }
 
   // Fan-out for every provider (ADR-137): each task is its own loop over the same chat function, with read-only
-  // tools, the same Stop, and the spawn/parent/done rows Parallel execution already draws for Claude's subagents.
+  // tools, the same Stop, and the spawn/parent/done rows Background tasks already draws for Claude's subagents.
   private async runSubagents(call: ProviderCall, signal: AbortSignal): Promise<string> {
     const args = (call.args ?? {}) as { tasks?: unknown }
     const asked = Array.isArray(args.tasks) ? args.tasks : []

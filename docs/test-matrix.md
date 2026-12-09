@@ -23,7 +23,7 @@ For agents: pick unticked boxes you can really run, run them, then tick. Do not 
 | Finished steps are one summary line; a failed or refused one stays in view | `[ ]` | `[ ]` | `[~]` |
 | Copy, Fork and Pin under a message; a pin is there after a restart | `[ ]` | `[ ]` | `[~]` |
 | "Read aloud" starts and stops | `[ ]` | `[ ]` | `[~]` |
-| The parallel agents card opens Parallel execution on its run | n/a | n/a | `[~]` |
+| The parallel agents card opens Background tasks | n/a | n/a | `[~]` |
 | With the server gone, another thread shows none of the last one's rows | `[ ]` | `[ ]` | `[~]` |
 
 ## Terminal, any model

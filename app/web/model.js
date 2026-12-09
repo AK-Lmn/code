@@ -210,7 +210,7 @@ export function toolCalls(items = [], fallback = 'Other') {
 
 // What a failed command printed: its exit code with a plain cause, and stdout and stderr apart.
 // Reads "Exit code N" above, "exit N" or "timed out" below, and [stdout] / [stderr] marker lines.
-const EXIT_CAUSE = { 1: 'the command reported an error', 2: 'the command was used wrongly', 124: 'it timed out', 126: 'the command could not be run', 127: 'the command was not found', 130: 'it was interrupted', 137: 'it was killed, often for lack of memory', 139: 'it crashed', 143: 'it was stopped' }
+const EXIT_CAUSE = { 1: 'the command reported an error', 2: 'the command was used wrongly', 124: 'it timed out', 126: 'the command could not be run', 127: 'the command was not found', 130: 'it was interrupted', 137: 'it was killed, by the system or because Flisk Code was closed while it ran', 139: 'it crashed', 143: 'it was stopped' }
 export function commandFailure(output = '') {
   const lines = String(output).split('\n')
   let code
@@ -571,51 +571,29 @@ export const agentState = (row, live) => (row.status === 'complete' ? 'done' : r
 // A time is given only when both its ends are known. Nothing is guessed.
 export const timed = (startedAt, endedAt) => ({ ...(startedAt ? { startedAt } : {}), ...(startedAt && endedAt ? { ms: Math.max(0, endedAt - startedAt) } : {}) })
 
-// Parallel execution: the subagents and commands of one thread, from transcriptRows() output (before groupSteps).
-// `live` says the task is working now, so only its last turn can have anything running.
+// Background tasks: every command and subagent of one thread, from transcriptRows() output (before groupSteps), in the
+// order they started. `live` says the task is working now, so only its last turn can have anything running.
 export function parallelRuns(rows = [], { live = false } = {}) {
   const all = turns(rows)
-  let current = null
-  const commands = []
-  const finished = []
+  const tasks = []
+  let fanout = false
   all.forEach((turn, t) => {
     const now = live && t === all.length - 1
-    // One group for each reply of Claude that started agents. An older server names no reply: neighbours are a group.
-    const groups = []
-    turn.work.forEach((row, i) => {
+    for (const row of turn.work) {
       if (row.kind === 'agent') {
-        const before = turn.work[i - 1]
-        let group = row.batch ? groups.find((g) => g.batch === row.batch) : before?.kind === 'agent' && !before.batch ? groups.at(-1) : undefined
-        if (!group) groups.push((group = { key: row.key, batch: row.batch, agents: [] }))
-        group.agents.push({ key: row.key, title: row.title, status: agentState(row, now), ...timed(row.startedAt, row.endedAt), steps: row.steps.length, latest: row.steps.at(-1)?.preview ?? '' })
+        fanout ||= now
+        tasks.push({ key: row.key, kind: 'agent', label: row.title, result: row.result, status: agentState(row, now), ...timed(row.startedAt, row.endedAt) })
       }
       for (const it of row.items ?? []) {
-        if (!it.call) continue
-        const { rest, failed, refused } = toolLineView(it.text)
-        const status = it.running ? (now ? 'running' : 'no-result') : failed || refused ? 'failed' : 'done'
-        const command = { type: 'command', key: it.key, command: rest, status, ...timed(it.at, it.endedAt) }
-        if (status === 'running') commands.push(command)
-        else if (command.ms >= KEEP_COMMAND_MS) finished.push(command)
+        const { verb, rest, failed } = toolLineView(it.text)
+        if (verb !== 'Ran') continue
+        const status = it.running ? (now ? 'running' : 'no-result') : failed ? 'failed' : 'done'
+        tasks.push({ key: it.key, kind: 'command', label: it.about || truncate(rest.split('\n')[0], 80), command: rest, about: it.about, out: it.detail && stripAnsi(it.detail), status, ...timed(it.at, it.endedAt) })
       }
-    })
-    if (!groups.length) return
-    const agents = groups.flatMap((g) => g.agents)
-    const withStatus = (list, status) => list.filter((a) => a.status === status).length
-    const run = {
-      type: 'run',
-      key: turn.key,
-      ask: String(turn.ask?.text ?? '').trim().split('\n')[0],
-      ...(turn.ask?.at ? { startedAt: turn.ask.at } : {}),
-      ...(!now && turn.ms !== undefined ? { ms: turn.ms } : {}),
-      groups: groups.map((g, i) => ({ key: g.key, label: `Group ${i + 1}`, done: withStatus(g.agents, 'done'), total: g.agents.length, agents: g.agents })),
-      count: { running: withStatus(agents, 'running'), done: withStatus(agents, 'done'), failed: withStatus(agents, 'failed') },
     }
-    if (now) current = run
-    else finished.push(run)
   })
-  finished.reverse()
-  const broke = (card) => (card.type === 'run' ? card.count.failed > 0 : card.status === 'failed')
-  return { current, commands, finished, failed: finished.filter(broke).length }
+  const finished = tasks.filter((x) => x.status !== 'running').reverse()
+  return { running: tasks.filter((x) => x.status === 'running'), finished, failed: finished.filter((x) => x.status === 'failed').length, fanout }
 }
 
 // What the turn being worked on is doing, for the Working line: the steps with no result yet (longest first), the one

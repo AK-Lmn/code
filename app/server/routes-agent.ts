@@ -258,7 +258,7 @@ export function createAgentRoutes(deps: AgentRouteDeps) {
       try {
         worktree = await deps.newWorktree(goal.text)
       } catch (err) {
-        note = `No worktree was made (${(err as Error).message.slice(0, 300)}). This task works in the project folder.`
+        note = `Worktree: none was made (${(err as Error).message.slice(0, 300)}). This task works in the project folder.`
       }
     }
     const session = deps.openSession(id, mode, goal, worktree, note)

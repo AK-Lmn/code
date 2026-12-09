@@ -1,5 +1,5 @@
 // @ts-nocheck
-// How a working task is going: the line at the end of the thread, and when the Parallel execution tab offers itself.
+// How a working task is going: the line at the end of the thread, and when the Background tasks tab offers itself.
 import { useEffect, useRef, useState } from 'react'
 import { Spinner } from '@astryxdesign/core/Spinner'
 import { duration, KEEP_COMMAND_MS, liveWork } from '../web/model.js'
@@ -77,14 +77,31 @@ export function Working({ rows }) {
   )
 }
 
-// The Parallel execution tab appears when a run starts agents, or a command has run for a while, without taking the
+// The one line a working turn folds into, in words that follow what happens: Thinking when nothing runs, what the action
+// is for (or "Running a command") when one does, the agent's name, "Running N actions" when several do. With its time.
+export function WorkLine({ rows }) {
+  const now = useNow()
+  const { running } = liveWork(rows)
+  const [step] = running
+  const words = !step ? 'Thinking' : running.length > 1 ? `Running ${running.length} actions` : step.name.startsWith('Agent: ') ? step.name : step.about ?? 'Running a command'
+  const since = rows.findLast((r) => r.role === 'user')?.at
+  return (
+    <span className="fl-line">
+      <Spinner size="sm" label="Working" isLabelHidden />
+      <span className="fl-line-text" role="status" aria-live="polite" aria-atomic="true">{words}</span>
+      {since && <span className="fl-took">{duration(now - since)}</span>}
+    </span>
+  )
+}
+
+// The Background tasks tab appears when a run starts agents, or a command has run for a while, without taking the
 // person away from what they read. Once for each turn, so a tab they closed stays closed until the next one.
 export function useOfferParallel(agent, add) {
   const offered = useRef(new Set())
-  const { current, commands } = agent.parallel
+  const { running, fanout } = agent.parallel
   const turn = `${agent.activeId}:${agent.rows.findLast((r) => r.role === 'user')?.key}`
-  const since = Math.min(...commands.map((c) => c.startedAt ?? Infinity))
-  const agents = current !== null
+  const since = Math.min(...running.filter((c) => c.kind === 'command').map((c) => c.startedAt ?? Infinity))
+  const agents = fanout
   useEffect(() => {
     if (offered.current.has(turn) || (!agents && since === Infinity)) return
     const offer = () => {

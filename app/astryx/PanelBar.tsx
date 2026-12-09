@@ -33,7 +33,7 @@ import {
 
 export const TAB_META = {
   details: { label: 'Details', icon: ListBulletIcon },
-  parallel: { label: 'Parallel execution', icon: RectangleStackIcon },
+  parallel: { label: 'Background tasks', icon: RectangleStackIcon },
   changes: { label: 'Changes', icon: CodeBracketSquareIcon, keys: 'mod+shift+d' },
   preview: { label: 'Document', icon: DocumentTextIcon },
   files: { label: 'Files', icon: FolderIcon, keys: 'mod+shift+f' },

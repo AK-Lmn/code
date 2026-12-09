@@ -516,44 +516,27 @@ test('sidebar rows carry the working, waiting and archived marks', () => {
   expect(sidebarTasks([{ id: 'a', waiting: true, working: true }])[0]).toMatchObject({ waiting: true, working: true, archived: false })
 })
 
-// Parallel execution and Changes.
-test('subagents group by the reply that started them, and neighbours group when no reply is named', () => {
+// Background tasks and Changes.
+test('commands and subagents are tasks: running oldest first, finished newest first, every command kept', () => {
   const rows = transcriptRows([
-    { role: 'user', content: 'go\nmore', at: 1000 },
+    { role: 'user', content: 'go', at: 1000 },
     { role: 'tool', content: 'Agent one', spawn: 'a', batch: 'r1', at: 2000 },
     { role: 'tool', content: 'Agent two', spawn: 'b', batch: 'r1', at: 2000 },
-    { role: 'tool', content: 'Agent three', spawn: 'c', batch: 'r2', at: 3000 },
-    { role: 'tool', content: '', parent: 'a', done: 'ok', detail: 'ok', at: 5000 },
-  ])
-  const live = parallelRuns(rows, { live: true }).current as any
-  expect([live.ask, live.startedAt, live.ms]).toEqual(['go', 1000, undefined])
-  expect(live.groups.map((g: any) => [g.label, g.done, g.total])).toEqual([['Group 1', 1, 2], ['Group 2', 0, 1]])
-  expect(live.groups[0].agents.map((a: any) => [a.title, a.status, a.ms])).toEqual([['one', 'done', 3000], ['two', 'running', undefined]])
-  const lost = parallelRuns(rows) as any
-  expect([lost.current, lost.finished[0].groups[0].agents.map((a: any) => a.status)]).toEqual([null, ['done', 'no-result']])
-  expect(lost.finished[0].count).toEqual({ running: 0, done: 1, failed: 0 })
-  const unnamed = transcriptRows([
-    { role: 'tool', content: 'Agent one', spawn: 'a' },
-    { role: 'tool', content: 'Agent two', spawn: 'b' },
-    { role: 'assistant', content: 'next' },
-    { role: 'tool', content: 'Agent three', spawn: 'c' },
-  ])
-  expect((parallelRuns(unnamed, { live: true }).current as any).groups.map((g: any) => g.total)).toEqual([2, 1])
-})
-
-test('a command of ten seconds or more stays after it ends, a quicker one does not, and failures are counted', () => {
-  const rows = transcriptRows([
-    { role: 'user', content: 'go' },
-    { role: 'tool', content: 'Ran sleep 30', call: 'c1', detail: '', at: 1000, endedAt: 31000 },
-    { role: 'tool', content: 'Ran ls', call: 'c2', detail: '', at: 1000, endedAt: 10999 },
+    { role: 'tool', content: '', parent: 'a', done: 'ok', detail: 'fine', at: 5000 },
+    { role: 'tool', content: 'Ran sleep 30', call: 'c1', about: 'Wait a bit', detail: 'x', at: 1000, endedAt: 31000 },
+    { role: 'tool', content: 'Ran ls', call: 'c2', detail: '', at: 1000, endedAt: 1500 },
     { role: 'tool', content: 'Ran make Failed', call: 'c3', detail: 'x', at: 1000, endedAt: 11000 },
     { role: 'tool', content: 'Ran sleep 99', call: 'c4', at: 5000 },
+    { role: 'tool', content: 'Ran echo no-provider-times' },
   ])
   const live = parallelRuns(rows, { live: true }) as any
-  expect(live.commands.map((c: any) => [c.command, c.status, c.startedAt, c.ms])).toEqual([['sleep 99', 'running', 5000, undefined]])
-  expect(live.finished.map((c: any) => [c.command, c.status, c.ms])).toEqual([['make', 'failed', 10000], ['sleep 30', 'done', 30000]])
+  expect(live.fanout).toBe(true)
+  expect(live.running.map((t: any) => [t.kind, t.label, t.startedAt])).toEqual([['agent', 'two', 2000], ['command', 'sleep 99', 5000]])
+  expect(live.finished.map((t: any) => [t.label, t.status, t.ms])).toEqual([['echo no-provider-times', 'done', undefined], ['make', 'failed', 10000], ['ls', 'done', 500], ['Wait a bit', 'done', 30000], ['one', 'done', 3000]])
+  expect(live.finished[3]).toMatchObject({ command: 'sleep 30', out: 'x' })
   expect(live.failed).toBe(1)
-  expect(parallelRuns(rows).commands).toEqual([])
+  const lost = parallelRuns(rows) as any
+  expect([lost.running, lost.fanout, lost.finished.find((t: any) => t.label === 'two').status]).toEqual([[], false, 'no-result'])
 })
 
 test('the to-do in progress is kept', () => {

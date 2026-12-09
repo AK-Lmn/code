@@ -29,7 +29,7 @@ const Line = ({ verb, text, call }) => (
   </span>
 )
 
-// One look for the state of a subagent or command, here and in the Parallel execution panel.
+// One look for the state of a subagent or command, here and in the Background tasks panel.
 export const DOT = { running: 'accent', done: 'success', failed: 'error', 'no-result': 'neutral' }
 const MARKS = { done: [CheckIcon, 'success', 'Done'], failed: [XMarkIcon, 'error', 'Failed'], 'no-result': [MinusIcon, 'secondary', 'No result'], 'timed-out': [MinusIcon, 'warning', 'Timed out'], interrupted: [MinusIcon, 'warning', 'Interrupted'] }
 export function Mark({ state }) {
@@ -260,7 +260,7 @@ export function reveal(key) {
 export const agentCalls = (a) => toolCalls(a.steps)
 
 // Subagents started side by side: one card with their names, how many, how long, and a square for each, which opens
-// the Parallel execution tab on this turn's run (`run`). What failed or was refused inside them stays listed under it.
+// the Background tasks tab on this turn's run (`run`). What failed or was refused inside them stays listed under it.
 // `alive` says the thread still works on this turn: without it, an agent with no result is not running.
 export function Agents({ agents, alive, run, ...on }) {
   const rows = agents.map((a) => ({ a, calls: agentCalls(a), state: agentState(a, alive) }))
@@ -275,7 +275,7 @@ export function Agents({ agents, alive, run, ...on }) {
   const title = agents.map((a) => a.title).join(', ')
   return (
     <VStack gap={1} hAlign="stretch">
-      <ClickableCard label={`${title}: open in Parallel execution`} variant="muted" padding={3} width="100%" className="fl-agents" onClick={() => on.onOpen('parallel', run)}>
+      <ClickableCard label={`${title}: open in Background tasks`} variant="muted" padding={3} width="100%" className="fl-agents" onClick={() => on.onOpen('parallel', run)}>
         <HStack gap={3} vAlign="center">
           <VStack gap={1} hAlign="stretch" className="fl-agents-body">
             <Text type="label" weight="semibold" maxLines={1}>{title}</Text>

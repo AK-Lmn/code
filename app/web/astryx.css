@@ -4474,8 +4474,7 @@ nav[aria-label="Side navigation"] p, nav[aria-label="Side navigation"] .astryx-t
 .fl-mic-wrap, .astryx-chat-composer button[aria-label="Lower effort"], .astryx-chat-composer button[aria-label="Raise effort"] { display: none; }
 /* A narrow composer, as at 960px with the panel open: the right-hand controls take a line of their own rather than
    squeeze +, Skills and Mode to nothing under the spinner. Astryx names no class for the footer or its two halves. */
-.astryx-chat-composer div:has(> div > .fl-plus-btn) { flex-wrap: nowrap; row-gap: 4px; gap: 4px; }
-@media (max-width: 760px) { .astryx-chat-composer div:has(> div > .fl-plus-btn) { flex-wrap: wrap; } }
+.astryx-chat-composer div:has(> div > .fl-plus-btn) { flex-wrap: wrap; row-gap: 4px; column-gap: 4px; }
 .astryx-chat-composer div:has(> div > .fl-plus-btn) > div:last-child { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
 
 /* Mode picker (ADR-126). Autopilot is warm wherever it shows, so it is never on unnoticed. */
@@ -4525,9 +4524,7 @@ button.fl-mode-btn.fl-mode-autopilot * { color: #fbbf24 !important; }
 .fl-summary .fl-line-text { white-space: normal; overflow-wrap: anywhere; }
 .fl-line-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .fl-nest { margin: 2px 0 6px 6px; padding-left: 14px; border-left: 1px solid var(--color-border); }
-/* A finished command's mark and name line up with the finished runs above and below it. */
-.fl-nest .fl-donecmd { padding-inline: 0; }
-.fl-agents, .fl-run { border: 1px solid var(--color-border); border-radius: 12px; }
+.fl-agents { border: 1px solid var(--color-border); border-radius: 12px; }
 .fl-agents-body { flex: 1; min-width: 0; }
 .fl-elapsed { flex: none; font-size: 12px; white-space: nowrap; }
 .fl-dots { display: inline-flex; gap: 3px; flex: none; }
@@ -4564,7 +4561,13 @@ button.fl-mode-btn.fl-mode-autopilot * { color: #fbbf24 !important; }
 .fl-todo li:not(.is-now) { color: var(--color-text-secondary); }
 .fl-todo li.is-done > :first-child { color: var(--color-text-secondary); }
 
-/* Marks of the Parallel execution tab and the thread: one square per agent, the time at the end of its line. */
+/* Background tasks: one button for each row, opening in place. */
+.fl-bgsec { display: flex; flex-direction: column; gap: 4px; }
+.fl-bgitem { list-style: none; }
+.fl-bgrow { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 6px 4px; border-radius: 8px; font-size: 13px; cursor: pointer; }
+.fl-bgrow:hover { background: color-mix(in srgb, var(--color-text-primary) 6%, transparent); }
+.fl-bgrow:focus-visible { outline: 2px solid var(--color-border-focus, currentColor); outline-offset: -2px; }
+/* Marks of the Background tasks tab and the thread: one square per agent, the time at the end of its line. */
 .fl-squares .astryx-status-dot { width: 8px; height: 8px; border-radius: 2px; }
 .fl-took { flex: none; margin-left: auto; font-size: 12px; color: var(--color-text-secondary); white-space: nowrap; }
 .fl-line b.fl-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4718,3 +4721,6 @@ body:has(button[aria-label="Expand sidebar"]) .fl-main.is-wide .fl-panelbar { pa
 .fl-thumb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .fl-sent-images { margin-top: 8px; }
 .fl-attach-note { display: block; }
+
+/* Astryx lets the message list hang 40px under the composer; the composer here is opaque, so the last row (Now, Working, the plan) was cut off. */
+.astryx-chat-layout .astryx-chat-message-list { margin-bottom: 0 !important; }
