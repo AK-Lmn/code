@@ -89,7 +89,7 @@ To sign and notarize a build you give away, set `FLISK_CODE_SIGN_IDENTITY` for t
 
 flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a transcript, read, write and command tools behind a permission gate, a read-only Git panel, and a composer with a mode toggle (Co-pilot or Autopilot). The runtime is Bun and TypeScript, with zero runtime dependencies.
 
-**Status:** early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps are listed in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
+**Status:** active development (M0–M4 shipped). The launcher, loopback server, permission gate, undo journal, write/command tools, subagents, workflows, skills, MCP client, scheduled routines, per-task worktrees, Autopilot mode and budget check are shipped; streaming replies, long-context compaction and connectors remain open in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
 
 ### Prerequisites
 
@@ -148,6 +148,7 @@ Open the launch link once, then paste your inference key in the app.
 
 ### Usage and start flags
 
+- `start` (default), `doctor`, `version`, `help`: subcommands (`flisk-code --help` and `flisk-code help` print the full usage).
 - `[dir]`: optional project folder.
 - `--port <0-65535>`: listen port.
 - `--open` / `--no-open`: open the launch link in a browser, or only print it.
@@ -155,6 +156,9 @@ Open the launch link once, then paste your inference key in the app.
 - `--model <id>`: model id to request.
 - `--key-file <path>`: inference key file (`~` is expanded; must be mode 600); env `FLISK_KEY_FILE`.
 - `--ai-login claude`: start with "Claude (this computer)" on. See below.
+- `--terminal`: add your own shell to the Terminal panel.
+- `--mcp <name>`: with `--ai-login claude`, forward one https MCP server added with `claude mcp add`.
+- `--help`: print the usage message.
 
 `--base-url` and `--model` only set the first-run defaults. Once you save provider settings in the app, `~/.flisk-code/provider.json` wins over these flags, so a later launch with different flags keeps the saved provider. Change it in the app's settings, or delete that file to go back to the flags.
 

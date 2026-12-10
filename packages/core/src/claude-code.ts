@@ -117,13 +117,16 @@ export function userLine(text: string, images: readonly { mediaType: string; bas
   return `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }, ...blocks] } })}\n`
 }
 
-// The icon is a dark tile with a pink >_ prompt. There is no Flisk bot profile on GitHub, so the co-author line stays a
-// plain name and the link goes in the text.
-export const EMOJI = '🩷'
+// The icon is a dark tile with a pink >_ prompt. The co-author is the Flisk Code GitHub App's bot (flisk-sh/flisk-code,
+// user id 367425168), so GitHub shows its avatar and links it; the repo link also goes in the text.
+// Commit text is plain, so it gets the logo's own >_; Markdown (pull requests, issues, comments) gets the logo itself,
+// the Flisk Code App's avatar.
+export const EMOJI = '>_'
+export const LOGO = '<img src="https://avatars.githubusercontent.com/in/6151444?s=40" width="16" height="16" alt="Flisk Code">'
 export const LINK = 'https://github.com/flisk-sh/code'
 export const COMMIT_LINE = `${EMOJI} Made with Flisk Code: ${LINK}`
-export const GENERATED_LINE = `${EMOJI} Generated with [Flisk Code](${LINK})`
-const FLISK_TRAILER = 'Co-Authored-By: Flisk Code <noreply@flisk.si>'
+export const GENERATED_LINE = `${LOGO} Made with [Flisk Code](${LINK})`
+const FLISK_TRAILER = 'Co-Authored-By: flisk-code[bot] <367425168+flisk-code[bot]@users.noreply.github.com>'
 
 // Added to Claude's instructions, so text made here says who wrote it. With `on` false it says to add nothing.
 export function attribution(model: string, on = true): string {

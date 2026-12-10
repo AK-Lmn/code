@@ -167,3 +167,24 @@ describe('pre-prompt setting (ADR-152)', () => {
     expect([bad.prePrompt, bad.active]).toEqual([null, 'opencode-go'])
   })
 })
+
+describe('listModels', () => {
+  test('filters out embedding and reranker models (#130)', async () => {
+    const fakeFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'kimi-k3' },
+            { id: 'glm-5p3' },
+            { id: 'qwen3-embedding-8b' },
+            { id: 'qwen3-reranker-8b' },
+            { id: 'accounts/fireworks/models/custom-v1', supports_chat: false },
+            { id: 'accounts/fireworks/models/embed-model', type: 'embedding' },
+          ],
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch
+    const models = await listModels('https://api.fireworks.ai/inference', 'k', fakeFetch)
+    expect(models).toEqual(['kimi-k3', 'glm-5p3'])
+  })
+})

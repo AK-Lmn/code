@@ -1157,19 +1157,23 @@ function Preview({ agent, view, focus, sub, files, changed, onOpen, onPaste, onR
   return <DocumentView doc={agent.doc} />
 }
 
-function Details({ agent, onOpen }) {
+// Exported for the render test (app/web/render.test.ts): the panel with no task selected is project-level only.
+export function Details({ agent, onOpen }) {
   const { git, goal, approvals } = agent
   const [opened, flip] = useOpen(agent.activeId, 'details')
   const open = opened[''] === true
+  // No task selected: Goal and Progress belong to a task, so the panel shows only the project's own content.
+  const hasTask = Boolean(agent.active)
   // What git has not committed. The Changes tab shows the whole branch.
   const loose = git && !git.error ? git.rows : []
-  const prs = pullRequestLinks(agent.rawTasks.find((t) => String(t.id) === String(agent.activeId)))
+  const prs = hasTask ? pullRequestLinks(agent.rawTasks.find((t) => String(t.id) === String(agent.activeId))) : []
   const prState = (url) => agent.rawTasks.find((t) => String(t.id) === String(agent.activeId))?.pullRequests?.find((p) => p?.url === url)?.state
   return (
     <VStack gap={0} className="fl-details">
       <VStack gap={1} className="fl-card">
         <Text as="h2" type="supporting" color="secondary" className="fl-h">Git tools</Text>
-        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label="Changes" onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
+        <Item density="compact" startContent={<Icon icon={DocumentTextIcon} size="sm" />} label={hasTask ? 'Changes' : 'Working tree changes'} onClick={() => flip('')} endContent={loose.length ? <Text type="supporting" color="secondary">{plural(loose.length, 'file')}</Text> : undefined} />
+        {!hasTask && <Text type="supporting" color="secondary">The project folder's uncommitted files, not a task's.</Text>}
         <Item density="compact" startContent={<Icon icon={BranchGlyph} size="sm" />} label={git?.error ? git.error : git?.branchLabel ? `${agent.active?.worktree ? '' : 'checkout: '}${git.branchLabel}` : 'no branch'} onClick={() => onOpen('changes')} />
         {prs.map((pr) => (
           <Item key={pr.url} density="compact" startContent={<span className={`fl-pr is-${prState(pr.url) ?? 'linked'}`}><PrGlyph width={16} height={16} /></span>} label={`${pr.label}${prState(pr.url) ? ` · ${prState(pr.url)}` : ''}`} description={pr.branch ? (pr.own ? `Found by this task's own branch ${pr.branch}. ${pr.title}` : `Found by the checkout's branch ${pr.branch}, not necessarily this task's. ${pr.title}`) : pr.title} onClick={() => window.open(pr.url, '_blank', 'noopener,noreferrer')} />
@@ -1190,18 +1194,22 @@ function Details({ agent, onOpen }) {
           <Item key={a.id} density="compact" label={a.title} description={`${a.summary} ${a.expired ? 'Expired' : `Expires in ${Math.ceil(a.remainingMs / 1000)}s`}. Decide on the approvals page ${openApprovals ? '(⇧⌘A)' : '(link in your terminal)'}.`} endContent={openApprovals ? <Button label="Open approvals" variant="ghost" size="sm" onClick={openApprovals} /> : undefined} />
         ))}
       </VStack>
-      <Divider />
-      <VStack gap={1} className="fl-card">
-        <HStack><Text as="h2" type="supporting" color="secondary" className="fl-h">Goal</Text><Spacer /><Text type="supporting" color="secondary">{agent.lost && goal?.tone === 'busy' ? '' : goal?.statusLabel === 'Done' ? 'Complete' : goal?.statusLabel}</Text></HStack>
-        {goal ? <Item density="compact" align="start" startContent={<Icon icon={ViewfinderCircleIcon} size="sm" />} label={goal.text} labelLines={3} description={goal.meta} /> : <Text color="secondary">No goal for this task.</Text>}
-        {goal?.followUps.length > 0 && <ul className="fl-asks" aria-label="Also asked">{goal.followUps.length > 3 && <li className="fl-time">+{goal.followUps.length - 3} earlier</li>}{goal.followUps.slice(-3).map((a, n) => <li key={n}>{a}</li>)}</ul>}
-      </VStack>
-      <Divider />
-      <VStack gap={1} className="fl-card">
-        <Text as="h2" type="supporting" color="secondary" className="fl-h">Progress</Text>
-        {goal?.checklist.length ? <Checklist items={goal.checklist} busy={!agent.lost && agent.active?.state === 'running'} /> : <Text color="secondary">Nothing to show yet.</Text>}
-        {goal && goal.budget.used > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
-      </VStack>
+      {hasTask && (
+        <>
+          <Divider />
+          <VStack gap={1} className="fl-card">
+            <HStack><Text as="h2" type="supporting" color="secondary" className="fl-h">Goal</Text><Spacer /><Text type="supporting" color="secondary">{agent.lost && goal?.tone === 'busy' ? '' : goal?.statusLabel === 'Done' ? 'Complete' : goal?.statusLabel}</Text></HStack>
+            {goal ? <Item density="compact" align="start" startContent={<Icon icon={ViewfinderCircleIcon} size="sm" />} label={goal.text} labelLines={3} description={goal.meta} /> : <Text color="secondary">No goal for this task.</Text>}
+            {goal?.followUps.length > 0 && <ul className="fl-asks" aria-label="Also asked">{goal.followUps.length > 3 && <li className="fl-time">+{goal.followUps.length - 3} earlier</li>}{goal.followUps.slice(-3).map((a, n) => <li key={n}>{a}</li>)}</ul>}
+          </VStack>
+          <Divider />
+          <VStack gap={1} className="fl-card">
+            <Text as="h2" type="supporting" color="secondary" className="fl-h">Progress</Text>
+            {goal?.checklist.length ? <Checklist items={goal.checklist} busy={!agent.lost && agent.active?.state === 'running'} /> : <Text color="secondary">Nothing to show yet.</Text>}
+            {goal && goal.budget.used > 0 && <Text type="supporting" color="secondary">Budget {goal.budget.used}/{goal.budget.ceiling} {goal.budget.unit}</Text>}
+          </VStack>
+        </>
+      )}
     </VStack>
   )
 }
