@@ -10,8 +10,18 @@ export interface LaunchArgs {
 
 export type ParseResult = { ok: true; args: LaunchArgs } | { ok: false; error: string }
 
-export const USAGE = `usage: flisk-code [dir] [--port <0-65535>] [--open | --no-open] [--base-url <url>] [--model <id>] [--key-file <path>] [--ai-login claude] [--terminal] [--mcp <name>] [--help]
+export const USAGE = `usage: flisk-code [start] [dir] [options]
+       flisk-code doctor [--port <0-65535>]
+       flisk-code version
+       flisk-code help
 
+Commands:
+  start             start the chat server (the default when no command is given)
+  doctor            check the budget file, the launch port and the key file permissions
+  version           print the version from package.json
+  help              print this message
+
+Options:
   dir               project folder the agent may read and write (default: current directory)
   --port <n>        bind 127.0.0.1 on port n; 0 (default) picks a free port per launch
   --open            open the launch link in the default browser (default on macOS and Linux)

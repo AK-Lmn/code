@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { EXIT, dispatch, readVersion } from './subcommands'
+import { USAGE } from './args'
+import { EXIT, SUBCOMMAND_USAGE, dispatch, readVersion } from './subcommands'
 
 describe('dispatch default and start', () => {
   test('empty argv starts the launcher with no args', () => {
@@ -126,5 +127,17 @@ describe('dispatch path-like first argument', () => {
   })
   test('a plain word that is not a directory still errors', () => {
     expect(dispatch(['proj'], () => false)).toEqual({ kind: 'usage', error: 'unknown command: proj' })
+  })
+})
+
+describe('help command and unified usage (#110)', () => {
+  test('help dispatches to help', () => {
+    expect(dispatch(['help'])).toEqual({ kind: 'help' })
+  })
+  test('USAGE lists every subcommand and shares the usage header with SUBCOMMAND_USAGE', () => {
+    expect(USAGE.split('\n')[0]).toBe(SUBCOMMAND_USAGE.split('\n')[0])
+    for (const cmd of ['start', 'doctor', 'version', 'help']) {
+      expect(USAGE).toContain(cmd)
+    }
   })
 })
