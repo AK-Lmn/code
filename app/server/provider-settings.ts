@@ -133,6 +133,16 @@ export function saveSettings(path: string, value: Settings): void {
   renameSync(tmp, path)
 }
 
+const NON_CHAT_MODEL_RE = /(?:^|[-_/:])(embed(?:ding)?|rerank(?:er)?)(?:[-_/:]|$)/i
+
+function isChatModel(m: { id?: unknown; supports_chat?: unknown; type?: unknown }): boolean {
+  const id = String(m.id ?? '')
+  if (!/^[\w./:-]{1,120}$/.test(id)) return false
+  if (m.supports_chat === false) return false
+  if (typeof m.type === 'string' && /^(embed|rerank)/i.test(m.type)) return false
+  return !NON_CHAT_MODEL_RE.test(id)
+}
+
 // The provider's model ids. The key goes only as a bearer header; redirects are refused; the reply carries ids only.
 export async function listModels(baseUrl: string, key: string, f: typeof fetch = fetch): Promise<string[]> {
   const res = await f(`${baseUrl}/v1/models`, {
@@ -141,8 +151,8 @@ export async function listModels(baseUrl: string, key: string, f: typeof fetch =
     signal: AbortSignal.timeout(15000),
   })
   if (!res.ok) throw new Error(`provider answered ${res.status}`)
-  const body = (await res.json()) as { data?: Array<{ id?: unknown }> }
-  return (body.data ?? []).map((m) => String(m.id ?? '')).filter((id) => /^[\w./:-]{1,120}$/.test(id)).slice(0, 500)
+  const body = (await res.json()) as { data?: Array<{ id?: unknown; supports_chat?: unknown; type?: unknown }> }
+  return (body.data ?? []).filter(isChatModel).map((m) => String(m.id)).slice(0, 500)
 }
 
 export interface CatalogEntry { id: string; name: string; provider: string; providerName: string; description: string; price: string; free: boolean; model: string }

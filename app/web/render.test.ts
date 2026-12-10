@@ -418,3 +418,52 @@ describe('goal and progress empty states', () => {
     expect(qa(box, 'progress')).toHaveLength(0)
   })
 })
+
+// The Astryx Details panel (app/astryx/App.tsx) rendered to markup: with no task selected it shows the project's
+// own content only, so no Goal or Progress card and no "this task" wording (issue #133).
+describe('astryx details panel', () => {
+  // agent.ts reads window and location when it loads, as it does in a browser; stand in for them before the import.
+  // The fake DOM above is for the classic panels and React's browser entry misreads it, so hide it while the panel
+  // renders to markup (the approval-card test renders Astryx markup the same way, with no document at all).
+  const render = async (agent: Record<string, unknown>) => {
+    const g = globalThis as any
+    const fake = { document: g.document, Node: g.Node, requestAnimationFrame: g.requestAnimationFrame }
+    g.document = undefined
+    g.Node = undefined
+    g.location ??= new URL('http://localhost/')
+    g.window ??= g
+    // With a `window`, Astryx's entry animation asks for a frame; nothing paints here, so a timer stands in.
+    g.requestAnimationFrame ??= (fn: () => void) => setTimeout(fn, 0)
+    try {
+      const [{ Details }, { createElement }, { renderToStaticMarkup }] = await Promise.all([
+        import('../astryx/App'),
+        import('react'),
+        import('react-dom/server'),
+      ])
+      return renderToStaticMarkup(createElement(Details, { agent, onOpen: () => {} }))
+    } finally {
+      g.document = fake.document
+      g.Node = fake.Node
+      g.requestAnimationFrame = fake.requestAnimationFrame
+    }
+  }
+  // The words a person reads: the markup without its tags, entities decoded.
+  const words = (html: string) => html.replace(/<[^>]*>/g, '\n').replace(/&#x27;/g, "'").replace(/&amp;/g, '&')
+  const git = { branchLabel: 'main', rows: [{ key: 'README.md', path: 'README.md', statusLabel: 'M', conflicted: false }] }
+  const base = { active: null, activeId: null, lost: false, goal: null, approvals: [], rawTasks: [], changes: null, git }
+
+  test('no task selected: working-tree changes only, no Goal, Progress or "this task"', async () => {
+    const text = words(await render(base))
+    expect(text).toContain('Working tree changes')
+    expect(text).toContain("The project folder's uncommitted files, not a task's.")
+    expect(text).not.toMatch(/this task|"Goal"|Goal\n|Progress\n|No goal for this task|Nothing to show yet/)
+  })
+
+  test('a selected task keeps the Goal and Progress cards and the Changes label', async () => {
+    const text = words(await render({ ...base, active: { id: '1' }, activeId: '1' }))
+    expect(text).toContain('Changes')
+    expect(text).not.toContain('Working tree changes')
+    expect(text).toContain('No goal for this task.')
+    expect(text).toContain('Nothing to show yet.')
+  })
+})

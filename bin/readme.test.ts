@@ -24,6 +24,11 @@ describe('README content', () => {
     expect(text).toContain('zero runtime dependencies')
   })
 
+  test('status line does not claim early M0 to M1 work', () => {
+    expect(text).not.toContain('early milestone work (M0 to M1)')
+    expect(text).toContain('](docs/known-limits.md)')
+  })
+
   test('quickstart lists every documented command', () => {
     for (const cmd of [
       'bun test',
@@ -66,8 +71,12 @@ describe('README content', () => {
       .filter((f) => /^\d{4}-.*\.md$/.test(f))
       .sort()
     expect(adrFiles.length).toBe(52)
+    const adrIndex = readFileSync(join(ROOT, 'docs', 'adr', 'README.md'), 'utf8')
     for (const f of adrFiles) {
       expect(text).toContain(`](docs/adr/${f})`)
+      const id = f.slice(0, 4)
+      expect(adrIndex).toContain(`| ${id} |`)
+      expect(adrIndex).toContain(`](${f})`)
     }
   })
 })

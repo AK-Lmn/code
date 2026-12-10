@@ -1,53 +1,58 @@
-# ADR index: ADR-101 to ADR-135
+# ADR index: ADR-0101 to ADR-0152
 
-Index of the Flisk Code decision records. Status, implementation and test columns are derived from the ADR files and the code in this repo. Pass counts come from `bun test <file>` run on 2026-12-02. The ADR files themselves are not edited by this index.
+Index of the Flisk Code decision records. Status is derived from each ADR file. Updated 2026-12-10. The ADR files themselves are not edited by this index.
 
-Legend:
-- **Status**: as written in each ADR file. Most are `Proposed`.
-- **Implemented by**: source files that carry the decision. `none` means docs or deferred work only.
-- **Tests**: test files that cover the decision, with pass / fail counts. `none` means no test yet.
-- **Owner decision needed**: `yes` when the ADR lists an owner question or sign-off. The item names the open question. Plan section 13 item numbers are given where the ADR cites them.
-
-| ADR | Title | Status | Implemented by | Tests (pass / fail) | Owner decision needed |
-|---|---|---|---|---|---|
-| 101 | Local web app and CLI on 127.0.0.1, no Electron or Tauri | Proposed | `app/server/index.ts`, `app/server/guard.ts`, `bin/flisk-code.ts` | `app/server/hostile.test.ts` 11/0 (2 todo) | yes: accept the decision (plan s17); desktop wrapper after M4 needs a new ADR |
-| 102 | Budgets in budget.json, with maintainer-gated growth | Proposed | `budget/budget.json`, `scripts/check-budget.mjs`, `.github/workflows/ci.yml` | `scripts/check-budget.test.mjs` (not run here) | yes: named CODEOWNERS and who may apply `budget-increase` (s13 item 7); web bundle cap value |
-| 103 | Two tool classes (R and W) with a pure gate | Proposed | `packages/core/src/gate.ts`, `packages/core/src/tools/registry.ts`, `packages/core/src/loop.ts` | `packages/core/src/tools/registry.test.ts` 6/0, `packages/core/src/matrix.test.ts` 7/0, `packages/core/src/loop.test.ts` 12/0 | yes: O-3, whether Autonomous auto-writes (T3, T4) are allowed (s13) |
-| 104 | Plan mode sends the model a read-only tool schema | Superseded by 126 | none (removed) | none | no |
-| 105 | Approval UI on a second loopback origin with its own secret | Proposed | `app/server/approval.ts` (minter test asserts it is the only minter; `minter.ts` not in repo) | `app/server/approval.test.ts` 17/0, `packages/core/src/minter.test.ts` 3/0 | yes: accept the residual (s13 item 4); move minter to a separate process (deferred to ADR-119); port2 selection (fixed or random) |
-| 106 | Paste-key stored in a 0600 file under the app data dir | Proposed | `packages/core/src/keystore.ts`, `app/server/index.ts` | `app/server/sentinel.test.ts` 2/1 fail, `app/server/routes.test.ts` 2/3 fail | yes: accept the residual (s13 item 4); key rotation and revocation UX; warn on missing or wrong-mode key file |
-| 107 | Inference contract: Workers AI shim, asks PR1-PR6, no prompt caching | Proposed | `packages/core/src/provider.ts` (rejects truncated tool calls); PR1-PR6 are upstream asks | `packages/core/src/provider.test.ts` 7/0 | yes: file PR1-PR6 before M1; G1 thresholds (s13 item 11); fallback model name (item 6); whether PR5 is wanted (item 9) |
-| 108 | Connectors deferred to M5; no app-held connector tokens in MVP | Proposed | none (deferred to M5) | none | yes: is a flisk-inference connector proxy in scope for M5, or do connectors hold tokens in the app (s13 item 5) |
-| 109 | M5 approval and login model, recording live gaps | Proposed (not MVP) | none (M5) | none | yes: enumerate the live gaps; device flow or PKCE; token storage; drop or keep GET pending |
-| 110 | Repo visibility and distribution: no private-repo copy in the distributed app | Proposed | none (docs decision; `scripts/m0-gates.mjs` lists it as a gate) | `scripts/m0-gates.test.mjs` (not run here) | yes: owner item 2 (source repo public or private, release repo) and item 8 (second workflow, signing identity); blocks M4 |
-| 111 | Node LTS runtime, Vitest test runner, no Bun in the app | Proposed (conflicts with code) | Contradicted: `package.json` runs `bun test` and `dev` uses `bun`; no Vitest | `packages/core/src/*.test.ts` run under `bun test` | yes: pin the Node LTS line, or migrate to Node LTS and Vitest, or amend this ADR to Bun |
-| 112 | No skills in MVP | Proposed | none (deferred to M5) | none | yes: what "skills" means; whether network or registry content is allowed; fate of `flisk-skills` |
-| 113 | web_fetch is a carded W tool with pinned DNS and fixed deny ranges | Proposed | `packages/core/src/net.ts` | `packages/core/src/net.test.ts` 78/0 | yes: whether web_fetch is allowed in Autonomous (depends on ADR-115); proxy env vars; IPv4-mapped IPv6 coverage |
-| 114 | run_command as carded argv execution, no PTY | Proposed | `packages/core/src/command.ts`, `packages/core/src/env.ts` | `packages/core/src/command.test.ts` 70/0 | yes: owner confirms the final interpreter denial list before M2 |
-| 115 | Autonomous auto writes and the task taint model (T1-T5) | Proposed | `packages/core/src/modes.ts` (taint rules; Autonomous not wired in MVP) | `packages/core/src/modes.test.ts` 12/0, `packages/core/src/matrix.test.ts` 7/0 | yes: whether Autonomous ships in v1 at all (s13 item 3); whether a directory listing counts as taint |
-| 116 | Git helper runs through one wrapper with a config refusal list and G4 write denial | Proposed | `packages/core/src/git.ts` | `packages/core/src/git.test.ts` 19/0 | yes: Q1 env allowlist contents (s13 item 11); Q3 global gitattributes; check-then-run race on `.git/config` |
-| 117 | Secrets: path deny list, best-effort redaction, accepted residual | Proposed | `packages/core/src/paths.ts`, `packages/core/src/redact.ts` | `packages/core/src/paths.test.ts` 15/0, `packages/core/src/redact.test.ts` 13/0 | yes: owner sign-off on the residual; whether the deny list covers web_fetch results and `.git/config`; owner for key-shape review |
-| 118 | Decision log and journal: location, sole writer, contents | Proposed | `packages/core/src/journal.ts`, `packages/core/src/tasks.ts` | `packages/core/src/journal.test.ts` 15/0, `packages/core/src/tasks.test.ts` 10/0 | yes: log rotation or size cap; UI exposure; hash chain for tamper evidence (M3); final field schema |
-| 119 | Approved run_command reaches same-user secrets and app data until an OS sandbox | Proposed (residual, not fixed) | none (child env kept minimal in `packages/core/src/env.ts`) | none for the residual | yes: written acceptance, or fund an OS sandbox, at M3 exit (s13 item 4); spike sandbox-exec and bubblewrap |
-| 120 | Egress and model routing: no silent fallback, first-run disclosure, backend header | Proposed | `packages/core/src/policy.ts` (guardrails); disclosure and PR6 header not yet in code | `packages/core/src/policy.test.ts` 34/0 | yes: Q1 unset `OPENAI_API_KEY` for chat users; Q2 fallback model name; accept the cost of unsetting global keys (s13 item 9) |
-| 121 | Host, Origin and cookie exchange for the local server | Proposed | `app/server/guard.ts` (Host, Origin, Fetch-Metadata, per-launch token); `app/server/approval.ts` (cookie exchange, `exchange()`), routed at `POST /session` in `app/server/index.ts` | `app/server/hostile.test.ts` 11/0 (2 todo: 2b redirect, 11b SSE cookie) | yes: canonical host `127.0.0.1` or `localhost` before M0 exit; cookie name; token lifetime |
-| 122 | Optional Playwright as a named browser driver for the image-egress test | Proposed | none (Vitest-only path not yet in repo) | none | yes: accept the Playwright exception, or keep Vitest only (s13 item 12) |
-| 124 | Hosted code.flisk.si on login.flisk.si, workspaces on fleet pods (supersedes ADR-101 for the hosted product, if accepted) | Proposed (draft, owner decisions open) | none (not implemented) | none | yes: sign-in scope; provider and public URL; fleet tenant binding; per-user keys; ADR-108 token storage; token handoff (POST or URL); hosted origin rules; session lifecycle |
-| 125 | The person's own Claude Code runs as the agent, behind Flisk Code's approvals | Proposed | `packages/core/src/claude-code.ts`, `app/server/claude-agent.ts`, `app/server/agent-hook.ts` | `packages/core/src/claude-code.test.ts`, `app/server/claude-agent.test.ts` (fake claude) | yes: Anthropic's terms; one real run by the owner |
-| 126 | Two modes, Co-pilot and Autopilot; Plan mode is removed | Accepted (owner's local app) | `app/server/approval.ts`, `app/server/agent-runtime.ts`, `app/server/routes-agent.ts` | `app/server/agent-e2e.test.ts`, `app/server/claude-agent.test.ts` | no |
-| 127 | A terminal the person can type in, on its own loopback origin | Proposed | `app/server/terminal.ts`, `app/astryx/terminal.ts` | `app/server/approval.test.ts` (terminal origin) | yes: Mac app link delivery; Safari check |
-| 128 | Connectors reach every model through one gateway, behind approval cards | Proposed | none (not implemented) | none | yes: token issuing for a local app; provider apps; whether to take the Linear-only path first |
-| 130 | Claude may start subagents | Proposed | none | amends 125 | no |
-| 129 | A skill the person types by name | Proposed | none | amends 112 | no |
-| 132 | Deny with a note, and allow one exact command for a task | Proposed | `app/server/approval.ts`, `app/server/agent-runtime.ts`, `app/astryx/approvals.tsx` | `app/server/claude-agent.test.ts`, `app/server/agent-runtime.test.ts` | yes: the narrower reading of taint |
-| 133 | Keyless read connectors run in the app, behind approval cards | Proposed | `packages/core/src/connectors.ts` | `packages/core/src/tools/registry.test.ts`, `app/server/agent-runtime.test.ts` | yes: accept the ADR |
-| 134 | The Changes view gets the diff text of one listed file | Proposed | `app/server/routes-git.ts`, `packages/core/src/git-panel.ts`, `packages/core/src/git.ts` | `app/server/routes.test.ts`, `packages/core/src/git-panel.test.ts`, `packages/core/src/git.test.ts` | yes: only saved keys and known token shapes are masked in that text |
-| 135 | The person can allow another folder for one task | Proposed | `packages/core/src/claude-code.ts`, `app/server/claude-agent.ts`, `app/server/agent-runtime.ts`, `app/astryx/approvals.tsx` | `packages/core/src/claude-code.test.ts`, `app/server/claude-agent.test.ts` | yes: accept the ADR |
-
-## Notes
-
-- ADR-111 conflicts with the code: the repo runs Bun for tests and dev, while the ADR decides Node LTS and Vitest. The ADR text itself flags this for M0 exit.
-- ADR-106 is implemented, but its G3 sentinel and route tests fail in the current run (5 failing tests across `sentinel.test.ts` and `routes.test.ts`).
-- ADR-121 cookie exchange is implemented (`app/server/approval.ts`, routed at `POST /session` in `app/server/index.ts`). The SSE route is not implemented; `hostile.test.ts` marks case 2b (redirect) and case 11b (SSE with cookie) as `test.todo`.
-- ADR-101 names `bin/flisk-code.ts`, which is tracked in the repo. ADR-105 names `minter.ts`, which is not in the repo; the minter is `mint()` in `app/server/approval.ts`.
-- Every ADR is `Proposed` and carries an owner question, so the `Owner decision needed` column is `yes` for all of them.
+| ADR | Title | Status | File |
+|---|---|---|---|
+| 0101 | Local web app and CLI on 127.0.0.1, no Electron or Tauri | Proposed | [0101-local-web-app-on-loopback.md](0101-local-web-app-on-loopback.md) |
+| 0102 | Budgets in budget.json, with maintainer-gated growth | Proposed | [0102-budgets-in-budget-json.md](0102-budgets-in-budget-json.md) |
+| 0103 | Two tool classes (R and W) with a pure gate | Proposed | [0103-two-tool-classes-pure-gate.md](0103-two-tool-classes-pure-gate.md) |
+| 0104 | Plan mode sends the model a read-only tool schema | Superseded by 0126 | [0104-plan-mode-read-only-schema.md](0104-plan-mode-read-only-schema.md) |
+| 0105 | Approval UI on a second loopback origin with its own secret | Proposed | [0105-approval-ui-second-loopback-origin.md](0105-approval-ui-second-loopback-origin.md) |
+| 0106 | Paste-key stored in a 0600 file under the app data dir | Proposed | [0106-paste-key-in-0600-file.md](0106-paste-key-in-0600-file.md) |
+| 0107 | Inference contract: Workers AI shim, asks PR1-PR6, no prompt caching | Proposed | [0107-inference-contract-workers-ai-shim.md](0107-inference-contract-workers-ai-shim.md) |
+| 0108 | Connectors deferred to M5; no app-held connector tokens in MVP | Proposed | [0108-connectors-deferred-no-app-held-tokens.md](0108-connectors-deferred-no-app-held-tokens.md) |
+| 0109 | M5 approval and login model, recording live gaps | Proposed | [0109-m5-approval-and-login-model.md](0109-m5-approval-and-login-model.md) |
+| 0110 | Repo visibility and distribution: no private-repo copy in the distributed app | Proposed | [0110-repo-visibility-and-distribution.md](0110-repo-visibility-and-distribution.md) |
+| 0111 | Node LTS runtime, Vitest test runner, no Bun in the app | Proposed | [0111-node-lts-vitest-no-bun.md](0111-node-lts-vitest-no-bun.md) |
+| 0112 | No skills in MVP | Proposed | [0112-no-skills-in-mvp.md](0112-no-skills-in-mvp.md) |
+| 0113 | web_fetch is a carded W tool with pinned DNS and fixed deny ranges | Proposed | [0113-web-fetch-pinned-dns-and-deny-ranges.md](0113-web-fetch-pinned-dns-and-deny-ranges.md) |
+| 0114 | run_command as carded argv execution, no PTY | Proposed | [0114-run-command-argv-no-pty.md](0114-run-command-argv-no-pty.md) |
+| 0115 | Autonomous auto writes and the task taint model (T1-T5) | Proposed | [0115-autonomous-auto-writes-and-taint-model.md](0115-autonomous-auto-writes-and-taint-model.md) |
+| 0116 | Git helper runs through one wrapper with a config refusal list and G4 write denial | Proposed | [0116-git-helper-wrapper-and-refusal-list.md](0116-git-helper-wrapper-and-refusal-list.md) |
+| 0117 | Secrets: path deny list, best-effort redaction, accepted residual | Proposed | [0117-secrets-path-deny-list-redaction-residual.md](0117-secrets-path-deny-list-redaction-residual.md) |
+| 0118 | Decision log and journal: location, sole writer, contents | Proposed | [0118-decision-log-and-journal.md](0118-decision-log-and-journal.md) |
+| 0119 | Approved run_command reaches same-user secrets and app data until an OS sandbox | Proposed | [0119-run-command-residual-same-user-secrets.md](0119-run-command-residual-same-user-secrets.md) |
+| 0120 | Egress and model routing: no silent fallback, first-run disclosure, backend header | Proposed | [0120-egress-model-routing-no-silent-fallback.md](0120-egress-model-routing-no-silent-fallback.md) |
+| 0121 | Host, Origin and cookie exchange for the local server | Proposed | [0121-host-origin-cookie-exchange.md](0121-host-origin-cookie-exchange.md) |
+| 0122 | Optional Playwright as a named browser driver for the image-egress test | Proposed | [0122-optional-playwright-egress-browser-driver.md](0122-optional-playwright-egress-browser-driver.md) |
+| 0123 | Astryx (React) UI as a pre-built bundle | Proposed | [0123-astryx-react-ui.md](0123-astryx-react-ui.md) |
+| 0124 | Hosted code.flisk.si, signed in through login.flisk.si, workspaces on fleet pods | Proposed | [0124-hosted-code-flisk-si.md](0124-hosted-code-flisk-si.md) |
+| 0125 | The person's own Claude Code runs as the agent, behind Flisk Code's approvals | Proposed | [0125-external-agent-behind-our-approvals.md](0125-external-agent-behind-our-approvals.md) |
+| 0126 | Two modes, Co-pilot and Autopilot; Plan mode is removed | Accepted | [0126-co-pilot-and-autopilot.md](0126-co-pilot-and-autopilot.md) |
+| 0127 | A terminal the person can type in, on its own loopback origin | Proposed | [0127-person-terminal-in-panel.md](0127-person-terminal-in-panel.md) |
+| 0128 | Connectors reach every model through one gateway, behind approval cards | Proposed | [0128-connectors-through-one-gateway.md](0128-connectors-through-one-gateway.md) |
+| 0129 | A skill the person types by name | Proposed | [0129-skills-by-name.md](0129-skills-by-name.md) |
+| 0130 | Claude may start subagents, and the thread shows them | Proposed | [0130-subagents.md](0130-subagents.md) |
+| 0131 | Threads are kept on disk | Accepted | [0131-threads-on-disk.md](0131-threads-on-disk.md) |
+| 0132 | Deny with a note, and allow one exact command for a task | Proposed | [0132-deny-with-a-note-and-allow-an-exact-command.md](0132-deny-with-a-note-and-allow-an-exact-command.md) |
+| 0133 | Keyless read connectors run in the app, behind approval cards | Proposed | [0133-keyless-read-connectors-in-the-app.md](0133-keyless-read-connectors-in-the-app.md) |
+| 0134 | The Changes view gets the diff text of one listed file | Proposed | [0134-changes-view-sends-one-files-diff.md](0134-changes-view-sends-one-files-diff.md) |
+| 0135 | The person can allow another folder for one task | Proposed | [0135-another-folder-for-one-task.md](0135-another-folder-for-one-task.md) |
+| 0136 | Nexus (Fireworks) is a keyed provider, like OpenCode Go | Proposed | [0136-nexus-fireworks-provider.md](0136-nexus-fireworks-provider.md) |
+| 0137 | Parallel subagents for every provider | Proposed | [0137-subagents-for-every-provider.md](0137-subagents-for-every-provider.md) |
+| 0138 | A dynamic workflow tool, with the plan in a script | Proposed | [0138-dynamic-workflows.md](0138-dynamic-workflows.md) |
+| 0139 | run_command keeps HOME, USER and the ssh agent socket | Proposed | [0139-run-command-keeps-home.md](0139-run-command-keeps-home.md) |
+| 0140 | A loaded skill's own folder is readable | Proposed | [0140-a-loaded-skills-folder-is-readable.md](0140-a-loaded-skills-folder-is-readable.md) |
+| 0141 | A pasted screenshot reaches a vision model as an image | Proposed | [0141-pasted-screenshots-go-to-vision-models.md](0141-pasted-screenshots-go-to-vision-models.md) |
+| 0142 | A message sent while a task works waits in a queue in the page | Proposed | [0142-messages-queue-in-the-page.md](0142-messages-queue-in-the-page.md) |
+| 0143 | The Files tab shows the text of one listed file | Proposed | [0143-files-tab-reads-one-listed-file.md](0143-files-tab-reads-one-listed-file.md) |
+| 0144 | Scheduled routines start a normal task on a timer | Proposed | [0144-scheduled-routines.md](0144-scheduled-routines.md) |
+| 0145 | Token usage is counted per provider, account and model | Proposed | [0145-token-usage-per-account.md](0145-token-usage-per-account.md) |
+| 0146 | A task can work in a git worktree and branch of its own | Proposed | [0146-a-worktree-and-branch-for-each-task.md](0146-a-worktree-and-branch-for-each-task.md) |
+| 0147 | The production line cap goes from 16000 to 16250 | Proposed | [0147-prod-loc-cap-16250.md](0147-prod-loc-cap-16250.md) |
+| 0148 | Autopilot allows every call | Proposed | [0148-autopilot-allows-every-call.md](0148-autopilot-allows-every-call.md) |
+| 0149 | The Goal card follows the thread | Proposed | [0149-goal-follows-the-thread.md](0149-goal-follows-the-thread.md) |
+| 0150 | The production line cap goes from 16250 to 16500 | Proposed | [0150-prod-loc-cap-16500.md](0150-prod-loc-cap-16500.md) |
+| 0151 | The UI bundles stay committed; each bundle's CSS keeps only the Astryx rules it uses | Proposed | [0151-ui-bundles-stay-committed.md](0151-ui-bundles-stay-committed.md) |
+| 0152 | Every task gets an editable pre-prompt, by default the session-naming rules | Proposed | [0152-editable-pre-prompt.md](0152-editable-pre-prompt.md) |
