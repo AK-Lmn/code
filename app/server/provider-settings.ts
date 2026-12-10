@@ -6,6 +6,7 @@ import { checkBaseUrl } from '../../bin/args'
 import { readDefinition } from '../../packages/core/src/claude-code'
 import claudeLocal from '../connectors/claude-local.json'
 import DEFAULT_PRE_PROMPT from './pre-prompt.txt'
+import { FLISK_PROVIDER_LABEL } from '../astryx/models'
 
 export { DEFAULT_PRE_PROMPT }
 export const PRE_PROMPT_MAX = 8000
@@ -25,7 +26,7 @@ export interface ProviderPreset {
 export const CLAUDE_MODELS: readonly string[] = readDefinition(claudeLocal).models
 
 export const PRESETS: readonly ProviderPreset[] = [
-  { id: 'flisk', label: 'Flisk inference', baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat', keyFile: 'key' },
+  { id: 'flisk', label: FLISK_PROVIDER_LABEL, baseUrl: 'https://inference.flisk.si', model: 'flisk-wolf-chat', keyFile: 'key' },
   // Nexus routes Claude Code and other tools to Fireworks models; its key is a Fireworks API key (ADR-130).
   { id: 'nexus', label: 'Nexus (Fireworks)', baseUrl: 'https://api.fireworks.ai/inference', model: '', keyFile: 'nexus-key' },
   { id: 'opencode-go', label: 'OpenCode Go', baseUrl: 'https://opencode.ai/zen/go', model: '', keyFile: 'opencode-key' },
