@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { start } from '../app/server/index'
 import { homedir } from 'node:os'
 import { USAGE, expandHome, parseLaunchArgs } from './args'
-import { EXIT, SUBCOMMAND_USAGE, dispatch, readVersion } from './subcommands'
+import { EXIT, dispatch, readVersion } from './subcommands'
 import { exitCodeFor, formatReport, parseDoctorArgs, realDoctorDeps, runDoctor } from './doctor'
 import { bootRestore, bootSummary, defaultAppDataDir } from '../packages/core/src/session-boot'
 
@@ -90,9 +90,12 @@ function launch(argv: string[]): void {
 function main(argv: string[]): void {
   const cmd = dispatch(argv, (w) => { try { return statSync(w).isDirectory() } catch { return false } })
   switch (cmd.kind) {
+    case 'help':
+      console.log(USAGE)
+      return
     case 'usage':
       console.error(cmd.error)
-      console.error(SUBCOMMAND_USAGE)
+      console.error(USAGE)
       process.exit(EXIT.usage)
       return
     case 'version': {
@@ -109,7 +112,7 @@ function main(argv: string[]): void {
       const p = parseDoctorArgs(cmd.argv)
       if (!p.ok) {
         console.error(p.error)
-        console.error(SUBCOMMAND_USAGE)
+        console.error(USAGE)
         process.exit(EXIT.usage)
       }
       void runDoctor(realDoctorDeps(p.port)).then((checks) => {
