@@ -2,8 +2,15 @@
 // here, so the grouping, the company behind each model and the search are tested on their own.
 
 export const LOCAL = 'On this computer'
-export const FREE = 'Free with Flisk'
+export const FLISK_PROVIDER_LABEL = 'Free with Flisk'
+export const FREE = FLISK_PROVIDER_LABEL
 export const KEYED = 'Needs your API key'
+
+/** Map a raw model id to its catalog display label when known, so Settings and the picker share one name (#132). */
+export function modelOption(model: string, catalog: readonly CatalogModel[] = []): string | { value: string; label: string } {
+  const match = catalog.find((entry) => entry.model === model)
+  return match ? { value: model, label: match.name } : model
+}
 
 // Company id -> the words a person may search it by. The first is the name shown.
 const COMPANIES: Record<string, string[]> = {

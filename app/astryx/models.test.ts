@@ -4,7 +4,7 @@ import { bytesOf, previewUrl, sentImages, sizeLabel, splitAttached, visionNote }
 import { LOGOS } from './logos'
 import { dequeue, drain, enqueue, hold, isWaiting, putBack, release, takeNow, wouldQueue, type Queues } from './queue'
 import { FIND_ROOTS, matchOffsets, taskMatches } from './match'
-import { buildRows, companyOf, liveMessage, modelCommand, providerFor, searchRows, FREE, KEYED, LOCAL } from './models'
+import { buildRows, companyOf, liveMessage, modelCommand, modelOption, providerFor, searchRows, FLISK_PROVIDER_LABEL, FREE, KEYED, LOCAL } from './models'
 
 const providers = [
   { id: 'flisk', label: 'Flisk inference' },
@@ -288,4 +288,12 @@ test('the composer footer is one row, sized by its own container, and its + menu
   expect(css).toContain(`@container fl-foot (max-width: ${tight - 1}px)`)
   expect(app).toContain("label: 'Skills'")
   expect(app).toContain('`Effort: ${e.label}`')
+})
+
+test('Settings and model picker share the Flisk provider label and catalog model display names', async () => {
+  const { PRESETS } = await import('../server/provider-settings')
+  expect(PRESETS.find((p) => p.id === 'flisk')?.label).toBe(FLISK_PROVIDER_LABEL)
+  expect(FREE).toBe(FLISK_PROVIDER_LABEL)
+  const catalog = [{ id: 'wolf-lite', name: 'Flisk Wolf Lite', provider: 'flisk', providerName: 'Flisk', price: 'Free', free: true, model: 'flisk-wolf-chat-lite' }]
+  expect(modelOption('flisk-wolf-chat-lite', catalog)).toEqual({ value: 'flisk-wolf-chat-lite', label: 'Flisk Wolf Lite' })
 })
