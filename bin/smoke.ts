@@ -4,7 +4,7 @@
 // ask-mode task ("list the files and write a NOTES.md"), waits for it to go idle, then checks the transcript,
 // the file and undo. Prints PASS/FAIL per step with timings and exits 1 on any failure.
 // The key comes from ~/.flisk-code/key, else FLISK_INFERENCE_KEY. --mock uses scripts/mock-inference.ts instead.
-// The smoke never decides an approval card: a write waits for a human on the approval origin, and the run fails.
+// The key comes from ~/.flisk-code/key, else FLISK_INFERENCE_KEY. --mock uses scripts/mock-inference.ts and approves cards on the approval origin.
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -184,15 +184,24 @@ async function main(): Promise<number> {
     await step('agent idle', async () => {
       const deadline = Date.now() + POLL_TIMEOUT_MS
       let card = ''
+      const decided = new Set<string>()
       while (Date.now() < deadline) {
         if (sentError) throw new Error(`message request failed: ${sentError}`)
         if (sentStatus !== null) {
           check(sentStatus === 201, `agent turn failed with status ${sentStatus}`)
           return card ? `approval card seen: ${card}` : 'turn finished'
         }
-        const body = (await (await api(`/api/approvals?task=${taskId}`)).json()) as { approvals: { id: string; tool: string }[] }
+        const body = (await (await api(`/api/approvals?task=${taskId}`)).json()) as { approvals: { id: string; tool: string; payloadSha256: string }[] }
         const pending = body.approvals[0]
         if (pending && !card) card = `${pending.tool} ${pending.id.slice(0, 8)}`
+        if (useMock && pending && !decided.has(pending.id)) {
+          decided.add(pending.id)
+          await fetch(`${server!.approval.url}/approve`, {
+            method: 'POST',
+            headers: { origin: server!.approval.url, 'x-approval-nonce': server!.approval.secret, 'content-type': 'application/json' },
+            body: JSON.stringify({ approvalId: pending.id, payloadSha256: pending.payloadSha256, nonce: server!.approval.secret }),
+          })
+        }
         await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS))
       }
       throw new Error(

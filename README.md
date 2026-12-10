@@ -381,7 +381,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 | `unexpected argument` or `not a project folder` (exit 2) | The launcher takes at most one optional `[dir]`, and it must be a folder. `cd` into the project first, or pass the folder. |
 | `doctor` reports a FAIL for the key file | The key file mode is too wide. Run `chmod 600 ~/.flisk-code/key`. |
 | `bun bin/flisk-code.ts version` exits 1 with `no version field` | It prints the version from `package.json`, which has no `version` field yet. Expected until it gets one. |
-| `bun bin/smoke.ts --mock` fails after 120 seconds with `FAIL agent idle` | Its one task writes a file and stops at an approval card only a person can decide. Use `bun test` and `doctor` as the unattended checks. |
+| `bun bin/smoke.ts --mock` fails | Check that `scripts/mock-inference.ts` loads and no port is blocked; run `bun test` and `doctor` as well. |
 
 <div align="right">
 
