@@ -87,7 +87,7 @@ To sign and notarize a build you give away, set `FLISK_CODE_SIGN_IDENTITY` for t
 
 ### What is flisk-code?
 
-flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a transcript, read tools, a read-only Git panel, and a composer with a mode toggle (Co-pilot or Autopilot). The runtime is Bun and TypeScript, with zero runtime dependencies.
+flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a transcript, read, write and command tools behind a permission gate, a read-only Git panel, and a composer with a mode toggle (Co-pilot or Autopilot). The runtime is Bun and TypeScript, with zero runtime dependencies.
 
 **Status:** early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps are listed in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
 
@@ -204,7 +204,7 @@ Everything the agent does happens in your folder, and anything that changes it w
   <tr>
     <td width="50%" valign="top">
       <b>📁 One project folder</b><br/>
-      Works only in the folder you start it from. It has read tools, a task sidebar and a transcript.
+      Works only in the folder you start it from. It has read, write and command tools behind the permission gate, a task sidebar and a transcript.
     </td>
     <td width="50%" valign="top">
       <b>🛡 Permission gate</b><br/>
@@ -385,7 +385,7 @@ Chat works. Tools run through a `<tool>` text protocol fallback, because current
 
 ## 🗺 Roadmap
 
-The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.md). What is missing compared with Claude Code (streaming replies, long-context compaction, skills, MCP, subagents, autonomous mode) is listed in [known limits](docs/known-limits.md). Nothing there is a promise of a date.
+The scope, budgets and milestones are in [Plan v0.4](docs/plans/code-plan-v0.4.md). What is still missing compared with Claude Code (streaming replies, long-context compaction, app-held connector tokens, and an MCP client for non-Claude providers) is listed in [known limits](docs/known-limits.md). Nothing there is a promise of a date.
 
 ## 🤝 Contributing
 
