@@ -89,7 +89,7 @@ To sign and notarize a build you give away, set `FLISK_CODE_SIGN_IDENTITY` for t
 
 flisk-code is a lean, local coding agent for flisk-sh. It has a task sidebar, a transcript, read tools, a read-only Git panel, and a composer with a mode toggle (Co-pilot or Autopilot). The runtime is Bun and TypeScript, with zero runtime dependencies.
 
-**Status:** early milestone work (M0 to M1). The launcher, the loopback server, the permission gate, the undo journal and the budget check exist. Known gaps are listed in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
+**Status:** active development (M0–M4 shipped). The launcher, loopback server, permission gate, undo journal, write/command tools, subagents, workflows, skills, MCP client, scheduled routines, per-task worktrees, Autopilot mode and budget check are shipped; streaming replies, long-context compaction and connectors remain open in [docs/known-limits.md](docs/known-limits.md). Feedback on any [issue](https://github.com/flisk-sh/code/issues) you hit is welcome.
 
 ### Prerequisites
 

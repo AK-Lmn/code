@@ -24,6 +24,11 @@ describe('README content', () => {
     expect(text).toContain('zero runtime dependencies')
   })
 
+  test('status line does not claim early M0 to M1 work', () => {
+    expect(text).not.toContain('early milestone work (M0 to M1)')
+    expect(text).toContain('](docs/known-limits.md)')
+  })
+
   test('quickstart lists every documented command', () => {
     for (const cmd of [
       'bun test',
