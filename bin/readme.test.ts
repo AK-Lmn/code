@@ -24,6 +24,15 @@ describe('README content', () => {
     expect(text).toContain('zero runtime dependencies')
   })
 
+  test('does not list shipped ADR features as missing', () => {
+    const missingLine = text.split('\n').find((line) => line.includes('missing compared with Claude Code')) ?? ''
+    expect(missingLine).not.toBe('')
+    for (const shipped of ['skills', 'subagents', 'autonomous mode']) {
+      expect(missingLine.toLowerCase()).not.toContain(shipped)
+    }
+    expect(missingLine).not.toMatch(/\bmcp\b(?! client)/i)
+  })
+
   test('status line does not claim early M0 to M1 work', () => {
     expect(text).not.toContain('early milestone work (M0 to M1)')
     expect(text).toContain('](docs/known-limits.md)')
